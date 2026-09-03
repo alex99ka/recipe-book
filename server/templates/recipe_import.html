@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}מתכון חדש{% endblock %}
+{% block content %}
+<h1>מתכון חדש</h1>
+<p class="hint" style="margin-bottom: 12px;">
+  הדביקו טקסט של מתכון (בכל שפה), גררו לכאן קובץ/תמונה, או הדביקו תמונה מהלוח.
+  Claude יחלץ ויתרגם אותו לעברית ואנגלית באופן אוטומטי.
+</p>
+
+{% if error %}
+<div class="notice error">אירעה שגיאה בעיבוד המתכון: {{ error }}</div>
+{% endif %}
+
+<form method="post" action="/recipes/import" enctype="multipart/form-data" id="import-form">
+  <div id="dropzone">
+    <span id="dropzone-text">גררו קובץ לכאן, הדביקו תמונה (Ctrl+V), או פשוט הקלידו/הדביקו למטה</span>
+    <span id="dropzone-file" hidden></span>
+  </div>
+  <input type="file" name="image" id="file-input" accept="image/*,.txt,.md" hidden>
+  <textarea name="raw_text" id="raw-text" placeholder="הדביקו כאן טקסט של מתכון..." dir="auto"></textarea>
+  <button type="submit">עבד עם Claude</button>
+</form>
+<p class="hint" style="margin-top: 14px;">
+  <a href="/recipes/new">או הזינו מתכון ידנית בשתי השפות</a>
+</p>
+
+<style>
+  #dropzone {
+    border: 2px dashed #b8a892;
+    border-radius: 10px;
+    padding: 22px;
+    text-align: center;
+    color: #555;
+    font-size: 14px;
+    margin-bottom: 12px;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  #dropzone.dragover { background: #f0e9df; border-color: #7a4b2a; }
+  #dropzone-file { display: block; margin-top: 6px; font-weight: 600; color: #7a4b2a; }
+  #raw-text { min-height: 220px; }
+</style>
+
+<script>
+(function () {
+  const dropzone = document.getElementById('dropzone');
+  const dropzoneText = document.getElementById('dropzone-text');
+  const dropzoneFile = document.getElementById('dropzone-file');
+  const fileInput = document.getElementById('file-input');
+  const rawText = document.getElementById('raw-text');
+
+  function isTextFile(file) {
+    return file.type.startsWith('text/') || /\.(txt|md)$/i.test(file.name);
+  }
+
+  function showFile(name) {
+    dropzoneFile.textContent = 'קובץ מצורף: ' + name;
+    dropzoneFile.hidden = false;
+  }
+
+  function handleFile(file) {
+    if (isTextFile(file)) {
+      const reader = new FileReader();
+      reader.onload = () => { rawText.value = reader.result; };
+      reader.readAsText(file);
+      fileInput.value = '';
+      dropzoneFile.hidden = true;
+    } else {
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      fileInput.files = dt.files;
+      showFile(file.name);
+    }
+  }
+
+  dropzone.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files[0]) showFile(fileInput.files[0].name);
+  });
+
+  ['dragover', 'dragenter'].forEach(evt =>
+    dropzone.addEventListener(evt, (e) => { e.preventDefault(); dropzone.classList.add('dragover'); })
+  );
+  ['dragleave', 'dragend'].forEach(evt =>
+    dropzone.addEventListener(evt, () => dropzone.classList.remove('dragover'))
+  );
+  dropzone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropzone.classList.remove('dragover');
+    const file = e.dataTransfer.files[0];
+    if (file) handleFile(file);
+  });
+
+  document.addEventListener('paste', (e) => {
+    const items = e.clipboardData ? e.clipboardData.items : [];
+    for (const item of items) {
+      if (item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) { handleFile(file); e.preventDefault(); }
+        return;
+      }
+    }
+    // otherwise: let normal text paste into the textarea happen natively
+  });
+})();
+</script>
+{% endblock %}

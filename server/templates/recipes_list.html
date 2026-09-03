@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}מתכונים{% endblock %}
+{% block content %}
+<h1>המתכונים שלי</h1>
+{% if recipes %}
+  {% for r in recipes %}
+  <div class="card">
+    <h2>{{ r.title_he }}</h2>
+    <div class="hint">{{ r.title_en }}</div>
+    <div class="hint">
+      {% if r.servings %}מנות: {{ r.servings }}{% endif %}
+      {% if r.time_minutes %} · זמן הכנה: {{ r.time_minutes }} דקות{% endif %}
+    </div>
+    <div class="actions">
+      <a href="/recipes/{{ r.id }}/preview" target="_blank">תצוגה מקדימה</a>
+      <a href="/recipes/{{ r.id }}/edit">עריכה</a>
+      <form method="post" action="/recipes/{{ r.id }}/delete" onsubmit="return confirm('למחוק את המתכון?');" style="display:inline;">
+        <button type="submit">מחיקה</button>
+      </form>
+    </div>
+  </div>
+  {% endfor %}
+{% else %}
+  <p class="empty">עדיין אין מתכונים. לחצו על "הוסף מתכון" כדי להתחיל.</p>
+{% endif %}
+{% endblock %}

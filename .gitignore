@@ -1,0 +1,5 @@
+server/.venv/
+server/.env
+server/preview_test.*
+__pycache__/
+*.pyc
