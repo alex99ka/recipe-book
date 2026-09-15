@@ -1,0 +1,16 @@
+# Recipe book server: syncs Mealie-tagged recipes, translates via Claude,
+# serves the device-facing bitmap API. Deployed on pi5-home-server.
+# Port 8001 chosen since 8000 was already taken by calmsense-backend.
+#
+# Deploy: from this directory on the Pi (with a sibling `server/` checkout
+# and a `.env` file present), `docker compose up -d --build`.
+services:
+  recipe-server:
+    build:
+      context: ../../server
+    container_name: recipe-server
+    restart: always
+    ports:
+      - "8001:8000"
+    env_file:
+      - .env

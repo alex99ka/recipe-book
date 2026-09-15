@@ -16,9 +16,12 @@
 #   2. esphome run trmnl-recipes.yaml
 
 substitutions:
-  # Pi's mDNS hostname — avoids hardcoding an IP that changes on DHCP renewal.
-  server_host: trmnl-server.local
-  server_port: "8000"
+  # The Pi's real mDNS hostname (avahi already runs there) — avoids
+  # hardcoding an IP that changes on DHCP renewal. Port 8000 was taken by
+  # another app already running on the Pi (calmsense-backend), so this
+  # server runs on 8001 instead.
+  server_host: pi5-home-server.local
+  server_port: "8001"
 
 esphome:
   name: trmnl-recipes
@@ -112,7 +115,7 @@ display:
 image:
   - platform: online_image
     id: recipe_image
-    url: "http://trmnl-server.local:8000/device/next.png"  # overwritten each wake by wifi on_connect, above
+    url: "http://pi5-home-server.local:8001/device/next.png"  # overwritten each wake by wifi on_connect, above
     format: PNG
     type: BINARY
     update_interval: never  # fetched explicitly on WiFi connect, not polled

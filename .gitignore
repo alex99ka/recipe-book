@@ -7,3 +7,5 @@ firmware/secrets.yaml
 firmware/build/
 firmware/.esphome/
 firmware/.venv/
+.claude/skills/
+deploy/*/.env
