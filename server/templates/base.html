@@ -1,46 +1,48 @@
 <!DOCTYPE html>
-<html dir="rtl" lang="he">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}מתכונים{% endblock %}</title>
+<title>{% block title %}Recipe Book{% endblock %}</title>
 <style>
   * { box-sizing: border-box; }
   body {
     font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
-    max-width: 720px;
+    max-width: 820px;
     margin: 0 auto;
     padding: 16px;
     background: #f7f5f2;
     color: #222;
   }
-  nav {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 20px;
-  }
-  nav a {
-    text-decoration: none;
-    color: #fff;
-    background: #7a4b2a;
-    padding: 8px 16px;
-    border-radius: 6px;
-    font-size: 15px;
-  }
-  h1 { font-size: 24px; }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  .subtitle { color: #777; font-size: 13.5px; margin-bottom: 20px; }
   .card {
     background: #fff;
     border-radius: 10px;
-    padding: 16px;
-    margin-bottom: 12px;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+    padding: 14px 16px;
+    margin-bottom: 10px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+    display: flex;
+    align-items: center;
+    gap: 14px;
   }
-  .card h2 { font-size: 19px; margin-bottom: 6px; }
-  .card .actions { margin-top: 10px; display: flex; gap: 10px; }
+  .card .titles { flex: 1; min-width: 0; }
+  .card .title-he { font-size: 17px; direction: rtl; }
+  .card .title-en { font-size: 12.5px; color: #888; }
+  .badge {
+    font-size: 11px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .badge.translated { background: #e3f3e1; color: #2f7a2a; }
+  .badge.stale { background: #fdf1d6; color: #9a6a08; }
+  .badge.pending { background: #fde8e8; color: #a33; }
+  .card .actions { display: flex; gap: 8px; }
   .card .actions a, .card .actions button {
-    font-size: 14px;
-    padding: 6px 12px;
+    font-size: 13px;
+    padding: 5px 11px;
     border-radius: 6px;
     border: 1px solid #ccc;
     background: #eee;
@@ -48,47 +50,24 @@
     text-decoration: none;
     color: #222;
   }
-  form { display: flex; flex-direction: column; gap: 12px; }
-  label { font-weight: 600; font-size: 15px; }
-  input, textarea {
-    font-size: 15px;
-    padding: 8px;
-    border: 1px solid #ccc;
-    border-radius: 6px;
-    font-family: inherit;
-    direction: rtl;
-  }
-  textarea { min-height: 100px; resize: vertical; }
-  .hint { font-size: 12px; color: #777; }
-  button[type=submit] {
-    font-size: 16px;
-    padding: 10px;
-    background: #7a4b2a;
-    color: #fff;
-    border: none;
-    border-radius: 6px;
-    cursor: pointer;
-  }
-  .empty { color: #777; text-align: center; padding: 40px 0; }
-  .lang-cols { display: flex; gap: 16px; flex-wrap: wrap; }
-  .lang-col { flex: 1; min-width: 260px; display: flex; flex-direction: column; gap: 10px; }
-  .lang-col h3 { font-size: 15px; color: #7a4b2a; }
   .notice {
-    background: #fff7e0;
-    border: 1px solid #e0c98f;
+    background: #fde8e8;
+    border: 1px solid #e0a0a0;
     border-radius: 8px;
     padding: 10px 14px;
-    margin-bottom: 14px;
+    margin-bottom: 16px;
     font-size: 14px;
   }
-  .notice.error { background: #fde8e8; border-color: #e0a0a0; }
+  .empty { color: #777; text-align: center; padding: 40px 0; }
+  .mealie-link {
+    display: inline-block;
+    margin-bottom: 18px;
+    font-size: 13.5px;
+    color: #7a4b2a;
+  }
 </style>
 </head>
 <body>
-<nav>
-  <a href="/recipes">מתכונים</a>
-  <a href="/recipes/import">+ הוסף מתכון</a>
-</nav>
 {% block content %}{% endblock %}
 </body>
 </html>

@@ -1,12 +1,13 @@
-"""Supabase (hosted Postgres) storage for bilingual recipes and small device
-state (current recipe pointer).
+"""Supabase (hosted Postgres) storage — a Hebrew-translation cache, plus
+small device state. Mealie is the recipe source of truth (title, ingredients,
+steps, tags); this table only stores what Claude produced from it, so a
+recipe never gets re-translated unless its content actually changed.
 
-Connects directly over the Postgres wire protocol using the connection
-string from the Supabase dashboard (Project Settings -> Database) - not the
-Supabase REST/client SDK. This server is a single trusted backend, not a
-public API consumer, so there's no need for PostgREST or Row Level Security
-in front of it; a direct connection also means one fewer dependency and no
-extra network hop per query.
+Connects directly over the Postgres wire protocol using psycopg — see
+mealie_client.py's docstring and the architecture write-up for why this
+server talks to Mealie's REST API but to Supabase's Postgres protocol
+directly (Mealie's API is the product's UI/import surface; Supabase here is
+just a database, with no public consumers of its own).
 """
 import os
 from contextlib import contextmanager
@@ -20,18 +21,15 @@ load_dotenv()
 DATABASE_URL = os.environ["DATABASE_URL"]
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS recipes (
-    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS translations (
+    mealie_slug TEXT PRIMARY KEY,
     title_he TEXT NOT NULL,
-    title_en TEXT NOT NULL,
+    ingredients_he TEXT NOT NULL,   -- one item per line
+    steps_he TEXT NOT NULL,         -- one step per line
     servings TEXT,
     time_minutes TEXT,
-    ingredients_he TEXT NOT NULL,   -- one item per line
-    ingredients_en TEXT NOT NULL,   -- one item per line
-    steps_he TEXT NOT NULL,         -- one step per line
-    steps_en TEXT NOT NULL,         -- one step per line
-    source_text TEXT,               -- raw pasted/OCR'd text this was extracted from, if any
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    source_updated_at TEXT,         -- Mealie's updatedAt as of this translation, to detect staleness
+    translated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE TABLE IF NOT EXISTS state (
@@ -40,15 +38,14 @@ CREATE TABLE IF NOT EXISTS state (
 );
 """
 
-# Opened lazily (on the FastAPI startup hook below) so importing this module -
-# e.g. from render.py's standalone test - doesn't require a live DB connection.
+# Opened lazily (on the FastAPI startup hook) so importing this module doesn't
+# require a live DB connection.
 pool = ConnectionPool(DATABASE_URL, min_size=1, max_size=4, open=False, kwargs={"row_factory": dict_row})
 
 
 @contextmanager
 def get_conn():
-    # pool.connection() commits on a clean exit and rolls back on exception -
-    # no manual conn.commit() needed.
+    # pool.connection() commits on a clean exit and rolls back on exception.
     with pool.connection() as conn:
         yield conn
 
@@ -59,49 +56,34 @@ def init_db():
         conn.execute(SCHEMA)
 
 
-def list_recipes():
+def get_translation(slug: str):
     with get_conn() as conn:
-        return conn.execute("SELECT * FROM recipes ORDER BY created_at DESC").fetchall()
-
-
-def get_recipe(recipe_id: int):
-    with get_conn() as conn:
-        return conn.execute("SELECT * FROM recipes WHERE id = %s", (recipe_id,)).fetchone()
-
-
-def create_recipe(
-    title_he, title_en, servings, time_minutes,
-    ingredients_he, ingredients_en, steps_he, steps_en,
-    source_text=None,
-):
-    with get_conn() as conn:
-        row = conn.execute(
-            "INSERT INTO recipes "
-            "(title_he, title_en, servings, time_minutes, ingredients_he, ingredients_en, "
-            " steps_he, steps_en, source_text) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
-            (title_he, title_en, servings, time_minutes, ingredients_he, ingredients_en,
-             steps_he, steps_en, source_text),
+        return conn.execute(
+            "SELECT * FROM translations WHERE mealie_slug = %s", (slug,)
         ).fetchone()
-        return row["id"]
 
 
-def update_recipe(
-    recipe_id, title_he, title_en, servings, time_minutes,
-    ingredients_he, ingredients_en, steps_he, steps_en,
+def upsert_translation(
+    slug, title_he, ingredients_he, steps_he, servings, time_minutes, source_updated_at
 ):
     with get_conn() as conn:
         conn.execute(
-            "UPDATE recipes SET title_he=%s, title_en=%s, servings=%s, time_minutes=%s, "
-            "ingredients_he=%s, ingredients_en=%s, steps_he=%s, steps_en=%s WHERE id=%s",
-            (title_he, title_en, servings, time_minutes, ingredients_he, ingredients_en,
-             steps_he, steps_en, recipe_id),
+            "INSERT INTO translations "
+            "(mealie_slug, title_he, ingredients_he, steps_he, servings, time_minutes, "
+            " source_updated_at, translated_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, now()) "
+            "ON CONFLICT (mealie_slug) DO UPDATE SET "
+            "  title_he=excluded.title_he, ingredients_he=excluded.ingredients_he, "
+            "  steps_he=excluded.steps_he, servings=excluded.servings, "
+            "  time_minutes=excluded.time_minutes, source_updated_at=excluded.source_updated_at, "
+            "  translated_at=now()",
+            (slug, title_he, ingredients_he, steps_he, servings, time_minutes, source_updated_at),
         )
 
 
-def delete_recipe(recipe_id):
+def list_translations():
     with get_conn() as conn:
-        conn.execute("DELETE FROM recipes WHERE id = %s", (recipe_id,))
+        return conn.execute("SELECT * FROM translations ORDER BY translated_at DESC").fetchall()
 
 
 def get_state(key, default=None):
@@ -114,6 +96,6 @@ def set_state(key, value):
     with get_conn() as conn:
         conn.execute(
             "INSERT INTO state (key, value) VALUES (%s, %s) "
-            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             (key, str(value)),
         )

@@ -1,0 +1,163 @@
+# TRMNL Hebrew Recipe Book — ESPHome firmware
+#
+# Display, button, and battery pins are all taken from Seeed's own official
+# firmware for this exact product — github.com/Seeed-Projects/Seeed_TRMNL_
+# Eink_Project, src/DEV_Config.h + include/config.h, board macro
+# BOARD_XIAO_EPAPER_DISPLAY ("Pin definition for TRMNL 7inch5 OG DIY Kit").
+# An earlier version of this file guessed pins from a generic EE04 schematic
+# that turned out to be for a different board revision — wrong CS/RST/DC,
+# and a "3 buttons" theory that was also wrong: the board has one button
+# (silkscreen "KEY3", GPIO5), read by press *duration* for short/double-click
+# /long-press/reset, not three separate wake sources.
+#
+# Setup:
+#   1. cp secrets.yaml.example secrets.yaml, fill in your WiFi + a generated
+#      API encryption key + an OTA password.
+#   2. esphome run trmnl-recipes.yaml
+
+substitutions:
+  # Pi's mDNS hostname — avoids hardcoding an IP that changes on DHCP renewal.
+  server_host: trmnl-server.local
+  server_port: "8000"
+
+esphome:
+  name: trmnl-recipes
+  friendly_name: "Recipe Book"
+
+esp32:
+  board: seeed_xiao_esp32s3
+  variant: esp32s3
+  framework:
+    type: arduino
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+  # Bring-up only: the default reboot-if-no-client-connects (~15 min) was
+  # firing and looked like a button-triggered reset. Re-enable once the Pi
+  # server (and maybe Home Assistant) actually exist to connect.
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "Recipe-Book-Setup"
+    password: !secret ap_password
+  # Fetch + draw once WiFi is actually up — on_boot fired before the
+  # connection completed, so the very first fetch always failed.
+  on_connect:
+    then:
+      # Diagnostic (moved here from esphome.on_boot — that fired too early
+      # to survive the USB CDC reconnect after reset/wake, so it was never
+      # actually seen in the serial log). reset_reason=8 (DEEPSLEEP) +
+      # wakeup_cause=2 (EXT0) means the configured GPIO5 wakeup pin fired.
+      # Any other reset_reason (2=EXT pin, 1=POWERON, 12=USB) means this
+      # boot was a real hardware reset, not a deep-sleep wake — e.g. if a
+      # button is tied to EN instead of a wakeup-capable GPIO.
+      - logger.log:
+          format: "BOOT DIAG: reset_reason=%d wakeup_cause=%d"
+          args: ["(int) esp_reset_reason()", "(int) esp_sleep_get_wakeup_cause()"]
+      - switch.turn_on: battery_read_enable
+      - delay: 20ms
+      - component.update: battery_voltage
+      - delay: 20ms
+      - switch.turn_off: battery_read_enable
+      - http_request.get:
+          url: !lambda |-
+            return std::string("http://${server_host}:${server_port}/device/battery?battery_mv=")
+                   + std::to_string(int(id(battery_voltage).state * 1000));
+          on_error:
+            then:
+              - logger.log: "battery telemetry POST failed (non-fatal, continuing)"
+      - online_image.set_url:
+          id: recipe_image
+          url: "http://${server_host}:${server_port}/device/next.png"
+
+captive_portal:
+
+http_request:
+  verify_ssl: false
+  timeout: 15s
+
+# ---- Display: pins from Seeed's own official firmware for this exact
+# product (github.com/Seeed-Projects/Seeed_TRMNL_Eink_Project, DEV_Config.h,
+# board macro BOARD_XIAO_EPAPER_DISPLAY, commented "Pin definition for TRMNL
+# 7inch5 OG DIY Kit") — supersedes an earlier guess derived from a generic
+# EE04 schematic that turned out to be for a different board revision.
+spi:
+  clk_pin: GPIO7
+  mosi_pin: GPIO9
+
+display:
+  - platform: waveshare_epaper
+    id: eink_display
+    model: 7.50inv2
+    cs_pin: GPIO44
+    dc_pin: GPIO10
+    busy_pin:
+      number: GPIO4
+      inverted: true
+    reset_pin: GPIO38
+    update_interval: never  # we redraw explicitly, only when a new image lands
+    lambda: |-
+      it.image(0, 0, id(recipe_image));
+
+image:
+  - platform: online_image
+    id: recipe_image
+    url: "http://trmnl-server.local:8000/device/next.png"  # overwritten each wake by wifi on_connect, above
+    format: PNG
+    type: BINARY
+    update_interval: never  # fetched explicitly on WiFi connect, not polled
+    on_download_finished:
+      - component.update: eink_display
+      - deep_sleep.enter: deep_sleep_1
+    on_error:
+      - logger.log: "image fetch failed — sleeping without redrawing"
+      - deep_sleep.enter: deep_sleep_1
+
+# ---- Battery: PIN_BATTERY (GPIO1) + PIN_VBAT_SWITCH (GPIO6, active HIGH) +
+# the 2x divider ratio, all from the same official firmware referenced above
+# (src/bl.cpp: sensorValue = (adc / 8) * 2).
+switch:
+  - platform: gpio
+    id: battery_read_enable
+    pin: GPIO6
+    restore_mode: ALWAYS_OFF
+
+sensor:
+  - platform: adc
+    id: battery_voltage
+    pin: GPIO1
+    attenuation: 12db
+    update_interval: never
+    filters:
+      - multiply: 2.0
+
+# ---- Deep sleep: wakes on the single physical button (silkscreen "KEY3",
+# GPIO5 — confirmed both empirically via probing and against the official
+# firmware's PIN_INTERRUPT). sleep_duration is a safety net, not a feature:
+# if the button interrupt is ever missed, the device still checks in once a
+# week (battery report + one incidental "next recipe" advance) rather than
+# going dark silently forever.
+deep_sleep:
+  id: deep_sleep_1
+  run_duration: 30s
+  sleep_duration: 168h
+  wakeup_pin:
+    number: GPIO5
+    inverted: true
+    mode:
+      input: true
+      pullup: true
+  # Extra safety net on top of the binary_sensor workaround above: if the
+  # pin is somehow still in the "wake" state right as we try to sleep, stay
+  # awake instead of sleeping-then-instantly-rewaking in a tight loop.
+  wakeup_pin_mode: KEEP_AWAKE

@@ -47,19 +47,20 @@ def render_recipe_png(recipe: dict, low_battery: bool = False) -> bytes:
     return png_bytes
 
 
-def render_recipe_bitmap(recipe: dict, low_battery: bool = False) -> bytes:
-    """Render a recipe straight to a 1-bit dithered BMP, ready for the e-ink panel."""
+def render_recipe_device_png(recipe: dict, low_battery: bool = False) -> bytes:
+    """Render a recipe straight to a 1-bit dithered PNG, ready for the device's
+    ESPHome `online_image` (format: PNG, type: BINARY) to fetch and draw."""
     png_bytes = render_recipe_png(recipe, low_battery=low_battery)
     img = Image.open(BytesIO(png_bytes)).convert("L")
     img = img.resize((PANEL_WIDTH, PANEL_HEIGHT))
     bitmap = img.convert("1", dither=Image.FLOYDSTEINBERG)
     out = BytesIO()
-    bitmap.save(out, format="BMP")
+    bitmap.save(out, format="PNG")
     return out.getvalue()
 
 
 if __name__ == "__main__":
-    # Quick manual test: render a sample Hebrew recipe to server/preview_test.bmp
+    # Quick manual test: render a sample Hebrew recipe to server/preview_test.png
     sample = {
         "title_he": "מרק עדשים כתומות",
         "servings": "4",
@@ -67,7 +68,7 @@ if __name__ == "__main__":
         "ingredients_he": "כוס עדשים כתומות\nבצל קצוץ\n2 גזרים קצוצים\n2 שיני שום\nכפית כמון\nמלח ופלפל לפי הטעם\nליטר מים או ציר ירקות",
         "steps_he": "מטגנים את הבצל והשום בסיר עם מעט שמן עד שקוף\nמוסיפים את הגזר והכמון ומטגנים 2 דקות נוספות\nמוסיפים את העדשים והמים ומביאים לרתיחה\nמבשלים על אש נמוכה כ-25 דקות עד שהעדשים רכות\nמתבלים במלח ופלפל וטוחנים חלקית אם רוצים מרק סמיך",
     }
-    data = render_recipe_bitmap(sample)
-    out_path = BASE_DIR / "preview_test.bmp"
+    data = render_recipe_device_png(sample)
+    out_path = BASE_DIR / "preview_test.png"
     out_path.write_bytes(data)
     print(f"wrote {out_path} ({len(data)} bytes)")

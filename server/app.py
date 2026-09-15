@@ -1,17 +1,26 @@
-"""FastAPI app: Hebrew recipe web form (CRUD) + device-facing bitmap API.
+"""FastAPI app: syncs Hebrew translations from Mealie-tagged recipes, and
+serves the device-facing bitmap API.
+
+Recipe content (add/edit/import-from-URL) is managed in Mealie itself, not
+here — this app's job is narrow: watch recipes tagged `MEALIE_DISPLAY_TAG`,
+keep a Hebrew translation of each up to date, and hand the current one to
+the e-ink device as a PNG.
 
 Run with: uvicorn app:app --host 0.0.0.0 --port 8000
 """
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
 import anthropic
-from fastapi import FastAPI, File, Form, Request, UploadFile
+import requests
+from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 import ai
 import db
+import mealie_client
 import render
 
 BASE_DIR = Path(__file__).parent
@@ -19,12 +28,15 @@ BASE_DIR = Path(__file__).parent
 app = FastAPI(title="TRMNL Recipe Book")
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
-# Simple in-memory bitmap cache, keyed by (recipe_id, low_battery). Invalidated on any edit/delete.
-_bitmap_cache: dict[tuple[int, bool], bytes] = {}
+# In-memory render cache, keyed by (slug, low_battery). Cleared per-slug
+# whenever that recipe gets a fresh translation (i.e. its Mealie content
+# actually changed) — see _clear_cache below.
+_bitmap_cache: dict[tuple[str, bool], bytes] = {}
 
 
-def _clear_cache():
-    _bitmap_cache.clear()
+def _clear_cache(slug: str):
+    for key in [k for k in _bitmap_cache if k[0] == slug]:
+        del _bitmap_cache[key]
 
 
 @app.on_event("startup")
@@ -32,179 +44,144 @@ def startup():
     db.init_db()
 
 
-# ---------- Web form (recipe management) ----------
+def _ensure_translated(slug: str) -> dict:
+    """Fetch a recipe from Mealie and (re)translate it if its content changed
+    since the last translation. Returns the cached translation row."""
+    mealie_recipe = mealie_client.get_recipe(slug)
+    updated_at = mealie_recipe.get("updatedAt") or mealie_recipe.get("dateUpdated")
+    cached = db.get_translation(slug)
+    if cached and cached["source_updated_at"] == updated_at:
+        return cached
+
+    ingredients = mealie_client.ingredient_lines(mealie_recipe)
+    steps = mealie_client.instruction_lines(mealie_recipe)
+    translation = ai.translate_to_hebrew(mealie_recipe["name"], ingredients, steps)
+
+    servings = str(mealie_recipe.get("recipeServings") or "")
+    time_minutes = str(mealie_recipe.get("totalTime") or mealie_recipe.get("prepTime") or "")
+
+    db.upsert_translation(
+        slug,
+        translation.title_he,
+        "\n".join(translation.ingredients_he),
+        "\n".join(translation.steps_he),
+        servings,
+        time_minutes,
+        updated_at,
+    )
+    _clear_cache(slug)
+    return db.get_translation(slug)
+
+
+def _get_device_png(slug: str, low_battery: bool) -> bytes:
+    key = (slug, low_battery)
+    if key not in _bitmap_cache:
+        translation = _ensure_translated(slug)
+        _bitmap_cache[key] = render.render_recipe_device_png(translation, low_battery=low_battery)
+    return _bitmap_cache[key]
+
+
+# ---------- Status page (sync visibility, not recipe CRUD — that's Mealie's job) ----------
 
 @app.get("/", include_in_schema=False)
 def root():
-    return RedirectResponse("/recipes")
+    return RedirectResponse("/status")
 
 
-@app.get("/recipes", response_class=HTMLResponse)
-def recipes_list(request: Request):
-    recipes = db.list_recipes()
-    return templates.TemplateResponse("recipes_list.html", {"request": request, "recipes": recipes})
-
-
-@app.get("/recipes/new", response_class=HTMLResponse)
-def recipe_new_form(request: Request):
-    return templates.TemplateResponse("recipe_form.html", {"request": request, "recipe": None})
-
-
-@app.post("/recipes")
-def recipe_create(
-    title_he: str = Form(...),
-    title_en: str = Form(...),
-    servings: str = Form(""),
-    time_minutes: str = Form(""),
-    ingredients_he: str = Form(...),
-    ingredients_en: str = Form(...),
-    steps_he: str = Form(...),
-    steps_en: str = Form(...),
-):
-    db.create_recipe(
-        title_he, title_en, servings, time_minutes,
-        ingredients_he, ingredients_en, steps_he, steps_en,
-    )
-    _clear_cache()
-    return RedirectResponse("/recipes", status_code=303)
-
-
-@app.get("/recipes/{recipe_id}/edit", response_class=HTMLResponse)
-def recipe_edit_form(request: Request, recipe_id: int, created: Optional[int] = None):
-    recipe = db.get_recipe(recipe_id)
-    return templates.TemplateResponse(
-        "recipe_form.html", {"request": request, "recipe": recipe, "created": bool(created)}
-    )
-
-
-@app.post("/recipes/{recipe_id}/edit")
-def recipe_update(
-    recipe_id: int,
-    title_he: str = Form(...),
-    title_en: str = Form(...),
-    servings: str = Form(""),
-    time_minutes: str = Form(""),
-    ingredients_he: str = Form(...),
-    ingredients_en: str = Form(...),
-    steps_he: str = Form(...),
-    steps_en: str = Form(...),
-):
-    db.update_recipe(
-        recipe_id, title_he, title_en, servings, time_minutes,
-        ingredients_he, ingredients_en, steps_he, steps_en,
-    )
-    _clear_cache()
-    return RedirectResponse("/recipes", status_code=303)
-
-
-@app.post("/recipes/{recipe_id}/delete")
-def recipe_delete(recipe_id: int):
-    db.delete_recipe(recipe_id)
-    _clear_cache()
-    return RedirectResponse("/recipes", status_code=303)
-
-
-# ---------- AI-assisted import (paste / drag-drop / clipboard image -> Claude) ----------
-
-@app.get("/recipes/import", response_class=HTMLResponse)
-def recipe_import_form(request: Request):
-    return templates.TemplateResponse("recipe_import.html", {"request": request, "error": None})
-
-
-@app.post("/recipes/import")
-async def recipe_import(
-    request: Request,
-    raw_text: str = Form(""),
-    image: Optional[UploadFile] = File(None),
-):
-    image_bytes = None
-    image_media_type = None
-    if image is not None and image.filename:
-        image_bytes = await image.read()
-        image_media_type = image.content_type or "image/jpeg"
-
-    text = raw_text.strip() or None
-    if not text and not image_bytes:
-        return templates.TemplateResponse(
-            "recipe_import.html",
-            {"request": request, "error": "לא התקבל טקסט או תמונה. הדביקו מתכון או צרפו קובץ."},
-        )
-
+@app.get("/status", response_class=HTMLResponse)
+def status_page(request: Request):
+    error = None
+    rows = []
     try:
-        result = ai.extract_bilingual_recipe(
-            raw_text=text, image_bytes=image_bytes, image_media_type=image_media_type
-        )
-    except anthropic.AuthenticationError:
-        error = "מפתח ה-API של Claude שגוי או נדחה. בדקו את ANTHROPIC_API_KEY בקובץ server/.env."
-        return templates.TemplateResponse("recipe_import.html", {"request": request, "error": error})
-    except TypeError as e:
-        if "authentication method" in str(e):
-            error = "מפתח ה-API של Claude חסר. הגדירו ANTHROPIC_API_KEY בקובץ server/.env (ראו server/.env.example)."
-            return templates.TemplateResponse("recipe_import.html", {"request": request, "error": error})
-        raise
-    except Exception as e:
-        return templates.TemplateResponse(
-            "recipe_import.html", {"request": request, "error": str(e)}
-        )
-
-    recipe_id = db.create_recipe(
-        title_he=result.title_he,
-        title_en=result.title_en,
-        servings=result.servings,
-        time_minutes=result.time_minutes,
-        ingredients_he="\n".join(result.ingredients_he),
-        ingredients_en="\n".join(result.ingredients_en),
-        steps_he="\n".join(result.steps_he),
-        steps_en="\n".join(result.steps_en),
-        source_text=text,
+        tagged = mealie_client.list_display_recipes()
+    except requests.RequestException as e:
+        tagged = []
+        error = f"Couldn't reach Mealie at {mealie_client.MEALIE_URL}: {e}"
+    else:
+        translations = {t["mealie_slug"]: t for t in db.list_translations()}
+        for recipe in tagged:
+            slug = recipe["slug"]
+            cached = translations.get(slug)
+            updated_at = recipe.get("updatedAt") or recipe.get("dateUpdated")
+            if not cached:
+                sync_status = "pending"
+            elif cached["source_updated_at"] != updated_at:
+                sync_status = "stale"
+            else:
+                sync_status = "translated"
+            rows.append({
+                "slug": slug,
+                "name": recipe["name"],
+                "title_he": cached["title_he"] if cached else None,
+                "status": sync_status,
+                "translated_at": cached["translated_at"] if cached else None,
+            })
+    return templates.TemplateResponse(
+        "status.html",
+        {
+            "request": request,
+            "rows": rows,
+            "error": error,
+            "mealie_url": mealie_client.MEALIE_URL,
+            "display_tag": mealie_client.DISPLAY_TAG,
+        },
     )
-    _clear_cache()
-    return RedirectResponse(f"/recipes/{recipe_id}/edit?created=1", status_code=303)
 
 
-@app.get("/recipes/{recipe_id}/preview")
-def recipe_preview(recipe_id: int):
-    recipe = db.get_recipe(recipe_id)
-    png_bytes = render.render_recipe_png(dict(recipe))
+@app.post("/status/{slug}/retranslate")
+def retranslate(slug: str):
+    cached = db.get_translation(slug)
+    if cached:
+        # Force a re-translate even if Mealie's content didn't change.
+        with db.get_conn() as conn:
+            conn.execute("DELETE FROM translations WHERE mealie_slug = %s", (slug,))
+    try:
+        _ensure_translated(slug)
+    except anthropic.AuthenticationError:
+        pass  # surfaced on the status page's own next load via the "pending" state
+    return RedirectResponse("/status", status_code=303)
+
+
+@app.get("/status/{slug}/preview")
+def preview(slug: str):
+    translation = _ensure_translated(slug)
+    png_bytes = render.render_recipe_png(translation)
     return Response(content=png_bytes, media_type="image/png")
 
 
 # ---------- Device-facing API ----------
 
-def _get_bitmap(recipe_id: int, low_battery: bool) -> bytes:
-    key = (recipe_id, low_battery)
-    if key not in _bitmap_cache:
-        recipe = db.get_recipe(recipe_id)
-        _bitmap_cache[key] = render.render_recipe_bitmap(dict(recipe), low_battery=low_battery)
-    return _bitmap_cache[key]
-
-
-@app.get("/device/next")
-def device_next(battery_mv: int | None = None):
-    recipes = db.list_recipes()
-    if not recipes:
+@app.get("/device/next.png")
+def device_next(battery_mv: Optional[int] = None):
+    tagged = mealie_client.list_display_recipes()
+    if not tagged:
         return Response(status_code=204)
-    ids = [r["id"] for r in recipes]
-    current = db.get_state("current_recipe_id")
-    if current is not None and int(current) in ids:
-        idx = (ids.index(int(current)) + 1) % len(ids)
+    slugs = [r["slug"] for r in tagged]
+    current = db.get_state("current_recipe_slug")
+    if current is not None and current in slugs:
+        idx = (slugs.index(current) + 1) % len(slugs)
     else:
         idx = 0
-    next_id = ids[idx]
-    db.set_state("current_recipe_id", next_id)
+    next_slug = slugs[idx]
+    db.set_state("current_recipe_slug", next_slug)
     low_battery = battery_mv is not None and battery_mv < 3300
-    bitmap = _get_bitmap(next_id, low_battery)
-    return Response(content=bitmap, media_type="image/bmp")
+    return Response(content=_get_device_png(next_slug, low_battery), media_type="image/png")
 
 
-@app.get("/device/current")
-def device_current(battery_mv: int | None = None):
-    recipes = db.list_recipes()
-    if not recipes:
+@app.get("/device/current.png")
+def device_current(battery_mv: Optional[int] = None):
+    tagged = mealie_client.list_display_recipes()
+    if not tagged:
         return Response(status_code=204)
-    current = db.get_state("current_recipe_id")
-    ids = [r["id"] for r in recipes]
-    recipe_id = int(current) if current is not None and int(current) in ids else ids[0]
+    slugs = [r["slug"] for r in tagged]
+    current = db.get_state("current_recipe_slug")
+    slug = current if current is not None and current in slugs else slugs[0]
     low_battery = battery_mv is not None and battery_mv < 3300
-    bitmap = _get_bitmap(recipe_id, low_battery)
-    return Response(content=bitmap, media_type="image/bmp")
+    return Response(content=_get_device_png(slug, low_battery), media_type="image/png")
+
+
+@app.get("/device/battery")
+def device_battery(battery_mv: int):
+    db.set_state("last_battery_mv", battery_mv)
+    db.set_state("last_seen_at", datetime.now(timezone.utc).isoformat())
+    return Response(status_code=204)
