@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f7f5f2">
+<title>הוספת מתכון</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
+    background: #f7f5f2; color: #222;
+    padding: 16px 14px 40px; max-width: 700px; margin: 0 auto;
+  }
+  a.back { color: #1c5d8f; text-decoration: none; font-size: 15px; }
+  h1 { font-size: 24px; margin: 10px 0 4px; }
+  .sub { color: #777; font-size: 14px; margin-bottom: 18px; }
+  .banner { padding: 12px 14px; border-radius: 10px; margin-bottom: 14px;
+            font-size: 15px; background: #fdecea; border: 1px solid #f5b5ae; }
+  .card { background: #fff; border-radius: 12px; padding: 16px;
+          box-shadow: 0 1px 3px rgba(0,0,0,.08); margin-bottom: 14px; }
+  .card h2 { font-size: 17px; margin-bottom: 4px; }
+  .hint { color: #888; font-size: 13.5px; margin-bottom: 10px; }
+  input[type=url], textarea {
+    width: 100%; padding: 12px 14px; font-size: 16px; border: 1px solid #ddd;
+    border-radius: 10px; font-family: inherit; background: #fff;
+  }
+  textarea { min-height: 190px; resize: vertical; line-height: 1.5; }
+  input[type=file] { font-size: 15px; font-family: inherit; }
+  button {
+    width: 100%; padding: 15px; font-size: 17px; font-weight: 600; border: 0;
+    border-radius: 11px; background: #1c5d8f; color: #fff; font-family: inherit;
+    cursor: pointer; margin-top: 4px;
+  }
+  .or { text-align: center; color: #aaa; font-size: 14px; margin: 4px 0 14px; }
+  .note { color: #888; font-size: 13px; margin-top: 12px; line-height: 1.5; }
+</style>
+</head>
+<body>
+  <a class="back" href="/">← חזרה לספר המתכונים</a>
+  <h1>הוספת מתכון</h1>
+  <div class="sub">אפשר להדביק קישור, להדביק טקסט, או להעלות קובץ PDF — מה שנוח</div>
+
+  {% if error %}<div class="banner">{{ error }}</div>{% endif %}
+
+  <form method="post" action="/add" enctype="multipart/form-data">
+    <div class="card">
+      <h2>🔗 קישור לאתר</h2>
+      <div class="hint">הדביקי כתובת של מתכון מאתר אינטרנט</div>
+      <input type="url" name="url" placeholder="https://..." dir="ltr">
+    </div>
+
+    <div class="or">— או —</div>
+
+    <div class="card">
+      <h2>📋 טקסט</h2>
+      <div class="hint">הדביקי את המתכון כפי שהוא — לא צריך לסדר כלום</div>
+      <textarea name="text" placeholder="שם המתכון, מצרכים, אופן ההכנה..."></textarea>
+    </div>
+
+    <div class="or">— או —</div>
+
+    <div class="card">
+      <h2>📄 קובץ PDF</h2>
+      <div class="hint">למשל מתכון שסרקת או שמרת</div>
+      <input type="file" name="pdf" accept="application/pdf">
+    </div>
+
+    <button type="submit">שמירה והצגה על המסך</button>
+    <div class="note">
+      השמירה יכולה לקחת כדקה — המתכון מתורגם אוטומטית לעברית עבור המסך במטבח.
+    </div>
+  </form>
+</body>
+</html>

@@ -44,6 +44,83 @@ def list_display_recipes() -> list[dict]:
     return resp.json()["items"]
 
 
+def list_all_recipes(search: str = "") -> list[dict]:
+    """Every recipe, newest first — what the picker UI shows.
+
+    The display used to require a `trmnl` tag, which meant "add a recipe" was a
+    two-step job with a piece of jargon in the middle. Choosing a recipe in the
+    UI replaces that entirely, so the gallery lists everything.
+    """
+    params = {"perPage": 200, "orderBy": "createdAt", "orderDirection": "desc"}
+    if search:
+        params["search"] = search
+    resp = _session.get(f"{MEALIE_URL}/api/recipes", params=params, timeout=15)
+    resp.raise_for_status()
+    return resp.json()["items"]
+
+
+def create_from_url(url: str) -> str:
+    """Import via Mealie's own scraper. Returns the new recipe's slug."""
+    resp = _session.post(
+        f"{MEALIE_URL}/api/recipes/create/url",
+        json={"url": url, "includeTags": False},
+        timeout=120,  # scraping a slow site can take a while
+    )
+    resp.raise_for_status()
+    # Mealie returns the slug as a bare JSON string.
+    return resp.json() if isinstance(resp.json(), str) else resp.json().get("slug", "")
+
+
+def create_recipe(name: str) -> str:
+    """Create an empty recipe (POST only accepts a name). Returns its slug."""
+    resp = _session.post(f"{MEALIE_URL}/api/recipes", json={"name": name}, timeout=30)
+    resp.raise_for_status()
+    return resp.json() if isinstance(resp.json(), str) else resp.json().get("slug", "")
+
+
+def fill_recipe(slug: str, ingredients: list[str], steps: list[str],
+                servings: str = "", total_time: str = "") -> None:
+    """Populate a recipe's body. Mealie's POST only takes a name, so content has
+    to go in as a follow-up PUT of the whole object — fetch, mutate, put back."""
+    recipe = get_recipe(slug)
+    recipe["recipeIngredient"] = [
+        {"note": line, "display": line, "title": None, "unit": None,
+         "food": None, "quantity": 1, "originalText": line}
+        for line in ingredients
+    ]
+    recipe["recipeInstructions"] = [{"title": "", "text": line} for line in steps]
+    if servings:
+        recipe["recipeYield"] = servings
+    if total_time:
+        recipe["totalTime"] = total_time
+    resp = _session.put(f"{MEALIE_URL}/api/recipes/{slug}", json=recipe, timeout=30)
+    resp.raise_for_status()
+
+
+def image_url(recipe: dict) -> str:
+    """Thumbnail path for the picker, or "" when the recipe has no image.
+
+    Deliberately points at this server's own proxy rather than straight at
+    Mealie: MEALIE_URL is a container-internal address (http://mealie:9000),
+    which no phone on the LAN can resolve. Proxying also means the picker keeps
+    working regardless of how Mealie is exposed.
+    """
+    rid = recipe.get("id")
+    if not rid or not recipe.get("image"):
+        return ""
+    return f"/recipe-image/{rid}"
+
+
+def fetch_image(recipe_id: str) -> tuple[bytes, str]:
+    """Raw thumbnail bytes plus content type, fetched server-side from Mealie."""
+    resp = _session.get(
+        f"{MEALIE_URL}/api/media/recipes/{recipe_id}/images/min-original.webp",
+        timeout=15,
+    )
+    resp.raise_for_status()
+    return resp.content, resp.headers.get("Content-Type", "image/webp")
+
+
 def get_recipe(slug: str) -> dict:
     """Full recipe detail: name, recipeIngredient[], recipeInstructions[], updatedAt, ..."""
     resp = _session.get(f"{MEALIE_URL}/api/recipes/{slug}", timeout=10)

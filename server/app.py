@@ -9,12 +9,14 @@ the e-ink device as a PNG.
 Run with: uvicorn app:app --host 0.0.0.0 --port 8000
 """
 from datetime import datetime, timezone
+from io import BytesIO
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote
 
 import anthropic
 import requests
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
@@ -94,20 +96,128 @@ def _get_device_pages(slug: str, low_battery: bool) -> list[bytes]:
 
 
 def _selected_slug() -> Optional[str]:
-    """The recipe chosen in the web UI, falling back to the first tagged one so
-    the panel still shows something if nothing has been picked yet."""
+    """The recipe chosen in the web UI, falling back to the most recent one so
+    the panel still shows something if nothing has been picked yet.
+
+    The fallback is persisted rather than just returned, so the picker can mark
+    which recipe is actually on the screen — otherwise the panel shows a recipe
+    that the UI displays as unselected.
+    """
     slug = db.get_state("selected_slug")
     if slug:
         return slug
-    tagged = mealie_client.list_display_recipes()
-    return tagged[0]["slug"] if tagged else None
+    recipes = mealie_client.list_all_recipes()
+    if not recipes:
+        return None
+    slug = recipes[0]["slug"]
+    db.set_state("selected_slug", slug)
+    return slug
 
 
 # ---------- Status page (sync visibility, not recipe CRUD — that's Mealie's job) ----------
 
-@app.get("/", include_in_schema=False)
-def root():
-    return RedirectResponse("/status")
+@app.get("/", response_class=HTMLResponse)
+def gallery(request: Request, q: str = "", msg: str = "", err: str = ""):
+    """The picker: every recipe, with one button to put it on the screen."""
+    error = err or None
+    recipes = []
+    try:
+        items = mealie_client.list_all_recipes(search=q)
+    except requests.RequestException as e:
+        items = []
+        error = f"לא ניתן להתחבר ל-Mealie: {e}"
+    # Use the same resolution the device does, so the badge reflects what is
+    # actually on the panel rather than only what was explicitly picked.
+    selected = _selected_slug() if items else None
+    translations = {t["mealie_slug"]: t for t in db.list_translations()} if items else {}
+    for r in items:
+        cached = translations.get(r["slug"])
+        recipes.append({
+            "slug": r["slug"],
+            "name": r["name"],
+            "title_he": cached["title_he"] if cached else None,
+            "image": mealie_client.image_url(r),
+            "is_selected": r["slug"] == selected,
+        })
+    return templates.TemplateResponse(
+        "gallery.html",
+        {"request": request, "recipes": recipes, "error": error, "msg": msg or None,
+         "q": q, "mealie_url": mealie_client.MEALIE_URL},
+    )
+
+
+@app.post("/select/{slug}")
+def select_recipe(slug: str):
+    """Put a recipe on the panel. Resets to its first page so the next button
+    press shows the start of the recipe, not wherever the last one left off."""
+    db.set_state("selected_slug", slug)
+    db.set_state("page_slug", slug)
+    db.set_state("page_index", 0)
+    return RedirectResponse(f"/?msg={quote('המתכון נבחר! לחצי על הכפתור במסך כדי להציג אותו')}",
+                            status_code=303)
+
+
+@app.get("/add", response_class=HTMLResponse)
+def add_form(request: Request, err: str = ""):
+    return templates.TemplateResponse("add.html", {"request": request, "error": err or None})
+
+
+@app.post("/add")
+async def add_recipe(
+    url: str = Form(""),
+    text: str = Form(""),
+    pdf: Optional[UploadFile] = File(None),
+):
+    """One entry point for all three input styles: a link, pasted text, or a PDF.
+
+    A URL goes through Mealie's own scraper (it handles the common recipe sites
+    well). Text and PDFs go through Claude to become structured recipes, since
+    neither has any reliable structure to parse mechanically.
+    """
+    try:
+        if url.strip():
+            slug = mealie_client.create_from_url(url.strip())
+        else:
+            raw = text
+            if pdf is not None and pdf.filename:
+                data = await pdf.read()
+                raw = _pdf_text(data)
+            if not raw.strip():
+                return RedirectResponse(
+                    f"/add?err={quote('לא הוזן מתכון. הדביקי טקסט, קישור או קובץ PDF')}",
+                    status_code=303)
+            parsed = ai.parse_recipe(raw)
+            if not parsed.title or not parsed.ingredients:
+                return RedirectResponse(
+                    f"/add?err={quote('לא הצלחתי לזהות מתכון בטקסט שהודבק')}", status_code=303)
+            slug = mealie_client.create_recipe(parsed.title)
+            mealie_client.fill_recipe(slug, parsed.ingredients, parsed.steps,
+                                      parsed.servings, parsed.total_time)
+    except requests.RequestException as e:
+        return RedirectResponse(f"/add?err={quote(f'שגיאה בשמירת המתכון: {e}')}", status_code=303)
+
+    # Select it straight away — adding a recipe almost always means wanting it.
+    db.set_state("selected_slug", slug)
+    db.set_state("page_slug", slug)
+    db.set_state("page_index", 0)
+    return RedirectResponse(f"/?msg={quote('המתכון נוסף ונבחר להצגה')}", status_code=303)
+
+
+@app.get("/recipe-image/{recipe_id}")
+def recipe_image(recipe_id: str):
+    """Proxy a Mealie thumbnail so the picker works from any device on the LAN."""
+    try:
+        data, content_type = mealie_client.fetch_image(recipe_id)
+    except requests.RequestException:
+        return Response(status_code=404)
+    return Response(content=data, media_type=content_type,
+                    headers={"Cache-Control": "public, max-age=86400"})
+
+
+def _pdf_text(data: bytes) -> str:
+    from pypdf import PdfReader
+    reader = PdfReader(BytesIO(data))
+    return "\n".join((p.extract_text() or "") for p in reader.pages)
 
 
 @app.get("/status", response_class=HTMLResponse)

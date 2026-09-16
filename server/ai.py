@@ -55,6 +55,41 @@ SYSTEM_PROMPT = (
 )
 
 
+class ParsedRecipe(BaseModel):
+    title: str
+    ingredients: List[str]
+    steps: List[str]
+    servings: str
+    total_time: str
+
+
+PARSE_PROMPT = (
+    "You extract a structured recipe from messy input — pasted text, or text "
+    "pulled out of a PDF, which may carry page numbers, headers, footers and "
+    "broken line wrapping. Return the recipe's title, one entry per "
+    "ingredient, and one entry per preparation step.\n\n"
+    "Rejoin lines that a PDF split mid-sentence, and drop anything that is not "
+    "part of the recipe: page numbers, running headers, adverts, blog "
+    "preamble, comments. Keep the original language of the recipe — do NOT "
+    "translate here; a later step handles Hebrew. Keep quantities and units "
+    "exactly as written. If servings or total time are not stated, return an "
+    "empty string for them rather than guessing. If the input does not look "
+    "like a recipe at all, return an empty title and empty lists."
+)
+
+
+def parse_recipe(text: str) -> ParsedRecipe:
+    """Turn free text (or PDF-extracted text) into a structured recipe."""
+    response = client.messages.parse(
+        model=MODEL,
+        max_tokens=4096,
+        system=PARSE_PROMPT,
+        messages=[{"role": "user", "content": text[:100_000]}],
+        output_format=ParsedRecipe,
+    )
+    return response.parsed_output
+
+
 def translate_to_hebrew(
     title: str,
     ingredients: list[str],

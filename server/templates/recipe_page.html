@@ -47,8 +47,17 @@
   .section .meta { font-size: 17px; font-weight: 400; }
   /* The measured box. Pagination packs items against this element's
      clientHeight, so its height must be fixed by the layout (flex:1 inside a
-     fixed-height body) and never grow with content. */
-  .content { flex: 1; min-height: 0; overflow: hidden; }
+     fixed-height body) and never grow with content.
+     Ingredient lines are short, so they flow into two columns — one column left
+     half the screen empty and wasted a page for every ~11 ingredients. */
+  .content {
+    flex: 1; min-height: 0; overflow: hidden;
+    column-count: {{ columns }};
+    column-gap: 30px;
+    column-fill: auto;
+  }
+  /* Keep a list item from being split across the column break mid-sentence. */
+  li { break-inside: avoid; }
   ul, ol {
     font-size: 19px;
     line-height: 1.45;

@@ -60,8 +60,10 @@ def _meta_line(recipe) -> str:
     return " · ".join(parts)
 
 
-def _page_html(recipe, section, items, ordered, start_number, pager, low_battery, meta=""):
+def _page_html(recipe, section, items, ordered, start_number, pager, low_battery,
+               meta="", columns=1):
     return _env.get_template("recipe_page.html").render(
+        columns=columns,
         title=recipe["title_he"],
         section=section,
         meta=meta,
@@ -75,7 +77,7 @@ def _page_html(recipe, section, items, ordered, start_number, pager, low_battery
     )
 
 
-def _pack(page, recipe, section, items, ordered, low_battery) -> list[list[str]]:
+def _pack(page, recipe, section, items, ordered, low_battery, columns=1) -> list[list[str]]:
     """Split `items` into groups that each fit one 800x480 screen.
 
     Heights are measured in the real browser rather than estimated: step text
@@ -85,8 +87,10 @@ def _pack(page, recipe, section, items, ordered, low_battery) -> list[list[str]]
     """
     if not items:
         return []
+    # Measure with the same column count the real page uses: a narrower column
+    # wraps text differently, so heights measured single-column would be wrong.
     page.set_content(
-        _page_html(recipe, section, items, ordered, 1, "", low_battery),
+        _page_html(recipe, section, items, ordered, 1, "", low_battery, columns=columns),
         wait_until="networkidle",
     )
     measured = page.evaluate(
@@ -102,7 +106,10 @@ def _pack(page, recipe, section, items, ordered, low_battery) -> list[list[str]]
             };
         }"""
     )
-    available, heights = measured["available"], measured["heights"]
+    # Each column is a full screen-height of space. Trim a little off the budget
+    # because the browser balances columns rather than filling them exactly.
+    available = measured["available"] * columns * 0.96
+    heights = measured["heights"]
 
     pages, current, used = [], [], 0.0
     for item, height in zip(items, heights):
@@ -146,8 +153,11 @@ def render_recipe_pages(recipe: dict, low_battery: bool = False) -> list[bytes]:
             if _fits_on_one_page(page, recipe, low_battery):
                 return [page.screenshot()]
 
-            ing_pages = _pack(page, recipe, "מצרכים", ingredients, False, low_battery)
-            step_pages = _pack(page, recipe, "הוראות הכנה", steps, True, low_battery)
+            # Ingredients are short lines and pack well two-up; steps are
+            # paragraphs and stay one column, where they are easier to read from
+            # across a kitchen.
+            ing_pages = _pack(page, recipe, "מצרכים", ingredients, False, low_battery, columns=2)
+            step_pages = _pack(page, recipe, "הוראות הכנה", steps, True, low_battery, columns=1)
             total = len(ing_pages) + len(step_pages)
 
             shots, n, step_start = [], 0, 1
@@ -156,7 +166,8 @@ def render_recipe_pages(recipe: dict, low_battery: bool = False) -> list[bytes]:
                 page.set_content(
                     _page_html(recipe, "מצרכים", group, False, 1,
                                f"{n}/{total}", low_battery,
-                               meta=_meta_line(recipe) if n == 1 else ""),
+                               meta=_meta_line(recipe) if n == 1 else "",
+                               columns=2),
                     wait_until="networkidle",
                 )
                 shots.append(page.screenshot())
