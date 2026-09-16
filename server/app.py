@@ -28,10 +28,10 @@ BASE_DIR = Path(__file__).parent
 app = FastAPI(title="TRMNL Recipe Book")
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
-# In-memory render cache, keyed by (slug, low_battery). Cleared per-slug
-# whenever that recipe gets a fresh translation (i.e. its Mealie content
-# actually changed) — see _clear_cache below.
-_bitmap_cache: dict[tuple[str, bool], bytes] = {}
+# In-memory render cache, keyed by (slug, low_battery), holding every rendered
+# page of that recipe. Cleared per-slug whenever that recipe gets a fresh
+# translation (i.e. its Mealie content actually changed) — see _clear_cache.
+_bitmap_cache: dict[tuple[str, bool], list[bytes]] = {}
 
 
 def _clear_cache(slug: str):
@@ -79,12 +79,28 @@ def _ensure_translated(slug: str) -> dict:
     return db.get_translation(slug)
 
 
-def _get_device_png(slug: str, low_battery: bool) -> bytes:
+def _get_device_pages(slug: str, low_battery: bool) -> list[bytes]:
+    """All screens for a recipe, rendered once and cached.
+
+    Rendering spawns Chromium and takes seconds, so pages are built as a set the
+    first time a recipe is shown; paging through it afterwards is just a list
+    index and stays instant on battery.
+    """
     key = (slug, low_battery)
     if key not in _bitmap_cache:
         translation = _ensure_translated(slug)
-        _bitmap_cache[key] = render.render_recipe_device_png(translation, low_battery=low_battery)
+        _bitmap_cache[key] = render.render_recipe_device_pages(translation, low_battery=low_battery)
     return _bitmap_cache[key]
+
+
+def _selected_slug() -> Optional[str]:
+    """The recipe chosen in the web UI, falling back to the first tagged one so
+    the panel still shows something if nothing has been picked yet."""
+    slug = db.get_state("selected_slug")
+    if slug:
+        return slug
+    tagged = mealie_client.list_display_recipes()
+    return tagged[0]["slug"] if tagged else None
 
 
 # ---------- Status page (sync visibility, not recipe CRUD — that's Mealie's job) ----------
@@ -159,31 +175,51 @@ def preview(slug: str):
 
 @app.get("/device/next.png")
 def device_next(battery_mv: Optional[int] = None):
-    tagged = mealie_client.list_display_recipes()
-    if not tagged:
+    """The button's endpoint: advance one page through the selected recipe.
+
+    The button used to jump to a different recipe, which made long recipes
+    unusable — most of the text was simply never reachable. Now the recipe is
+    chosen in the web UI and the button pages through it, wrapping back to the
+    first page at the end.
+    """
+    slug = _selected_slug()
+    if not slug:
         return Response(status_code=204)
-    slugs = [r["slug"] for r in tagged]
-    current = db.get_state("current_recipe_slug")
-    if current is not None and current in slugs:
-        idx = (slugs.index(current) + 1) % len(slugs)
-    else:
-        idx = 0
-    next_slug = slugs[idx]
-    db.set_state("current_recipe_slug", next_slug)
     low_battery = battery_mv is not None and battery_mv < 3300
-    return Response(content=_get_device_png(next_slug, low_battery), media_type="image/png")
+    pages = _get_device_pages(slug, low_battery)
+    if not pages:
+        return Response(status_code=204)
+
+    try:
+        page_index = int(db.get_state("page_index") or 0)
+    except ValueError:
+        page_index = 0
+    # Advance only if we are still on the recipe we last served; selecting a new
+    # recipe in the UI resets to its first page rather than landing mid-way.
+    if db.get_state("page_slug") == slug:
+        page_index = (page_index + 1) % len(pages)
+    else:
+        page_index = 0
+    db.set_state("page_slug", slug)
+    db.set_state("page_index", page_index)
+    return Response(content=pages[page_index], media_type="image/png")
 
 
 @app.get("/device/current.png")
 def device_current(battery_mv: Optional[int] = None):
-    tagged = mealie_client.list_display_recipes()
-    if not tagged:
+    """The current page without advancing — for refreshes that aren't a press."""
+    slug = _selected_slug()
+    if not slug:
         return Response(status_code=204)
-    slugs = [r["slug"] for r in tagged]
-    current = db.get_state("current_recipe_slug")
-    slug = current if current is not None and current in slugs else slugs[0]
     low_battery = battery_mv is not None and battery_mv < 3300
-    return Response(content=_get_device_png(slug, low_battery), media_type="image/png")
+    pages = _get_device_pages(slug, low_battery)
+    if not pages:
+        return Response(status_code=204)
+    try:
+        page_index = int(db.get_state("page_index") or 0)
+    except ValueError:
+        page_index = 0
+    return Response(content=pages[min(page_index, len(pages) - 1)], media_type="image/png")
 
 
 @app.get("/device/battery")

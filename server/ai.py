@@ -45,12 +45,13 @@ SYSTEM_PROMPT = (
     "180°C. Convert temperatures and sizes inside the step text too, not just "
     "the ingredient list. Leave units that are already metric, and genuinely "
     "unitless counts ('2 eggs', '1 onion'), exactly as they are.\n\n"
-    "Also translate the serving count and total time into short, natural "
-    "Hebrew as they would appear on a recipe card — for example '4 מנות' "
-    "and 'שעה ו-5 דקות'. Render servings as a whole number when it is one: "
-    "Mealie sends '4.0', so write '4 מנות', never '4.0'. If either value is "
-    "missing or empty, return an empty string for it rather than inventing "
-    "a value."
+    "Also give the serving count and total time in short, natural Hebrew. The "
+    "display already prints the labels 'מנות:' and 'זמן הכנה:', so return only "
+    "the values themselves and never repeat those words. For servings return "
+    "just the count — Mealie sends '4.0', so return '4' (or a range like "
+    "'4-6'), never '4.0' and never '4 מנות'. For the time return a phrase like "
+    "'שעה ו-5 דקות' or '35 דקות'. If either value is missing or empty, return "
+    "an empty string for it rather than inventing a value."
 )
 
 

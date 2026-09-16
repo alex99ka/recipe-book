@@ -47,10 +47,145 @@ def render_recipe_png(recipe: dict, low_battery: bool = False) -> bytes:
     return png_bytes
 
 
+def _lines(value: str) -> list[str]:
+    return [line for line in (value or "").splitlines() if line.strip()]
+
+
+def _meta_line(recipe) -> str:
+    parts = []
+    if recipe.get("servings"):
+        parts.append("מנות: " + str(recipe["servings"]))
+    if recipe.get("time_minutes"):
+        parts.append("זמן הכנה: " + str(recipe["time_minutes"]))
+    return " · ".join(parts)
+
+
+def _page_html(recipe, section, items, ordered, start_number, pager, low_battery, meta=""):
+    return _env.get_template("recipe_page.html").render(
+        title=recipe["title_he"],
+        section=section,
+        meta=meta,
+        items=items,
+        ordered=ordered,
+        start_number=start_number,
+        pager=pager,
+        low_battery=low_battery,
+        font_regular=(FONTS_DIR / "NotoSansHebrew-Regular.ttf").as_posix(),
+        font_bold=(FONTS_DIR / "NotoSansHebrew-Bold.ttf").as_posix(),
+    )
+
+
+def _pack(page, recipe, section, items, ordered, low_battery) -> list[list[str]]:
+    """Split `items` into groups that each fit one 800x480 screen.
+
+    Heights are measured in the real browser rather than estimated: step text
+    varies enormously (one line to a full paragraph), so any line-count guess
+    either wastes most of the screen or overflows it. Renders the whole list
+    once, reads each <li>'s height, then fills pages greedily.
+    """
+    if not items:
+        return []
+    page.set_content(
+        _page_html(recipe, section, items, ordered, 1, "", low_battery),
+        wait_until="networkidle",
+    )
+    measured = page.evaluate(
+        """() => {
+            const box = document.querySelector('.content');
+            const lis = [...document.querySelectorAll('.content li')];
+            return {
+                available: box.clientHeight,
+                heights: lis.map(li => {
+                    const s = window.getComputedStyle(li);
+                    return li.offsetHeight + parseFloat(s.marginBottom || 0);
+                }),
+            };
+        }"""
+    )
+    available, heights = measured["available"], measured["heights"]
+
+    pages, current, used = [], [], 0.0
+    for item, height in zip(items, heights):
+        # An item taller than a whole screen can never fit; give it its own page
+        # and let it clip rather than looping forever.
+        if current and used + height > available:
+            pages.append(current)
+            current, used = [], 0.0
+        current.append(item)
+        used += height
+    if current:
+        pages.append(current)
+    return pages
+
+
+def _fits_on_one_page(page, recipe, low_battery) -> bool:
+    """True if the original two-column layout holds the whole recipe. Short
+    recipes keep that denser look; only long ones get paginated."""
+    page.set_content(_render_html(recipe, low_battery=low_battery), wait_until="networkidle")
+    return page.evaluate(
+        "() => document.body.scrollHeight <= document.body.clientHeight"
+        " && [...document.querySelectorAll('.col')].every("
+        "     c => c.scrollHeight <= c.clientHeight)"
+    )
+
+
+def render_recipe_pages(recipe: dict, low_battery: bool = False) -> list[bytes]:
+    """Render a recipe as one or more 800x480 screens.
+
+    Returns plain (undithered) PNGs, one per page. A recipe that fits keeps the
+    two-column layout as a single page; longer ones become single-column pages —
+    ingredients first, then the steps — so nothing is silently cut off.
+    """
+    ingredients = _lines(recipe["ingredients_he"])
+    steps = _lines(recipe["steps_he"])
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": PANEL_WIDTH, "height": PANEL_HEIGHT})
+        try:
+            if _fits_on_one_page(page, recipe, low_battery):
+                return [page.screenshot()]
+
+            ing_pages = _pack(page, recipe, "מצרכים", ingredients, False, low_battery)
+            step_pages = _pack(page, recipe, "הוראות הכנה", steps, True, low_battery)
+            total = len(ing_pages) + len(step_pages)
+
+            shots, n, step_start = [], 0, 1
+            for group in ing_pages:
+                n += 1
+                page.set_content(
+                    _page_html(recipe, "מצרכים", group, False, 1,
+                               f"{n}/{total}", low_battery,
+                               meta=_meta_line(recipe) if n == 1 else ""),
+                    wait_until="networkidle",
+                )
+                shots.append(page.screenshot())
+            for group in step_pages:
+                n += 1
+                page.set_content(
+                    _page_html(recipe, "הוראות הכנה", group, True, step_start,
+                               f"{n}/{total}", low_battery),
+                    wait_until="networkidle",
+                )
+                shots.append(page.screenshot())
+                step_start += len(group)
+            return shots
+        finally:
+            browser.close()
+
+
+def render_recipe_device_pages(recipe: dict, low_battery: bool = False) -> list[bytes]:
+    """Every page of a recipe, each as a device-ready dithered PNG."""
+    return [_to_device_png(p) for p in render_recipe_pages(recipe, low_battery=low_battery)]
+
+
 def render_recipe_device_png(recipe: dict, low_battery: bool = False) -> bytes:
     """Render a recipe to a dithered black/white PNG (stored 8-bit), ready for the device's
     ESPHome `online_image` (format: PNG, type: BINARY) to fetch and draw."""
-    png_bytes = render_recipe_png(recipe, low_battery=low_battery)
+    return _to_device_png(render_recipe_png(recipe, low_battery=low_battery))
+
+
+def _to_device_png(png_bytes: bytes) -> bytes:
     img = Image.open(BytesIO(png_bytes)).convert("L")
     img = img.resize((PANEL_WIDTH, PANEL_HEIGHT))
     bitmap = img.convert("1", dither=Image.FLOYDSTEINBERG)
