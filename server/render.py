@@ -48,14 +48,20 @@ def render_recipe_png(recipe: dict, low_battery: bool = False) -> bytes:
 
 
 def render_recipe_device_png(recipe: dict, low_battery: bool = False) -> bytes:
-    """Render a recipe straight to a 1-bit dithered PNG, ready for the device's
+    """Render a recipe to a dithered black/white PNG (stored 8-bit), ready for the device's
     ESPHome `online_image` (format: PNG, type: BINARY) to fetch and draw."""
     png_bytes = render_recipe_png(recipe, low_battery=low_battery)
     img = Image.open(BytesIO(png_bytes)).convert("L")
     img = img.resize((PANEL_WIDTH, PANEL_HEIGHT))
     bitmap = img.convert("1", dither=Image.FLOYDSTEINBERG)
     out = BytesIO()
-    bitmap.save(out, format="PNG")
+    # Dither to pure black/white (correct for a 1-bit e-ink panel), but write the
+    # file as 8-bit greyscale rather than a 1-bit PNG. ESPHome decodes with pngle,
+    # and 8-bit is the only depth actually proven to decode on this device; a
+    # 1-bit source was never confirmed working. Pixel values are still only
+    # 0 and 255, so `type: BINARY` thresholds them identically and the rendered
+    # result is visually unchanged — this only widens the stored bit depth.
+    bitmap.convert("L").save(out, format="PNG")
     return out.getvalue()
 
 

@@ -110,7 +110,13 @@ display:
     reset_pin: GPIO38
     update_interval: never  # we redraw explicitly, only when a new image lands
     lambda: |-
-      it.image(0, 0, id(recipe_image));
+      // color_on/color_off swapped deliberately. The server renders the recipe
+      // the human-readable way round (white background, black text - measured
+      // 93% light pixels), but ESPHome's BINARY mapping treats the light
+      // background as "on" and drew it black, so the panel came out inverted.
+      // Swapping these two renders it as intended without touching the render,
+      // which stays semantically correct for previews and debugging.
+      it.image(0, 0, id(recipe_image), COLOR_OFF, COLOR_ON);
 
 image:
   - platform: online_image
