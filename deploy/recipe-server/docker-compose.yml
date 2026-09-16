@@ -14,3 +14,15 @@ services:
       - "8001:8000"
     env_file:
       - .env
+    networks:
+      - default
+      - mealie
+
+networks:
+  # Mealie runs from its own compose project (~/docker/mealie). Joining its
+  # network lets us reach it as http://mealie:9000 (its in-container port)
+  # instead of via the host's published 9090 — no dependency on the Pi's LAN
+  # IP, and mDNS names don't resolve inside containers anyway.
+  mealie:
+    external: true
+    name: mealie_default

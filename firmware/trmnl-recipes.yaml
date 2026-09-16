@@ -20,7 +20,7 @@ substitutions:
   # hardcoding an IP that changes on DHCP renewal. Port 8000 was taken by
   # another app already running on the Pi (calmsense-backend), so this
   # server runs on 8001 instead.
-  server_host: pi5-home-server.local
+  server_host: 192.168.1.227
   server_port: "8001"
 
 esphome:
@@ -115,7 +115,7 @@ display:
 image:
   - platform: online_image
     id: recipe_image
-    url: "http://pi5-home-server.local:8001/device/next.png"  # overwritten each wake by wifi on_connect, above
+    url: "http://${server_host}:${server_port}/device/next.png"  # overwritten each wake by wifi on_connect, above
     format: PNG
     type: BINARY
     update_interval: never  # fetched explicitly on WiFi connect, not polled
@@ -154,9 +154,13 @@ deep_sleep:
   id: deep_sleep_1
   run_duration: 30s
   sleep_duration: 168h
+  # GPIO2 (key1), confirmed empirically: with sensors on GPIO2/GPIO3/GPIO5 wired
+  # up, only GPIO2 ever logged a press. Matches Seeed's official ESPHome guide.
+  # This was GPIO5, which is why button presses never woke the device.
   wakeup_pin:
-    number: GPIO5
+    number: GPIO2
     inverted: true
+    allow_other_uses: true   # also read as a binary_sensor below
     mode:
       input: true
       pullup: true
@@ -164,3 +168,32 @@ deep_sleep:
   # pin is somehow still in the "wake" state right as we try to sleep, stay
   # awake instead of sleeping-then-instantly-rewaking in a tight loop.
   wakeup_pin_mode: KEEP_AWAKE
+
+# ---- Button (key1, GPIO2). Confirmed empirically: sensors were wired to all
+# three candidate pins (GPIO2/GPIO3/GPIO5) and only GPIO2 ever logged a press.
+# This matches Seeed's official ESPHome guide (key1=GPIO2, key2=GPIO3):
+#   https://wiki.seeedstudio.com/ogdiy_kit_works_with_esphome/
+# It was previously GPIO5 (from Seeed's Arduino reference firmware, where
+# PIN_INTERRUPT is GPIO5) — wrong for this board, so presses did nothing at all:
+# GPIO5 was the deep-sleep wakeup source with no button behind it, and there was
+# no press handler either. GPIO2 is now both the wake source and the awake-press
+# handler, so the button works in both states.
+binary_sensor:
+  - platform: gpio
+    id: key1
+    name: "Key1 (GPIO2)"
+    pin:
+      number: GPIO2
+      inverted: true
+      allow_other_uses: true   # also the deep_sleep wakeup_pin above
+      mode:
+        input: true
+        pullup: true
+    filters:
+      - delayed_on: 30ms
+    on_press:
+      then:
+        - logger.log: "KEY1 (GPIO2) pressed — refetching"
+        - online_image.set_url:
+            id: recipe_image
+            url: "http://${server_host}:${server_port}/device/next.png"
