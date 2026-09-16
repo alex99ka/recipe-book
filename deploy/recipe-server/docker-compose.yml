@@ -1,5 +1,5 @@
-# Recipe book server: syncs Mealie-tagged recipes, translates via Claude,
-# serves the device-facing bitmap API. Deployed on pi5-home-server.
+# Recipe book server: syncs Mealie recipes, translates via Claude, serves the
+# device-facing bitmap API. Deployed on pi5-home-server.
 # Port 8001 chosen since 8000 was already taken by calmsense-backend.
 #
 # Deploy: from this directory on the Pi (with a sibling `server/` checkout
@@ -14,9 +14,42 @@ services:
       - "8001:8000"
     env_file:
       - .env
+    depends_on:
+      db:
+        condition: service_healthy
     networks:
       - default
       - mealie
+
+  # Postgres runs here on the Pi rather than in a managed cloud. This database
+  # holds only a Hebrew-translation cache and a little device state (selected
+  # recipe, page index, battery) — nothing outside this Pi ever reads it. It
+  # previously lived in Supabase's ap-northeast-1 region, which made every state
+  # read an ~880ms round trip to Tokyo; the device's own HTTP timeout is 15s, so
+  # a handful of those consumed a third of its budget and kept the battery-
+  # powered panel awake needlessly. Locally it is ~1ms, and the display keeps
+  # working when the internet is down (cached recipes at least — adding a new
+  # one still needs the Claude API).
+  db:
+    image: postgres:16-alpine
+    container_name: recipe-db
+    restart: always
+    environment:
+      POSTGRES_USER: recipes
+      POSTGRES_DB: recipes
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - recipe-db-data:/var/lib/postgresql/data
+    healthcheck:
+      # recipe-server opens its connection pool during startup and would crash
+      # if Postgres were not accepting connections yet.
+      test: ["CMD-SHELL", "pg_isready -U recipes -d recipes"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  recipe-db-data:
 
 networks:
   # Mealie runs from its own compose project (~/docker/mealie). Joining its

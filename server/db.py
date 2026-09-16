@@ -92,6 +92,38 @@ def get_state(key, default=None):
         return row["value"] if row else default
 
 
+def get_states(keys: list[str]) -> dict:
+    """Several state values in one round trip.
+
+    The database lives in ap-northeast-1 while this server runs in Israel, so a
+    round trip costs ~880ms. The device's request path touched state five times,
+    which alone accounted for over four seconds of its fifteen-second timeout
+    budget and kept the panel awake burning battery. Batching matters far more
+    here than it would against a local database.
+    """
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT key, value FROM state WHERE key = ANY(%s)", (keys,)
+        ).fetchall()
+    found = {r["key"]: r["value"] for r in rows}
+    return {k: found.get(k) for k in keys}
+
+
+def set_states(values: dict):
+    """Write several state values in one round trip. See get_states."""
+    if not values:
+        return
+    items = list(values.items())
+    placeholders = ", ".join(["(%s, %s)"] * len(items))
+    params = [str(v) for pair in items for v in pair]
+    with get_conn() as conn:
+        conn.execute(
+            f"INSERT INTO state (key, value) VALUES {placeholders} "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params,
+        )
+
+
 def set_state(key, value):
     with get_conn() as conn:
         conn.execute(

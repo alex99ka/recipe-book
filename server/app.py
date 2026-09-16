@@ -8,6 +8,7 @@ the e-ink device as a PNG.
 
 Run with: uvicorn app:app --host 0.0.0.0 --port 8000
 """
+import threading
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
@@ -45,6 +46,18 @@ def _clear_cache(slug: str):
 @app.on_event("startup")
 def startup():
     db.init_db()
+    # Rendered pages live in memory, so a restart (deploy, reboot, crash) leaves
+    # the cache empty and the next button press would answer 204 and change
+    # nothing. Rebuild the selected recipe in the background so the panel keeps
+    # working across restarts without anyone noticing.
+    def _prime():
+        try:
+            slug = db.get_state("selected_slug")
+            if slug:
+                _warm(slug)
+        except Exception:
+            pass  # never let cache warming stop the server from starting
+    threading.Thread(target=_prime, daemon=True).start()
 
 
 def _ensure_translated(slug: str) -> dict:
@@ -80,6 +93,40 @@ def _ensure_translated(slug: str) -> dict:
     )
     _clear_cache(slug)
     return db.get_translation(slug)
+
+
+_warming: set[str] = set()
+_warm_lock = threading.Lock()
+
+
+def _warm(slug: str):
+    """Translate and render a recipe ahead of the device asking for it.
+
+    The device's HTTP timeout is 15s, but a first-time translation plus render
+    takes a minute or more. Doing that work inside the device's request meant it
+    always timed out and the panel silently kept its old image, no matter how
+    many times the button was pressed. So the work happens when the recipe is
+    chosen in the UI instead — by the time anyone presses the button, the PNG is
+    already cached and served in milliseconds.
+    """
+    with _warm_lock:
+        if slug in _warming:
+            return
+        _warming.add(slug)
+    try:
+        _get_device_pages(slug, False)
+    except Exception:
+        # Deliberately swallowed: this runs detached from any request, and a
+        # failure here must not take the server down. The UI reports the recipe
+        # as still preparing, and the next attempt retries.
+        pass
+    finally:
+        with _warm_lock:
+            _warming.discard(slug)
+
+
+def _is_ready(slug: str) -> bool:
+    return (slug, False) in _bitmap_cache
 
 
 def _get_device_pages(slug: str, low_battery: bool) -> list[bytes]:
@@ -143,7 +190,9 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = ""):
     return templates.TemplateResponse(
         "gallery.html",
         {"request": request, "recipes": recipes, "error": error, "msg": msg or None,
-         "q": q, "mealie_url": mealie_client.MEALIE_URL, "pending": _panel_pending()},
+         "q": q, "mealie_url": mealie_client.MEALIE_URL,
+         "pending": _panel_pending() and (not selected or _is_ready(selected)),
+         "preparing": bool(selected) and not _is_ready(selected)},
     )
 
 
@@ -188,6 +237,9 @@ def _select(slug: str):
     # pending until someone presses the button. Without this the UI looks like
     # nothing happened.
     db.set_state("selected_at", datetime.now(timezone.utc).isoformat())
+    # Prepare it now, while a human is looking at a web page and can be told
+    # it's working — rather than when the device asks and can only wait 15s.
+    threading.Thread(target=_warm, args=(slug,), daemon=True).start()
 
 
 @app.get("/add", response_class=HTMLResponse)
@@ -350,26 +402,36 @@ def device_next(battery_mv: Optional[int] = None):
     chosen in the web UI and the button pages through it, wrapping back to the
     first page at the end.
     """
-    slug = _selected_slug()
+    # One batched read instead of three separate ones — see db.get_states.
+    state = db.get_states(["selected_slug", "page_index", "page_slug"])
+    slug = state["selected_slug"] or _selected_slug()
     if not slug:
         return Response(status_code=204)
     low_battery = battery_mv is not None and battery_mv < 3300
+
+    # Never render inside the device's request: it times out after 15s, so a
+    # slow first render would just fail and leave the panel stale. If the recipe
+    # is not ready, start preparing it and answer immediately — the panel keeps
+    # its current image and the next press shows the new one.
+    if (slug, low_battery) not in _bitmap_cache:
+        threading.Thread(target=_warm, args=(slug,), daemon=True).start()
+        return Response(status_code=204)
+
     pages = _get_device_pages(slug, low_battery)
     if not pages:
         return Response(status_code=204)
 
     try:
-        page_index = int(db.get_state("page_index") or 0)
+        page_index = int(state["page_index"] or 0)
     except ValueError:
         page_index = 0
     # Advance only if we are still on the recipe we last served; selecting a new
     # recipe in the UI resets to its first page rather than landing mid-way.
-    if db.get_state("page_slug") == slug:
+    if state["page_slug"] == slug:
         page_index = (page_index + 1) % len(pages)
     else:
         page_index = 0
-    db.set_state("page_slug", slug)
-    db.set_state("page_index", page_index)
+    db.set_states({"page_slug": slug, "page_index": page_index})
     return Response(content=pages[page_index], media_type="image/png")
 
 
@@ -392,6 +454,8 @@ def device_current(battery_mv: Optional[int] = None):
 
 @app.get("/device/battery")
 def device_battery(battery_mv: int):
-    db.set_state("last_battery_mv", battery_mv)
-    db.set_state("last_seen_at", datetime.now(timezone.utc).isoformat())
+    db.set_states({
+        "last_battery_mv": battery_mv,
+        "last_seen_at": datetime.now(timezone.utc).isoformat(),
+    })
     return Response(status_code=204)
