@@ -90,6 +90,43 @@ def parse_recipe(text: str) -> ParsedRecipe:
     return response.parsed_output
 
 
+class ExtractedRecipes(BaseModel):
+    recipes: List[ParsedRecipe]
+
+
+EXTRACT_PROMPT = (
+    "You extract complete recipes from a cookbook's raw text. The text comes "
+    "from a PDF, so expect broken line wrapping, page numbers, running headers, "
+    "photo captions and table-of-contents listings mixed in.\n\n"
+    "Return every complete recipe you find. A complete recipe has a title AND "
+    "an ingredient list AND preparation steps. Be strict about this:\n"
+    "- A table of contents is a list of titles with page numbers and no "
+    "ingredients. Never return those as recipes.\n"
+    "- An introduction, a chapter heading, an author's note or a section on "
+    "'types of tofu' or 'getting to know spices' is not a recipe.\n"
+    "- If a recipe is cut off because the text ends mid-way, skip it rather "
+    "than inventing the missing part. It will be picked up from the "
+    "neighbouring chunk.\n\n"
+    "Keep the original language and keep quantities and units exactly as "
+    "written — do not translate and do not convert here; later steps handle "
+    "that. Rejoin lines the PDF split mid-sentence. If servings or total time "
+    "are not stated, return empty strings. Return an empty list if the text "
+    "contains no complete recipes at all."
+)
+
+
+def extract_recipes(text: str) -> list[ParsedRecipe]:
+    """Pull every complete recipe out of a chunk of cookbook text."""
+    response = client.messages.parse(
+        model=MODEL,
+        max_tokens=16000,
+        system=EXTRACT_PROMPT,
+        messages=[{"role": "user", "content": text[:200_000]}],
+        output_format=ExtractedRecipes,
+    )
+    return response.parsed_output.recipes
+
+
 class RecipeMetadata(BaseModel):
     category: str
     tags: List[str]

@@ -5,10 +5,12 @@
 # Eink_Project, src/DEV_Config.h + include/config.h, board macro
 # BOARD_XIAO_EPAPER_DISPLAY ("Pin definition for TRMNL 7inch5 OG DIY Kit").
 # An earlier version of this file guessed pins from a generic EE04 schematic
-# that turned out to be for a different board revision — wrong CS/RST/DC,
-# and a "3 buttons" theory that was also wrong: the board has one button
-# (silkscreen "KEY3", GPIO5), read by press *duration* for short/double-click
-# /long-press/reset, not three separate wake sources.
+# that turned out to be for a different board revision (wrong CS/RST/DC), and
+# claimed the board had a single button on GPIO5 read by press duration. That
+# was wrong too: GPIO2 is the button that actually responds, matching Seeed's
+# ESPHome guide (key1=GPIO2, key2=GPIO3). All three candidate pins are wired
+# as wake sources here, and whichever endpoint the server sees tells us which
+# physical key was pressed.
 #
 # Setup:
 #   1. cp secrets.yaml.example secrets.yaml, fill in your WiFi + a generated
@@ -16,10 +18,9 @@
 #   2. esphome run trmnl-recipes.yaml
 
 substitutions:
-  # The Pi's real mDNS hostname (avahi already runs there) — avoids
-  # hardcoding an IP that changes on DHCP renewal. Port 8000 was taken by
-  # another app already running on the Pi (calmsense-backend), so this
-  # server runs on 8001 instead.
+  # The Pi's LAN IP, not its .local name: the ESP32 gets the ISP's resolvers
+  # via DHCP and cannot resolve .local, so every request died before leaving
+  # the board. Port 8000 was taken by calmsense-backend, hence 8001.
   server_host: 192.168.1.227
   server_port: "8001"
 
@@ -92,9 +93,32 @@ wifi:
           on_error:
             then:
               - logger.log: "battery telemetry POST failed (non-fatal, continuing)"
+      # Which screen to fetch depends on how we woke. Deciding it here means
+      # one request per wake — the panel is on battery, and every extra second
+      # awake costs charge.
+      #   timer wake      -> the idle screen (weather + calendar)
+      #   KEY2 / KEY3     -> previous / next page
+      #   KEY1 or a reset -> load the recipe chosen in the app, from page 1
       - online_image.set_url:
           id: recipe_image
-          url: "http://${server_host}:${server_port}/device/next.png"
+          url: !lambda |-
+            std::string base = "http://${server_host}:${server_port}/device/";
+            std::string page = "load.png";
+            if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER) {
+              page = "idle.png";
+            } else {
+              uint64_t mask = esp_sleep_get_ext1_wakeup_status();
+              if (mask & (1ULL << 3)) page = "prev.png";
+              else if (mask & (1ULL << 5)) page = "next.png";
+              // No separate "which key" report is needed: the endpoint that
+              // gets hit identifies the pin, and the server logs every request.
+              // That is how the physical buttons get mapped — the device sleeps
+              // far faster than a serial session can attach, which defeated
+              // every earlier attempt to map them over USB.
+              ESP_LOGI("wake", "ext1 mask=0x%llx", (unsigned long long) mask);
+            }
+            ESP_LOGI("wake", "fetching %s", page.c_str());
+            return base + page;
 
 captive_portal:
 
@@ -177,47 +201,92 @@ sensor:
 deep_sleep:
   id: deep_sleep_1
   run_duration: 30s
-  sleep_duration: 168h
-  # GPIO2 (key1), confirmed empirically: with sensors on GPIO2/GPIO3/GPIO5 wired
-  # up, only GPIO2 ever logged a press. Matches Seeed's official ESPHome guide.
-  # This was GPIO5, which is why button presses never woke the device.
-  wakeup_pin:
-    number: GPIO2
-    inverted: true
-    allow_other_uses: true   # also read as a binary_sensor below
-    mode:
-      input: true
-      pullup: true
-  # Extra safety net on top of the binary_sensor workaround above: if the
-  # pin is somehow still in the "wake" state right as we try to sleep, stay
-  # awake instead of sleeping-then-instantly-rewaking in a tight loop.
-  wakeup_pin_mode: KEEP_AWAKE
+  # Wakes on its own every 45min so the idle screen can refresh without anyone
+  # touching it. The server decides whether enough idle time has actually
+  # passed, so most of these wakes fetch nothing and go straight back to sleep.
+  sleep_duration: 45min
+  # ext1 rather than a single wakeup_pin: EXT0 supports exactly one pin, and
+  # three buttons need to wake the device. ANY_LOW because each button pulls
+  # its pin low when pressed.
+  #
+  # Note there is no wakeup_pin_mode here — that option belongs to the single
+  # wakeup_pin form. The self-wake loop it used to guard against was caused by
+  # an unheld pull-up on a floating pin; these three are held by the
+  # binary_sensor pull-ups below, which are configured for the same pins.
+  esp32_ext1_wakeup:
+    pins:
+      - number: GPIO2
+        allow_other_uses: true
+      - number: GPIO3
+        allow_other_uses: true
+      - number: GPIO5
+        allow_other_uses: true
+    mode: ANY_LOW
 
-# ---- Button (key1, GPIO2). Confirmed empirically: sensors were wired to all
-# three candidate pins (GPIO2/GPIO3/GPIO5) and only GPIO2 ever logged a press.
-# This matches Seeed's official ESPHome guide (key1=GPIO2, key2=GPIO3):
-#   https://wiki.seeedstudio.com/ogdiy_kit_works_with_esphome/
-# It was previously GPIO5 (from Seeed's Arduino reference firmware, where
-# PIN_INTERRUPT is GPIO5) — wrong for this board, so presses did nothing at all:
-# GPIO5 was the deep-sleep wakeup source with no button behind it, and there was
-# no press handler either. GPIO2 is now both the wake source and the awake-press
-# handler, so the button works in both states.
+# ---- Buttons. All three candidate pins are wired: GPIO2 is confirmed (only
+# pin that ever registered a press) and matches Seeed's ESPHome guide
+# (key1=GPIO2, key2=GPIO3); GPIO3 and GPIO5 are wired on the same basis and
+# will prove themselves the first time someone presses them, because the
+# server logs which endpoint was requested.
+#
+# These handle presses while the device is *awake*. Presses while it sleeps are
+# handled by esp32_ext1_wakeup above, which decides the same three actions from
+# the wake mask. Both paths are needed: the panel is asleep most of the time,
+# but stays up for run_duration after each wake.
 binary_sensor:
   - platform: gpio
     id: key1
-    name: "Key1 (GPIO2)"
+    name: "KEY1 (GPIO2)"
     pin:
       number: GPIO2
       inverted: true
-      allow_other_uses: true   # also the deep_sleep wakeup_pin above
+      allow_other_uses: true   # also an ext1 wake source above
       mode:
         input: true
         pullup: true
     filters:
-      - delayed_on: 30ms
+      - delayed_on: 30ms       # debounce; a panel refresh is far too slow to repeat
     on_press:
       then:
-        - logger.log: "KEY1 (GPIO2) pressed — refetching"
+        - logger.log: "KEY1 pressed — load the recipe chosen in the app"
+        - online_image.set_url:
+            id: recipe_image
+            url: "http://${server_host}:${server_port}/device/load.png"
+
+  - platform: gpio
+    id: key2
+    name: "KEY2 (GPIO3)"
+    pin:
+      number: GPIO3
+      inverted: true
+      allow_other_uses: true   # also an ext1 wake source above
+      mode:
+        input: true
+        pullup: true
+    filters:
+      - delayed_on: 30ms       # debounce; a panel refresh is far too slow to repeat
+    on_press:
+      then:
+        - logger.log: "KEY2 pressed — previous page"
+        - online_image.set_url:
+            id: recipe_image
+            url: "http://${server_host}:${server_port}/device/prev.png"
+
+  - platform: gpio
+    id: key3
+    name: "KEY3 (GPIO5)"
+    pin:
+      number: GPIO5
+      inverted: true
+      allow_other_uses: true   # also an ext1 wake source above
+      mode:
+        input: true
+        pullup: true
+    filters:
+      - delayed_on: 30ms       # debounce; a panel refresh is far too slow to repeat
+    on_press:
+      then:
+        - logger.log: "KEY3 pressed — next page"
         - online_image.set_url:
             id: recipe_image
             url: "http://${server_host}:${server_port}/device/next.png"
