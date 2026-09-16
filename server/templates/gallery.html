@@ -18,7 +18,38 @@
     padding: 16px 14px 96px; max-width: 900px; margin: 0 auto;
   }
   h1 { font-size: 26px; margin-bottom: 2px; }
-  .sub { color: #777; font-size: 14px; margin-bottom: 16px; }
+  .sub { color: #777; font-size: 14px; }
+  .topbar { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+  .battery {
+    margin-inline-start: auto; background: #fff; border-radius: 10px;
+    padding: 8px 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08);
+    display: flex; align-items: center; gap: 6px; white-space: nowrap;
+  }
+  .battery .pct { font-weight: 700; font-size: 16px; }
+  .battery.low .pct { color: #c0392b; }
+  details.display-settings {
+    background: #fff; border-radius: 12px; padding: 12px 14px; margin-bottom: 14px;
+    box-shadow: 0 1px 3px rgba(0,0,0,.08);
+  }
+  details.display-settings summary { font-size: 16px; font-weight: 600; cursor: pointer; }
+  details.display-settings label { display: block; font-size: 14px; font-weight: 600; margin: 12px 0 6px; }
+  .opts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .opts .opt {
+    margin: 0; font-weight: 500; border: 2px solid #ddd; border-radius: 9px;
+    padding: 9px 12px; cursor: pointer; background: #fff; font-size: 14px;
+  }
+  .opts .opt input { display: none; }
+  .opts .opt:has(input:checked) { border-color: #1c5d8f; background: #eef4fa; font-weight: 700; }
+  details.display-settings select {
+    width: 100%; padding: 11px; font-size: 15px; border: 1px solid #ddd;
+    border-radius: 9px; font-family: inherit; background: #fff;
+  }
+  details.display-settings button {
+    width: 100%; margin-top: 12px; padding: 12px; font-size: 16px; font-weight: 600;
+    border: 0; border-radius: 9px; background: #1c5d8f; color: #fff;
+    font-family: inherit; cursor: pointer;
+  }
+  details.display-settings .small { color: #888; font-size: 13px; margin-top: 8px; }
   .banner { padding: 12px 14px; border-radius: 10px; margin-bottom: 14px; font-size: 15px; }
   .ok { background: #e7f5ea; border: 1px solid #a8d8b5; }
   .bad { background: #fdecea; border: 1px solid #f5b5ae; }
@@ -78,8 +109,41 @@
 </style>
 </head>
 <body>
-  <h1>ספר המתכונים</h1>
-  <div class="sub">בחרי מתכון כדי להציג אותו על המסך במטבח</div>
+  <div class="topbar">
+    <div>
+      <h1>ספר המתכונים</h1>
+      <div class="sub">בחרי מתכון כדי להציג אותו על המסך במטבח</div>
+    </div>
+    {% if battery is not none %}
+    <div class="battery {% if battery <= 20 %}low{% endif %}" title="מצב הסוללה של המסך">
+      <span class="pct">{{ battery }}%</span>
+      <span class="ico">🔋</span>
+    </div>
+    {% endif %}
+  </div>
+
+  <details class="display-settings">
+    <summary>⚙️ תצוגה — גופן וגודל</summary>
+    <form method="post" action="/settings/style">
+      <label>גודל הטקסט</label>
+      <div class="opts">
+        {% for key, label in scales.items() %}
+        <label class="opt">
+          <input type="radio" name="scale" value="{{ key }}" {% if scale_now == key %}checked{% endif %}>
+          <span>{{ label }}</span>
+        </label>
+        {% endfor %}
+      </div>
+      <label style="margin-top:14px">הגופן</label>
+      <select name="font">
+        {% for key, f in fonts.items() %}
+        <option value="{{ key }}" {% if font_now == key %}selected{% endif %}>{{ f[0] }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit">עדכון התצוגה</button>
+      <div class="small">השינוי יופיע במסך בלחיצה הבאה על הכפתור.</div>
+    </form>
+  </details>
 
   {% if msg %}<div class="banner ok">{{ msg }}</div>{% endif %}
   {% if error %}<div class="banner bad">{{ error }}</div>{% endif %}

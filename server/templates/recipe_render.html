@@ -6,13 +6,16 @@
   @font-face {
     font-family: 'Hebrew';
     src: url('file://{{ font_regular }}') format('truetype');
-    font-weight: 400;
+    font-weight: {% if font_variable %}100 900{% else %}400{% endif %};
   }
-  @font-face {
+{% if not font_variable %}  @font-face {
     font-family: 'Hebrew';
     src: url('file://{{ font_bold }}') format('truetype');
     font-weight: 700;
   }
+{% endif %}  /* One multiplier drives every text size on the page, so the size
+     control in the web app affects headings, lists and captions together. */
+  :root { --scale: {{ scale }}; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
     width: 800px;
@@ -24,14 +27,14 @@
   }
   body { padding: 24px; display: flex; flex-direction: column; }
   h1 {
-    font-size: 34px;
+    font-size: calc(34px * var(--scale));
     font-weight: 700;
     border-bottom: 3px solid #000;
     padding-bottom: 10px;
     margin-bottom: 10px;
   }
   .meta {
-    font-size: 18px;
+    font-size: calc(18px * var(--scale));
     margin-bottom: 14px;
     display: flex;
     gap: 24px;
@@ -48,12 +51,12 @@
   }
   .col { flex: 1; min-width: 0; }
   .col h2 {
-    font-size: 20px;
+    font-size: calc(20px * var(--scale));
     font-weight: 700;
     margin-bottom: 8px;
   }
   ul, ol {
-    font-size: 17px;
+    font-size: calc(17px * var(--scale));
     line-height: 1.5;
     padding-inline-start: 22px;
   }

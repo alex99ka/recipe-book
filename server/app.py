@@ -8,6 +8,7 @@ the e-ink device as a PNG.
 
 Run with: uvicorn app:app --host 0.0.0.0 --port 8000
 """
+import os
 import threading
 from datetime import datetime, timezone
 from io import BytesIO
@@ -23,7 +24,9 @@ from fastapi.templating import Jinja2Templates
 from playwright.sync_api import Error as PlaywrightError
 
 import ai
+import ambient
 import db
+import fonts
 import mealie_client
 import render
 
@@ -126,7 +129,14 @@ def _warm(slug: str):
 
 
 def _is_ready(slug: str) -> bool:
-    return (slug, False) in _bitmap_cache
+    return _cached(slug, False)
+
+
+def _style() -> dict:
+    """Current display style (font family and size) from saved settings."""
+    s = db.get_states(["font_family", "font_scale"])
+    return {"font": s["font_family"] or fonts.DEFAULT_FONT,
+            "scale": s["font_scale"] or fonts.DEFAULT_SCALE}
 
 
 def _get_device_pages(slug: str, low_battery: bool) -> list[bytes]:
@@ -135,12 +145,47 @@ def _get_device_pages(slug: str, low_battery: bool) -> list[bytes]:
     Rendering spawns Chromium and takes seconds, so pages are built as a set the
     first time a recipe is shown; paging through it afterwards is just a list
     index and stays instant on battery.
+
+    The cache key includes the style, so changing font or size produces a
+    separate set rather than serving stale pages — and switching back to a
+    previous style is instant because its pages are still cached.
     """
-    key = (slug, low_battery)
+    style = _style()
+    key = (slug, low_battery, style["font"], style["scale"])
     if key not in _bitmap_cache:
         translation = _ensure_translated(slug)
-        _bitmap_cache[key] = render.render_recipe_device_pages(translation, low_battery=low_battery)
+        _bitmap_cache[key] = render.render_recipe_device_pages(
+            translation, low_battery=low_battery, style=style)
     return _bitmap_cache[key]
+
+
+def _cached(slug: str, low_battery: bool) -> bool:
+    style = _style()
+    return (slug, low_battery, style["font"], style["scale"]) in _bitmap_cache
+
+
+def battery_percent(mv) -> Optional[int]:
+    """Rough state of charge for a single-cell LiPo.
+
+    Voltage maps to charge non-linearly, so this uses a small piecewise curve
+    rather than a straight line between 3.3V and 4.2V — a linear reading shows
+    ~50% when the cell is closer to 80%, which makes the display look like it is
+    dying when it isn't.
+    """
+    try:
+        mv = int(mv)
+    except (TypeError, ValueError):
+        return None
+    curve = [(3300, 0), (3600, 10), (3700, 25), (3750, 40), (3850, 60),
+             (3950, 75), (4050, 88), (4150, 97), (4200, 100)]
+    if mv <= curve[0][0]:
+        return 0
+    if mv >= curve[-1][0]:
+        return 100
+    for (v1, p1), (v2, p2) in zip(curve, curve[1:]):
+        if v1 <= mv <= v2:
+            return round(p1 + (p2 - p1) * (mv - v1) / (v2 - v1))
+    return None
 
 
 def _selected_slug() -> Optional[str]:
@@ -196,7 +241,11 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = ""):
         {"request": request, "recipes": recipes, "error": error, "msg": msg or None,
          "q": q, "mealie_url": mealie_client.MEALIE_URL,
          "pending": _panel_pending() and (not selected or _is_ready(selected)),
-         "preparing": bool(selected) and not _is_ready(selected)},
+         "preparing": bool(selected) and not _is_ready(selected),
+         "battery": battery_percent(db.get_state("last_battery_mv")),
+         "last_seen": db.get_state("last_seen_at"),
+         "fonts": fonts.FONTS, "scales": fonts.SCALES,
+         "font_now": _style()["font"], "scale_now": _style()["scale"]},
     )
 
 
@@ -309,6 +358,32 @@ async def add_recipe(
     return RedirectResponse(
         f"/?msg={quote('המתכון נוסף ונבחר! לחצי על הכפתור במסך כדי להציג אותו')}",
         status_code=303)
+
+
+@app.post("/settings/style")
+def set_style(font: str = Form(""), scale: str = Form("")):
+    """Change the display font or size.
+
+    Stacks with everything else by design: style is stored as state and applied
+    when pages are rendered, so choosing a recipe and bumping the size both take
+    effect on the next button press rather than fighting each other.
+    """
+    updates = {}
+    if font and font in fonts.FONTS:
+        updates["font_family"] = font
+    if scale and scale in fonts.SCALES:
+        updates["font_scale"] = scale
+    if updates:
+        db.set_states(updates)
+        slug = db.get_state("selected_slug")
+        if slug:
+            # Different style, different pagination — the whole page set has to
+            # be rebuilt, and starting mid-way through a re-flowed recipe would
+            # land on the wrong content.
+            db.set_states({"page_index": 0, "page_slug": ""})
+            threading.Thread(target=_warm, args=(slug,), daemon=True).start()
+    return RedirectResponse(f"/?msg={quote('התצוגה עודכנה — לחצי על הכפתור במסך')}",
+                            status_code=303)
 
 
 @app.get("/edit/{slug}", response_class=HTMLResponse)
@@ -513,6 +588,126 @@ def preview(slug: str):
 
 # ---------- Device-facing API ----------
 
+def _serve_page(battery_mv: Optional[int], step: int, reset: bool) -> Response:
+    """Shared body for the three button endpoints.
+
+    step  +1 next page, -1 previous page, 0 stay put.
+    reset start again at page 1 regardless of where we were.
+    """
+    state = db.get_states(["selected_slug", "page_index", "page_slug"])
+    slug = state["selected_slug"] or _selected_slug()
+    if not slug:
+        return Response(status_code=204)
+    low_battery = battery_mv is not None and battery_mv < 3300
+
+    # Never render inside a device request: it times out after 15s, so a slow
+    # first render would fail and leave the panel stale. Start preparing and
+    # answer immediately; the panel keeps its current image until the next press.
+    if not _cached(slug, low_battery):
+        threading.Thread(target=_warm, args=(slug,), daemon=True).start()
+        return Response(status_code=204)
+
+    pages = _get_device_pages(slug, low_battery)
+    if not pages:
+        return Response(status_code=204)
+
+    try:
+        page_index = int(state["page_index"] or 0)
+    except ValueError:
+        page_index = 0
+    if reset or state["page_slug"] != slug:
+        # A freshly chosen recipe starts at its beginning rather than wherever
+        # the previous one happened to be paged to.
+        page_index = 0
+    else:
+        page_index = (page_index + step) % len(pages)
+    db.set_states({
+        "page_slug": slug,
+        "page_index": page_index,
+        "last_press_at": datetime.now(timezone.utc).isoformat(),
+        "showing": "recipe",
+    })
+    return Response(content=pages[page_index], media_type="image/png")
+
+
+@app.get("/device/load.png")
+def device_load(battery_mv: Optional[int] = None):
+    """KEY1 — load the recipe chosen in the app, from its first page."""
+    return _serve_page(battery_mv, step=0, reset=True)
+
+
+@app.get("/device/prev.png")
+def device_prev(battery_mv: Optional[int] = None):
+    """KEY2 — previous page."""
+    return _serve_page(battery_mv, step=-1, reset=False)
+
+
+IDLE_AFTER_MINUTES = int(os.environ.get("IDLE_AFTER_MINUTES", "90"))
+_idle_cache: dict = {"png": None, "at": None}
+
+
+def _idle_png(battery_mv=None) -> Optional[bytes]:
+    """The idle screen, re-rendered at most every 10 minutes.
+
+    The device wakes on a timer to fetch this, and rendering spawns Chromium —
+    but the clock and forecast barely change minute to minute, so a short cache
+    keeps a timer wake cheap.
+    """
+    now = datetime.now(timezone.utc)
+    if _idle_cache["png"] and _idle_cache["at"] and \
+            (now - _idle_cache["at"]).total_seconds() < 600:
+        return _idle_cache["png"]
+    try:
+        weather = ambient.get_weather()
+    except requests.RequestException:
+        weather = {}
+    png = render.render_idle_png(
+        weather, ambient.get_events(),
+        battery=battery_percent(battery_mv or db.get_state("last_battery_mv")),
+        style=_style(),
+    )
+    _idle_cache.update({"png": png, "at": now})
+    return png
+
+
+@app.get("/device/idle.png")
+def device_idle(battery_mv: Optional[int] = None):
+    """Timer wake: show weather and calendar instead of a stale recipe.
+
+    Only serves the idle screen once the panel has genuinely been untouched for
+    IDLE_AFTER_MINUTES — a timer wake that happens while someone is mid-recipe
+    should leave their recipe alone. 204 means "keep what you are showing".
+    """
+    last = db.get_state("last_press_at")
+    if last:
+        try:
+            idle_for = datetime.now(timezone.utc) - datetime.fromisoformat(last)
+            if idle_for.total_seconds() < IDLE_AFTER_MINUTES * 60:
+                return Response(status_code=204)
+        except ValueError:
+            pass
+    if db.get_state("showing") == "idle":
+        return Response(status_code=204)  # already on the idle screen
+    png = _idle_png(battery_mv)
+    if not png:
+        return Response(status_code=204)
+    db.set_states({"showing": "idle"})
+    return Response(content=png, media_type="image/png")
+
+
+@app.get("/device/keypress")
+def device_keypress(pin: int):
+    """Diagnostic: which physical button is wired to which GPIO.
+
+    Reported over HTTP rather than the serial log because the device wakes,
+    acts and sleeps faster than a serial session can attach — earlier attempts
+    to map the buttons kept missing the presses entirely.
+    """
+    db.set_states({"last_keypress_pin": pin,
+                   "last_keypress_at": datetime.now(timezone.utc).isoformat()})
+    return Response(status_code=204)
+
+
 @app.get("/device/next.png")
 def device_next(battery_mv: Optional[int] = None):
     """The button's endpoint: advance one page through the selected recipe.
@@ -533,7 +728,7 @@ def device_next(battery_mv: Optional[int] = None):
     # slow first render would just fail and leave the panel stale. If the recipe
     # is not ready, start preparing it and answer immediately — the panel keeps
     # its current image and the next press shows the new one.
-    if (slug, low_battery) not in _bitmap_cache:
+    if not _cached(slug, low_battery):
         threading.Thread(target=_warm, args=(slug,), daemon=True).start()
         return Response(status_code=204)
 
@@ -551,7 +746,12 @@ def device_next(battery_mv: Optional[int] = None):
         page_index = (page_index + 1) % len(pages)
     else:
         page_index = 0
-    db.set_states({"page_slug": slug, "page_index": page_index})
+    db.set_states({
+        "page_slug": slug,
+        "page_index": page_index,
+        "last_press_at": datetime.now(timezone.utc).isoformat(),
+        "showing": "recipe",
+    })
     return Response(content=pages[page_index], media_type="image/png")
 
 

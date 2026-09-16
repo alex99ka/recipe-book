@@ -1,0 +1,155 @@
+{#- Weather icons as flat SVG. Emoji would come from a colour font and dither
+    into grey mush on a 1-bit panel; solid black shapes stay sharp. -#}
+{% macro wx(name, size) -%}
+<svg class="wx" width="{{ size }}" height="{{ size }}" viewBox="0 0 64 64" fill="none"
+     stroke="#000" stroke-width="3.5" stroke-linecap="round">
+  {%- if name == 'sun' %}
+  <circle cx="32" cy="32" r="12" fill="#000" stroke="none"/>
+  {%- for a in [0, 45, 90, 135, 180, 225, 270, 315] %}
+  <line x1="32" y1="32" x2="32" y2="32" transform="rotate({{ a }} 32 32)"
+        stroke-width="0"/>
+  {%- endfor %}
+  <line x1="32" y1="6"  x2="32" y2="14"/><line x1="32" y1="50" x2="32" y2="58"/>
+  <line x1="6"  y1="32" x2="14" y2="32"/><line x1="50" y1="32" x2="58" y2="32"/>
+  <line x1="14" y1="14" x2="19" y2="19"/><line x1="45" y1="45" x2="50" y2="50"/>
+  <line x1="50" y1="14" x2="45" y2="19"/><line x1="19" y1="45" x2="14" y2="50"/>
+  {%- elif name == 'partly' %}
+  <circle cx="23" cy="22" r="9" fill="#000" stroke="none"/>
+  <line x1="23" y1="4" x2="23" y2="10"/><line x1="5" y1="22" x2="11" y2="22"/>
+  <line x1="10" y1="9" x2="14" y2="13"/><line x1="36" y1="9" x2="32" y2="13"/>
+  <path d="M20 50h26a9 9 0 0 0 0-18 13 13 0 0 0-24-4 9 9 0 0 0-2 22z" fill="#fff"/>
+  {%- elif name == 'cloud' %}
+  <path d="M18 50h28a10 10 0 0 0 0-20 14 14 0 0 0-26-4 10 10 0 0 0-2 24z" fill="#fff"/>
+  {%- elif name == 'rain' %}
+  <path d="M18 40h28a10 10 0 0 0 0-20 14 14 0 0 0-26-4 10 10 0 0 0-2 24z" fill="#fff"/>
+  <line x1="22" y1="46" x2="19" y2="56"/><line x1="33" y1="46" x2="30" y2="56"/>
+  <line x1="44" y1="46" x2="41" y2="56"/>
+  {%- elif name == 'storm' %}
+  <path d="M18 38h28a10 10 0 0 0 0-20 14 14 0 0 0-26-4 10 10 0 0 0-2 24z" fill="#fff"/>
+  <path d="M34 42l-10 12h9l-4 10 12-14h-9z" fill="#000" stroke="none"/>
+  {%- elif name == 'snow' %}
+  <path d="M18 40h28a10 10 0 0 0 0-20 14 14 0 0 0-26-4 10 10 0 0 0-2 24z" fill="#fff"/>
+  <line x1="22" y1="48" x2="22" y2="56"/><line x1="18" y1="52" x2="26" y2="52"/>
+  <line x1="42" y1="48" x2="42" y2="56"/><line x1="38" y1="52" x2="46" y2="52"/>
+  {%- elif name == 'fog' %}
+  <path d="M18 34h28a10 10 0 0 0 0-20 14 14 0 0 0-26-4 10 10 0 0 0-2 24z" fill="#fff"/>
+  <line x1="12" y1="44" x2="52" y2="44"/><line x1="18" y1="53" x2="46" y2="53"/>
+  {%- else %}
+  <circle cx="32" cy="32" r="3" fill="#000" stroke="none"/>
+  {%- endif %}
+</svg>
+{%- endmacro %}
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face {
+    font-family: 'Hebrew';
+    src: url('file://{{ font_regular }}') format('truetype');
+    font-weight: {% if font_variable %}100 900{% else %}400{% endif %};
+  }
+{% if not font_variable %}  @font-face {
+    font-family: 'Hebrew';
+    src: url('file://{{ font_bold }}') format('truetype');
+    font-weight: 700;
+  }
+{% endif %}  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 800px; height: 480px; overflow: hidden;
+    font-family: 'Hebrew', sans-serif; background: #fff; color: #000;
+  }
+  body { padding: 22px 26px; display: flex; flex-direction: column; }
+  header {
+    display: flex; align-items: baseline; gap: 14px;
+    border-bottom: 3px solid #000; padding-bottom: 8px; margin-bottom: 14px;
+  }
+  .clock { font-size: 40px; font-weight: 700; }
+  .date { font-size: 20px; }
+  .batt { margin-inline-start: auto; font-size: 17px; }
+  .cols { flex: 1; display: flex; gap: 26px; min-height: 0; }
+  .col { flex: 1; min-width: 0; }
+  .col.cal { flex: 1.15; border-inline-start: 2px solid #000; padding-inline-start: 24px; }
+  h2 { font-size: 19px; font-weight: 700; margin-bottom: 10px; }
+
+  .now { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; }
+  .now .icon { line-height: 0; }
+  .wx { display: block; }
+  .day .i svg { margin: 2px auto; }
+  .now .temp { font-size: 54px; font-weight: 700; line-height: 1; }
+  .now .desc { font-size: 17px; }
+  .days { display: flex; gap: 10px; }
+  .day {
+    flex: 1; text-align: center; border: 2px solid #000; border-radius: 8px;
+    padding: 7px 2px;
+  }
+  .day .d { font-size: 15px; font-weight: 700; }
+  .day .i { font-size: 22px; line-height: 1.2; }
+  .day .t { font-size: 15px; }
+
+  .event { margin-bottom: 11px; display: flex; gap: 10px; align-items: baseline; }
+  .event .when { font-size: 15px; font-weight: 700; white-space: nowrap; min-width: 74px; }
+  .event .what { font-size: 17px; }
+  .placeholder { font-size: 16px; line-height: 1.7; color: #000; }
+  .placeholder .muted { opacity: .55; }
+  footer { margin-top: 12px; font-size: 14px; opacity: .6; text-align: center; }
+</style>
+</head>
+<body>
+  <header>
+    <span class="clock">{{ clock }}</span>
+    <span class="date">{{ date_label }}</span>
+    {% if battery is not none %}<span class="batt">{{ battery }}% סוללה</span>{% endif %}
+  </header>
+
+  <div class="cols">
+    <div class="col">
+      <h2>מזג האוויר — {{ weather.place }}</h2>
+      {% if weather.temp is defined %}
+      <div class="now">
+        <span class="icon">{{ wx(weather.icon, 76) }}</span>
+        <div>
+          <div class="temp">{{ weather.temp }}°</div>
+          <div class="desc">{{ weather.text }}{% if weather.humidity %} · לחות {{ weather.humidity }}%{% endif %}</div>
+        </div>
+      </div>
+      <div class="days">
+        {% for d in weather.days %}
+        <div class="day">
+          <div class="d">{{ d.label }}</div>
+          <div class="i">{{ wx(d.icon, 30) }}</div>
+          <div class="t">{{ d.high }}° / {{ d.low }}°</div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="placeholder muted">אין כרגע נתוני מזג אוויר</div>
+      {% endif %}
+    </div>
+
+    <div class="col cal">
+      <h2>היומן שלי</h2>
+      {% if events %}
+        {% for e in events %}
+        <div class="event">
+          <span class="when">{{ e.day }}{% if e.time %} {{ e.time }}{% endif %}</span>
+          <span class="what">{{ e.title }}</span>
+        </div>
+        {% endfor %}
+      {% else %}
+        {# Placeholder until a calendar feed is configured. Deliberately explicit
+           about what is missing and how to fix it, rather than silently blank. #}
+        <div class="placeholder">
+          <div class="muted">היומן עדיין לא מחובר.</div>
+          <div class="muted" style="margin-top:10px">
+            כדי לחבר: Google Calendar → הגדרות → כתובת סודית בפורמט iCal,
+            ולהוסיף אותה כ-CALENDAR_ICS_URL.
+          </div>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <footer>לחצי על הכפתור כדי לחזור למתכון</footer>
+</body>
+</html>

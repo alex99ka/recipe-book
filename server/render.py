@@ -3,10 +3,13 @@
 Uses a real browser engine (Playwright/Chromium) so Hebrew RTL text layout is
 handled correctly, instead of hand-rolling bitmap fonts on the device.
 """
+from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
+
+import fonts
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
@@ -20,8 +23,16 @@ PANEL_HEIGHT = 480
 _env = Environment(loader=FileSystemLoader(TEMPLATES_DIR))
 
 
-def _render_html(recipe: dict, low_battery: bool = False) -> str:
+def _style(style: dict | None) -> dict:
+    """Font family + size multiplier for a render, with defaults filled in."""
+    style = style or {}
+    font = fonts.resolve(style.get("font", fonts.DEFAULT_FONT))
+    return {"font": font, "scale": fonts.scale_factor(style.get("scale", fonts.DEFAULT_SCALE))}
+
+
+def _render_html(recipe: dict, low_battery: bool = False, style: dict | None = None) -> str:
     """Renders the Hebrew version of the recipe — this is what the e-ink device shows."""
+    st = _style(style)
     template = _env.get_template("recipe_render.html")
     return template.render(
         title=recipe["title_he"],
@@ -30,14 +41,16 @@ def _render_html(recipe: dict, low_battery: bool = False) -> str:
         ingredients=[line for line in recipe["ingredients_he"].splitlines() if line.strip()],
         steps=[line for line in recipe["steps_he"].splitlines() if line.strip()],
         low_battery=low_battery,
-        font_regular=(FONTS_DIR / "NotoSansHebrew-Regular.ttf").as_posix(),
-        font_bold=(FONTS_DIR / "NotoSansHebrew-Bold.ttf").as_posix(),
+        font_regular=st["font"]["regular"],
+        font_bold=st["font"]["bold"],
+        font_variable=st["font"]["variable"],
+        scale=st["scale"],
     )
 
 
-def render_recipe_png(recipe: dict, low_battery: bool = False) -> bytes:
+def render_recipe_png(recipe: dict, low_battery: bool = False, style: dict | None = None) -> bytes:
     """Render a recipe to a plain (grayscale, not yet dithered) PNG — used for browser preview."""
-    html = _render_html(recipe, low_battery=low_battery)
+    html = _render_html(recipe, low_battery=low_battery, style=style)
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={"width": PANEL_WIDTH, "height": PANEL_HEIGHT})
@@ -45,6 +58,41 @@ def render_recipe_png(recipe: dict, low_battery: bool = False) -> bytes:
         png_bytes = page.screenshot()
         browser.close()
     return png_bytes
+
+
+_IDLE_DAYS = ["יום שני", "יום שלישי", "יום רביעי", "יום חמישי",
+              "יום שישי", "שבת", "יום ראשון"]
+_IDLE_MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי",
+                "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"]
+
+
+def render_idle_png(weather: dict, events: list, battery=None,
+                    now=None, style: dict | None = None) -> bytes:
+    """The idle screen: clock, weather and calendar.
+
+    Shown when the panel has been untouched for a while, so the kitchen has
+    something useful on it rather than a stale recipe.
+    """
+    now = now or datetime.now()
+    st = _style(style)
+    html = _env.get_template("idle.html").render(
+        clock=now.strftime("%H:%M"),
+        date_label=f"{_IDLE_DAYS[now.weekday()]}, {now.day} ב{_IDLE_MONTHS[now.month - 1]}",
+        weather=weather or {},
+        events=events or [],
+        battery=battery,
+        font_regular=st["font"]["regular"],
+        font_bold=st["font"]["bold"],
+        font_variable=st["font"]["variable"],
+    )
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": PANEL_WIDTH, "height": PANEL_HEIGHT})
+            page.set_content(html, wait_until="networkidle")
+            return _to_device_png(page.screenshot())
+        finally:
+            browser.close()
 
 
 def fetch_page_text(url: str) -> str:
@@ -79,7 +127,8 @@ def _meta_line(recipe) -> str:
 
 
 def _page_html(recipe, section, items, ordered, start_number, pager, low_battery,
-               meta="", columns=1):
+               meta="", columns=1, style=None):
+    st = _style(style)
     return _env.get_template("recipe_page.html").render(
         columns=columns,
         title=recipe["title_he"],
@@ -90,12 +139,14 @@ def _page_html(recipe, section, items, ordered, start_number, pager, low_battery
         start_number=start_number,
         pager=pager,
         low_battery=low_battery,
-        font_regular=(FONTS_DIR / "NotoSansHebrew-Regular.ttf").as_posix(),
-        font_bold=(FONTS_DIR / "NotoSansHebrew-Bold.ttf").as_posix(),
+        font_regular=st["font"]["regular"],
+        font_bold=st["font"]["bold"],
+        font_variable=st["font"]["variable"],
+        scale=st["scale"],
     )
 
 
-def _pack(page, recipe, section, items, ordered, low_battery, columns=1) -> list[list[str]]:
+def _pack(page, recipe, section, items, ordered, low_battery, columns=1, style=None) -> list[list[str]]:
     """Split `items` into groups that each fit one 800x480 screen.
 
     Heights are measured in the real browser rather than estimated: step text
@@ -108,7 +159,7 @@ def _pack(page, recipe, section, items, ordered, low_battery, columns=1) -> list
     # Measure with the same column count the real page uses: a narrower column
     # wraps text differently, so heights measured single-column would be wrong.
     page.set_content(
-        _page_html(recipe, section, items, ordered, 1, "", low_battery, columns=columns),
+        _page_html(recipe, section, items, ordered, 1, "", low_battery, columns=columns, style=style),
         wait_until="networkidle",
     )
     measured = page.evaluate(
@@ -143,10 +194,10 @@ def _pack(page, recipe, section, items, ordered, low_battery, columns=1) -> list
     return pages
 
 
-def _fits_on_one_page(page, recipe, low_battery) -> bool:
+def _fits_on_one_page(page, recipe, low_battery, style=None) -> bool:
     """True if the original two-column layout holds the whole recipe. Short
     recipes keep that denser look; only long ones get paginated."""
-    page.set_content(_render_html(recipe, low_battery=low_battery), wait_until="networkidle")
+    page.set_content(_render_html(recipe, low_battery=low_battery, style=style), wait_until="networkidle")
     return page.evaluate(
         "() => document.body.scrollHeight <= document.body.clientHeight"
         " && [...document.querySelectorAll('.col')].every("
@@ -154,7 +205,7 @@ def _fits_on_one_page(page, recipe, low_battery) -> bool:
     )
 
 
-def render_recipe_pages(recipe: dict, low_battery: bool = False) -> list[bytes]:
+def render_recipe_pages(recipe: dict, low_battery: bool = False, style: dict | None = None) -> list[bytes]:
     """Render a recipe as one or more 800x480 screens.
 
     Returns plain (undithered) PNGs, one per page. A recipe that fits keeps the
@@ -168,14 +219,14 @@ def render_recipe_pages(recipe: dict, low_battery: bool = False) -> list[bytes]:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={"width": PANEL_WIDTH, "height": PANEL_HEIGHT})
         try:
-            if _fits_on_one_page(page, recipe, low_battery):
+            if _fits_on_one_page(page, recipe, low_battery, style):
                 return [page.screenshot()]
 
             # Ingredients are short lines and pack well two-up; steps are
             # paragraphs and stay one column, where they are easier to read from
             # across a kitchen.
-            ing_pages = _pack(page, recipe, "מצרכים", ingredients, False, low_battery, columns=2)
-            step_pages = _pack(page, recipe, "הוראות הכנה", steps, True, low_battery, columns=1)
+            ing_pages = _pack(page, recipe, "מצרכים", ingredients, False, low_battery, columns=2, style=style)
+            step_pages = _pack(page, recipe, "הוראות הכנה", steps, True, low_battery, columns=1, style=style)
             total = len(ing_pages) + len(step_pages)
 
             shots, n, step_start = [], 0, 1
@@ -185,7 +236,7 @@ def render_recipe_pages(recipe: dict, low_battery: bool = False) -> list[bytes]:
                     _page_html(recipe, "מצרכים", group, False, 1,
                                f"{n}/{total}", low_battery,
                                meta=_meta_line(recipe) if n == 1 else "",
-                               columns=2),
+                               columns=2, style=style),
                     wait_until="networkidle",
                 )
                 shots.append(page.screenshot())
@@ -193,7 +244,7 @@ def render_recipe_pages(recipe: dict, low_battery: bool = False) -> list[bytes]:
                 n += 1
                 page.set_content(
                     _page_html(recipe, "הוראות הכנה", group, True, step_start,
-                               f"{n}/{total}", low_battery),
+                               f"{n}/{total}", low_battery, style=style),
                     wait_until="networkidle",
                 )
                 shots.append(page.screenshot())
@@ -203,9 +254,10 @@ def render_recipe_pages(recipe: dict, low_battery: bool = False) -> list[bytes]:
             browser.close()
 
 
-def render_recipe_device_pages(recipe: dict, low_battery: bool = False) -> list[bytes]:
+def render_recipe_device_pages(recipe: dict, low_battery: bool = False,
+                               style: dict | None = None) -> list[bytes]:
     """Every page of a recipe, each as a device-ready dithered PNG."""
-    return [_to_device_png(p) for p in render_recipe_pages(recipe, low_battery=low_battery)]
+    return [_to_device_png(p) for p in render_recipe_pages(recipe, low_battery=low_battery, style=style)]
 
 
 def render_recipe_device_png(recipe: dict, low_battery: bool = False) -> bytes:
