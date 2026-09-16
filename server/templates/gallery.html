@@ -61,6 +61,23 @@
     flex: 1; padding: 12px 14px; font-size: 16px; border: 1px solid #ddd;
     border-radius: 10px; background: #fff; font-family: inherit;
   }
+  /* Filter chips. Scrollable rather than wrapping to many rows: with a full
+     cookbook imported there are dozens of tags, and a tall block of them would
+     push the recipes themselves off the screen. */
+  .filters {
+    display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px;
+    margin-bottom: 8px; -webkit-overflow-scrolling: touch;
+  }
+  .filters::-webkit-scrollbar { height: 0; }
+  a.fchip {
+    flex: 0 0 auto; text-decoration: none; font-size: 13.5px;
+    background: #fff; color: #444; border: 1px solid #ddd; border-radius: 15px;
+    padding: 7px 13px; white-space: nowrap;
+  }
+  a.fchip.on { background: #1c5d8f; color: #fff; border-color: #1c5d8f; font-weight: 600; }
+  a.fchip.owner { border-color: #b9cee6; }
+  a.fchip.clear { border-color: #e0b4b0; color: #b03a2e; }
+  .count { color: #888; font-size: 13px; margin-bottom: 12px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
   .card {
     background: #fff; border-radius: 12px; overflow: hidden;
@@ -162,7 +179,26 @@
 
   <form class="search" method="get" action="/">
     <input type="search" name="q" value="{{ q }}" placeholder="חיפוש מתכון...">
+    {% if owner %}<input type="hidden" name="owner" value="{{ owner }}">{% endif %}
+    {% if tag %}<input type="hidden" name="tag" value="{{ tag }}">{% endif %}
   </form>
+
+  {% if all_owners or all_tags %}
+  <div class="filters">
+    {% if owner or tag %}
+      <a class="fchip clear" href="/{% if q %}?q={{ q }}{% endif %}">✕ נקה סינון</a>
+    {% endif %}
+    {% for o in all_owners %}
+      <a class="fchip owner {% if owner == o %}on{% endif %}"
+         href="/?owner={% if owner == o %}{% else %}{{ o }}{% endif %}{% if tag %}&tag={{ tag }}{% endif %}{% if q %}&q={{ q }}{% endif %}">{{ o }}</a>
+    {% endfor %}
+    {% for t in all_tags %}
+      <a class="fchip {% if tag == t %}on{% endif %}"
+         href="/?tag={% if tag == t %}{% else %}{{ t }}{% endif %}{% if owner %}&owner={{ owner }}{% endif %}{% if q %}&q={{ q }}{% endif %}">{{ t }}</a>
+    {% endfor %}
+  </div>
+  <div class="count">{{ recipes|length }} מתוך {{ total }} מתכונים</div>
+  {% endif %}
 
   {% if recipes %}
   <div class="grid">

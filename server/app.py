@@ -210,8 +210,13 @@ def _selected_slug() -> Optional[str]:
 # ---------- Status page (sync visibility, not recipe CRUD — that's Mealie's job) ----------
 
 @app.get("/", response_class=HTMLResponse)
-def gallery(request: Request, q: str = "", msg: str = "", err: str = ""):
-    """The picker: every recipe, with one button to put it on the screen."""
+def gallery(request: Request, q: str = "", msg: str = "", err: str = "",
+            owner: str = "", tag: str = ""):
+    """The picker: every recipe, with one button to put it on the screen.
+
+    Filtering matters once a cookbook import puts dozens of recipes in here —
+    a plain list stops being navigable somewhere around twenty.
+    """
     error = err or None
     recipes = []
     try:
@@ -223,18 +228,30 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = ""):
     # actually on the panel rather than only what was explicitly picked.
     selected = _selected_slug() if items else None
     translations = {t["mealie_slug"]: t for t in db.list_translations()} if items else {}
+    all_tags, all_owners = set(), set()
     for r in items:
         cached = translations.get(r["slug"])
-        owner, tags = mealie_client.split_owner(mealie_client.names_of(r, "tags"))
+        r_owner, tags = mealie_client.split_owner(mealie_client.names_of(r, "tags"))
+        cats = mealie_client.names_of(r, "recipeCategory")
+        if r_owner:
+            all_owners.add(r_owner)
+        all_tags.update(tags + cats)
+        # Filters are applied here rather than in the Mealie query so the chip
+        # lists still show every option, not just those matching the current
+        # filter — otherwise picking one filter hides the way back out.
+        if owner and r_owner != owner:
+            continue
+        if tag and tag not in tags and tag not in cats:
+            continue
         recipes.append({
             "slug": r["slug"],
             "name": r["name"],
             "title_he": cached["title_he"] if cached else None,
             "image": mealie_client.image_url(r),
             "is_selected": r["slug"] == selected,
-            "owner": owner,
+            "owner": r_owner,
             "tags": tags[:4],
-            "categories": mealie_client.names_of(r, "recipeCategory")[:2],
+            "categories": cats[:2],
         })
     return templates.TemplateResponse(
         "gallery.html",
@@ -245,7 +262,14 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = ""):
          "battery": battery_percent(db.get_state("last_battery_mv")),
          "last_seen": db.get_state("last_seen_at"),
          "fonts": fonts.FONTS, "scales": fonts.SCALES,
-         "font_now": _style()["font"], "scale_now": _style()["scale"]},
+         "font_now": _style()["font"], "scale_now": _style()["scale"],
+         "owner": owner, "tag": tag,
+         "all_owners": sorted(all_owners),
+         # `trmnl` is a leftover from when the display required a tag; it means
+         # nothing now and would just take up a filter slot.
+         "all_tags": sorted(t for t in all_tags
+                            if t != mealie_client.DISPLAY_TAG)[:24],
+         "total": len(items)},
     )
 
 
