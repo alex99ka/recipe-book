@@ -55,18 +55,24 @@ def _ensure_translated(slug: str) -> dict:
 
     ingredients = mealie_client.ingredient_lines(mealie_recipe)
     steps = mealie_client.instruction_lines(mealie_recipe)
-    translation = ai.translate_to_hebrew(mealie_recipe["name"], ingredients, steps)
-
     servings = str(mealie_recipe.get("recipeServings") or "")
     time_minutes = str(mealie_recipe.get("totalTime") or mealie_recipe.get("prepTime") or "")
 
+    translation = ai.translate_to_hebrew(
+        mealie_recipe["name"], ingredients, steps, servings, time_minutes
+    )
+
+    # Store the Hebrew forms rather than Mealie's raw values: Mealie gives
+    # servings as "4.0" and the time as English free text ("1 hour 5 minutes"),
+    # both of which looked out of place beside Hebrew body text on the panel.
+    # Fall back to the raw value if the model returned an empty string.
     db.upsert_translation(
         slug,
         translation.title_he,
         "\n".join(translation.ingredients_he),
         "\n".join(translation.steps_he),
-        servings,
-        time_minutes,
+        translation.servings_he or servings,
+        translation.time_he or time_minutes,
         updated_at,
     )
     _clear_cache(slug)

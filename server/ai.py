@@ -23,6 +23,12 @@ class HebrewTranslation(BaseModel):
     title_he: str
     ingredients_he: List[str]
     steps_he: List[str]
+    # Mealie supplies these as free text in the source language ("1 hour 5
+    # minutes") and servings as a bare float ("4.0"), both of which looked wrong
+    # next to Hebrew body text on the panel. Translated here so the whole card
+    # reads as one language.
+    servings_he: str
+    time_he: str
 
 
 SYSTEM_PROMPT = (
@@ -31,13 +37,33 @@ SYSTEM_PROMPT = (
     "a literal word-for-word translation), preserving quantities and units "
     "exactly. Output exactly one ingredient line per input ingredient and "
     "exactly one step per input step, in the same order — never add, "
-    "remove, split, or merge items."
+    "remove, split, or merge items.\n\n"
+    "Also translate the serving count and total time into short, natural "
+    "Hebrew as they would appear on a recipe card — for example '4 מנות' "
+    "and 'שעה ו-5 דקות'. Render servings as a whole number when it is one: "
+    "Mealie sends '4.0', so write '4 מנות', never '4.0'. If either value is "
+    "missing or empty, return an empty string for it rather than inventing "
+    "a value."
 )
 
 
-def translate_to_hebrew(title: str, ingredients: list[str], steps: list[str]) -> HebrewTranslation:
-    prompt = "Title: {title}\n\nIngredients:\n{ingredients}\n\nSteps:\n{steps}".format(
+def translate_to_hebrew(
+    title: str,
+    ingredients: list[str],
+    steps: list[str],
+    servings: str = "",
+    time_text: str = "",
+) -> HebrewTranslation:
+    prompt = (
+        "Title: {title}\n\n"
+        "Servings: {servings}\n\n"
+        "Total time: {time_text}\n\n"
+        "Ingredients:\n{ingredients}\n\n"
+        "Steps:\n{steps}"
+    ).format(
         title=title,
+        servings=servings or "(not specified)",
+        time_text=time_text or "(not specified)",
         ingredients="\n".join(f"- {line}" for line in ingredients),
         steps="\n".join(f"{i + 1}. {line}" for i, line in enumerate(steps)),
     )
