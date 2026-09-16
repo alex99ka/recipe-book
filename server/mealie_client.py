@@ -14,6 +14,7 @@ No Mealie SDK dependency — the unofficial Python client is early-beta
 documented, stable REST API is more robust for a project this size.
 """
 import os
+from typing import Optional
 
 import requests
 from dotenv import load_dotenv
@@ -126,6 +127,94 @@ def get_recipe(slug: str) -> dict:
     resp = _session.get(f"{MEALIE_URL}/api/recipes/{slug}", timeout=10)
     resp.raise_for_status()
     return resp.json()
+
+
+# Owner is stored as an ordinary Mealie tag rather than a bespoke field, so it
+# stays visible and filterable inside Mealie itself. The UI presents it as a
+# separate choice and keeps these two names out of the free-form tag list.
+OWNERS = ["אלכס", "אביטל"]
+
+
+def delete_recipe(slug: str) -> None:
+    resp = _session.delete(f"{MEALIE_URL}/api/recipes/{slug}", timeout=30)
+    resp.raise_for_status()
+
+
+def rename_recipe(slug: str, name: str) -> str:
+    """Rename a recipe. Mealie re-slugs on rename, so the new slug is returned."""
+    recipe = get_recipe(slug)
+    recipe["name"] = name
+    resp = _session.put(f"{MEALIE_URL}/api/recipes/{slug}", json=recipe, timeout=30)
+    resp.raise_for_status()
+    body = resp.json()
+    return body.get("slug", slug) if isinstance(body, dict) else slug
+
+
+def _list_organizer(kind: str) -> list[dict]:
+    resp = _session.get(f"{MEALIE_URL}/api/organizers/{kind}",
+                        params={"perPage": 200}, timeout=15)
+    resp.raise_for_status()
+    body = resp.json()
+    return body["items"] if isinstance(body, dict) else body
+
+
+def list_tags() -> list[dict]:
+    return _list_organizer("tags")
+
+
+def list_categories() -> list[dict]:
+    return _list_organizer("categories")
+
+
+def _ensure_organizer(kind: str, name: str) -> Optional[dict]:
+    """Find an existing tag/category by name, creating it if needed.
+
+    Mealie wants full objects (with ids) when setting a recipe's organizers, so
+    free-typed names have to be resolved to real records first.
+    """
+    name = name.strip()
+    if not name:
+        return None
+    for item in _list_organizer(kind):
+        if item["name"].strip().lower() == name.lower():
+            return item
+    resp = _session.post(f"{MEALIE_URL}/api/organizers/{kind}",
+                         json={"name": name}, timeout=15)
+    if resp.status_code == 409:  # created concurrently
+        for item in _list_organizer(kind):
+            if item["name"].strip().lower() == name.lower():
+                return item
+    resp.raise_for_status()
+    return resp.json()
+
+
+def set_organizers(slug: str, tags: list[str], categories: list[str]) -> None:
+    """Replace a recipe's tags and categories with the given names."""
+    recipe = get_recipe(slug)
+    recipe["tags"] = [t for t in (_ensure_organizer("tags", n) for n in tags) if t]
+    recipe["recipeCategory"] = [
+        c for c in (_ensure_organizer("categories", n) for n in categories) if c
+    ]
+    resp = _session.put(f"{MEALIE_URL}/api/recipes/{slug}", json=recipe, timeout=30)
+    resp.raise_for_status()
+
+
+def names_of(recipe: dict, field: str) -> list[str]:
+    """Tag/category names off a recipe object, tolerating either shape Mealie
+    returns (summaries and full recipes differ)."""
+    out = []
+    for item in recipe.get(field) or []:
+        if isinstance(item, dict) and item.get("name"):
+            out.append(item["name"])
+        elif isinstance(item, str):
+            out.append(item)
+    return out
+
+
+def split_owner(tags: list[str]) -> tuple[Optional[str], list[str]]:
+    """Separate the owner tag from ordinary tags."""
+    owner = next((t for t in tags if t in OWNERS), None)
+    return owner, [t for t in tags if t not in OWNERS]
 
 
 def ingredient_lines(recipe: dict) -> list[str]:

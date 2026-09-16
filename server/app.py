@@ -180,12 +180,16 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = ""):
     translations = {t["mealie_slug"]: t for t in db.list_translations()} if items else {}
     for r in items:
         cached = translations.get(r["slug"])
+        owner, tags = mealie_client.split_owner(mealie_client.names_of(r, "tags"))
         recipes.append({
             "slug": r["slug"],
             "name": r["name"],
             "title_he": cached["title_he"] if cached else None,
             "image": mealie_client.image_url(r),
             "is_selected": r["slug"] == selected,
+            "owner": owner,
+            "tags": tags[:4],
+            "categories": mealie_client.names_of(r, "recipeCategory")[:2],
         })
     return templates.TemplateResponse(
         "gallery.html",
@@ -251,6 +255,7 @@ def add_form(request: Request, err: str = ""):
 async def add_recipe(
     url: str = Form(""),
     text: str = Form(""),
+    owner_choice: str = Form(""),
     pdf: Optional[UploadFile] = File(None),
 ):
     """One entry point for all three input styles: a link, pasted text, or a PDF.
@@ -295,11 +300,100 @@ async def add_recipe(
     except requests.RequestException as e:
         return RedirectResponse(f"/add?err={quote(f'שגיאה בשמירת המתכון: {e}')}", status_code=303)
 
+    # Suggest a category and tags in the background: it costs an API call and a
+    # few seconds, and the user should not wait on labels they can edit anyway.
+    threading.Thread(target=_autotag, args=(slug, owner_choice), daemon=True).start()
+
     # Select it straight away — adding a recipe almost always means wanting it.
     _select(slug)
     return RedirectResponse(
         f"/?msg={quote('המתכון נוסף ונבחר! לחצי על הכפתור במסך כדי להציג אותו')}",
         status_code=303)
+
+
+@app.get("/edit/{slug}", response_class=HTMLResponse)
+def edit_form(request: Request, slug: str, err: str = ""):
+    try:
+        recipe = mealie_client.get_recipe(slug)
+    except requests.RequestException as e:
+        return RedirectResponse(f"/?err={quote(str(e))}", status_code=303)
+    owner, tags = mealie_client.split_owner(mealie_client.names_of(recipe, "tags"))
+    return templates.TemplateResponse("edit.html", {
+        "request": request,
+        "slug": slug,
+        "name": recipe.get("name", ""),
+        "owner": owner,
+        "owners": mealie_client.OWNERS,
+        "tags": ", ".join(tags),
+        "categories": ", ".join(mealie_client.names_of(recipe, "recipeCategory")),
+        # Owner tags are chosen above, and `trmnl` is a leftover from when the
+        # display needed a tag — neither belongs in the free-tag suggestions.
+        "all_tags": [t["name"] for t in _safe_organizers("tags")
+                     if t["name"] not in mealie_client.OWNERS
+                     and t["name"] != mealie_client.DISPLAY_TAG],
+        "all_categories": [c["name"] for c in _safe_organizers("categories")],
+        "error": err or None,
+    })
+
+
+def _safe_organizers(kind: str) -> list[dict]:
+    """Existing tags/categories for the suggestion chips; never fatal if Mealie
+    hiccups, since they are only a convenience."""
+    try:
+        return (mealie_client.list_tags() if kind == "tags"
+                else mealie_client.list_categories())
+    except requests.RequestException:
+        return []
+
+
+@app.post("/edit/{slug}")
+def edit_save(slug: str, name: str = Form(""), owner: str = Form(""),
+              tags: str = Form(""), categories: str = Form("")):
+    def split(value: str) -> list[str]:
+        # Accept commas or newlines; people type both.
+        return [p.strip() for p in value.replace("\n", ",").split(",") if p.strip()]
+
+    try:
+        new_slug = slug
+        if name.strip():
+            new_slug = mealie_client.rename_recipe(slug, name.strip()) or slug
+        tag_names = split(tags)
+        if owner.strip():
+            tag_names.append(owner.strip())
+        mealie_client.set_organizers(new_slug, tag_names, split(categories))
+    except requests.RequestException as e:
+        return RedirectResponse(f"/edit/{slug}?err={quote(f'שגיאה בשמירה: {e}')}",
+                                status_code=303)
+
+    # A rename changes the slug, so anything pointing at the old one must follow
+    # or the panel would keep serving a recipe that no longer exists.
+    if new_slug != slug:
+        _clear_cache(slug)
+        if db.get_state("selected_slug") == slug:
+            _select(new_slug)
+    else:
+        _clear_cache(slug)
+        threading.Thread(target=_warm, args=(new_slug,), daemon=True).start()
+    return RedirectResponse(f"/?msg={quote('המתכון עודכן')}", status_code=303)
+
+
+@app.post("/delete/{slug}")
+def delete_recipe(slug: str):
+    try:
+        mealie_client.delete_recipe(slug)
+    except requests.RequestException as e:
+        return RedirectResponse(f"/?err={quote(f'שגיאה במחיקה: {e}')}", status_code=303)
+    _clear_cache(slug)
+    with db.get_conn() as conn:
+        conn.execute("DELETE FROM translations WHERE mealie_slug = %s", (slug,))
+    # If the deleted recipe was on the panel, fall back to whatever is left
+    # rather than leaving a selection pointing at nothing.
+    if db.get_state("selected_slug") == slug:
+        db.set_states({"selected_slug": "", "page_slug": "", "page_index": 0})
+        nxt = _selected_slug()
+        if nxt:
+            _select(nxt)
+    return RedirectResponse(f"/?msg={quote('המתכון נמחק')}", status_code=303)
 
 
 @app.get("/recipe-image/{recipe_id}")
@@ -311,6 +405,32 @@ def recipe_image(recipe_id: str):
         return Response(status_code=404)
     return Response(content=data, media_type=content_type,
                     headers={"Cache-Control": "public, max-age=86400"})
+
+
+def _autotag(slug: str, owner: str = ""):
+    """Ask Claude for a category and tags, then apply them.
+
+    Suggestions, not decisions — the edit page lets the user change anything,
+    so a slightly-off tag costs nothing and saves labelling every recipe by
+    hand. Any existing tags are kept.
+    """
+    try:
+        recipe = mealie_client.get_recipe(slug)
+        meta = ai.suggest_metadata(
+            recipe.get("name", ""),
+            mealie_client.ingredient_lines(recipe),
+            mealie_client.instruction_lines(recipe),
+        )
+        existing = mealie_client.names_of(recipe, "tags")
+        tags = list(dict.fromkeys(existing + meta.tags))
+        if owner and owner in mealie_client.OWNERS and owner not in tags:
+            tags.append(owner)
+        cats = mealie_client.names_of(recipe, "recipeCategory")
+        if meta.category and meta.category not in cats:
+            cats.append(meta.category)
+        mealie_client.set_organizers(slug, tags, cats)
+    except Exception:
+        pass  # labels are a nicety; never fail an add over them
 
 
 def _create_from_text(raw: str) -> Optional[str]:

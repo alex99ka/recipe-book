@@ -34,6 +34,13 @@
   }
   .or { text-align: center; color: #aaa; font-size: 14px; margin: 4px 0 14px; }
   .note { color: #888; font-size: 13px; margin-top: 12px; line-height: 1.5; }
+  .owners { display: flex; gap: 10px; }
+  .owners label {
+    flex: 1; text-align: center; padding: 13px; border: 2px solid #ddd;
+    border-radius: 10px; cursor: pointer; background: #fff; font-size: 16px;
+  }
+  .owners input { display: none; }
+  .owners label:has(input:checked) { border-color: #1c5d8f; background: #eef4fa; font-weight: 700; }
 </style>
 </head>
 <body>
@@ -64,6 +71,15 @@
       <h2>📄 קובץ PDF</h2>
       <div class="hint">למשל מתכון שסרקת או שמרת</div>
       <input type="file" name="pdf" accept="application/pdf">
+    </div>
+
+    <div class="card">
+      <h2>👤 של מי המתכון?</h2>
+      <div class="hint">אפשר לשנות אחר כך</div>
+      <div class="owners">
+        <label><input type="radio" name="owner_choice" value="אלכס"><span>אלכס</span></label>
+        <label><input type="radio" name="owner_choice" value="אביטל"><span>אביטל</span></label>
+      </div>
     </div>
 
     <button type="submit">שמירה והצגה על המסך</button>

@@ -90,6 +90,45 @@ def parse_recipe(text: str) -> ParsedRecipe:
     return response.parsed_output
 
 
+class RecipeMetadata(BaseModel):
+    category: str
+    tags: List[str]
+
+
+METADATA_PROMPT = (
+    "You label recipes for a Hebrew home recipe book. Given a recipe, return "
+    "one category and a few tags, all in Hebrew.\n\n"
+    "The category is the course or role of the dish — for example 'מנה "
+    "עיקרית', 'מנה ראשונה', 'קינוח', 'סלט', 'מרק', 'ארוחת בוקר', 'תוספת', "
+    "'מאפה'. Return exactly one.\n\n"
+    "Tags describe the recipe in ways someone would search for later: cuisine "
+    "('איטלקי', 'אסייתי', 'מזרח תיכוני'), main ingredient ('עוף', 'בקר', "
+    "'דגים', 'ירקות', 'פסטה'), and useful properties ('צמחוני', 'טבעוני', "
+    "'ללא גלוטן', 'חריף', 'מהיר', 'לילדים', 'לשבת'). Return 3-6 tags, most "
+    "important first, and only ones that genuinely apply — do not pad the "
+    "list. Use these exact common terms where they fit, rather than inventing "
+    "near-synonyms, so tags stay consistent across recipes."
+)
+
+
+def suggest_metadata(title: str, ingredients: list[str], steps: list[str]) -> RecipeMetadata:
+    """Propose a category and tags for a recipe. Suggestions only — the user
+    can edit them afterwards, so being slightly wrong is cheap."""
+    prompt = "Title: {t}\n\nIngredients:\n{i}\n\nSteps:\n{s}".format(
+        t=title,
+        i="\n".join(f"- {line}" for line in ingredients[:40]),
+        s="\n".join(f"- {line}" for line in steps[:20]),
+    )
+    response = client.messages.parse(
+        model=MODEL,
+        max_tokens=1024,
+        system=METADATA_PROMPT,
+        messages=[{"role": "user", "content": prompt}],
+        output_format=RecipeMetadata,
+    )
+    return response.parsed_output
+
+
 def translate_to_hebrew(
     title: str,
     ingredients: list[str],
