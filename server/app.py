@@ -19,6 +19,7 @@ import requests
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
+from playwright.sync_api import Error as PlaywrightError
 
 import ai
 import db
@@ -142,19 +143,51 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = ""):
     return templates.TemplateResponse(
         "gallery.html",
         {"request": request, "recipes": recipes, "error": error, "msg": msg or None,
-         "q": q, "mealie_url": mealie_client.MEALIE_URL},
+         "q": q, "mealie_url": mealie_client.MEALIE_URL, "pending": _panel_pending()},
     )
+
+
+def _panel_pending() -> bool:
+    """True when a recipe has been chosen but the panel hasn't fetched since.
+
+    The device sleeps between button presses, so a selection is queued rather
+    than applied — surfacing that is the difference between "press the button"
+    and "it's broken".
+    """
+    selected_at = db.get_state("selected_at")
+    if not selected_at:
+        return False
+    last_seen = db.get_state("last_seen_at")
+    if not last_seen:
+        return True
+    return last_seen < selected_at
 
 
 @app.post("/select/{slug}")
 def select_recipe(slug: str):
     """Put a recipe on the panel. Resets to its first page so the next button
     press shows the start of the recipe, not wherever the last one left off."""
-    db.set_state("selected_slug", slug)
-    db.set_state("page_slug", slug)
-    db.set_state("page_index", 0)
+    _select(slug)
     return RedirectResponse(f"/?msg={quote('המתכון נבחר! לחצי על הכפתור במסך כדי להציג אותו')}",
                             status_code=303)
+
+
+def _select(slug: str):
+    """Make `slug` the displayed recipe, starting from its first page.
+
+    page_slug is deliberately cleared rather than set to `slug`: device_next
+    advances a page only when it is still serving the same recipe it served
+    last time, so setting it here made the first press after choosing a recipe
+    skip straight to page 2.
+    """
+    db.set_state("selected_slug", slug)
+    db.set_state("page_slug", "")
+    db.set_state("page_index", 0)
+    # Recorded so the picker can tell whether the panel has caught up yet: the
+    # device is asleep and unreachable between presses, so a selection sits
+    # pending until someone presses the button. Without this the UI looks like
+    # nothing happened.
+    db.set_state("selected_at", datetime.now(timezone.utc).isoformat())
 
 
 @app.get("/add", response_class=HTMLResponse)
@@ -174,11 +207,24 @@ async def add_recipe(
     well). Text and PDFs go through Claude to become structured recipes, since
     neither has any reliable structure to parse mechanically.
     """
+    raw = text
     try:
         if url.strip():
-            slug = mealie_client.create_from_url(url.strip())
+            try:
+                slug = mealie_client.create_from_url(url.strip())
+            except requests.RequestException:
+                # Mealie's scraper only handles pages carrying recipe metadata,
+                # and plenty of sites either omit it, render via JavaScript, or
+                # block scrapers outright. Rather than dead-ending the user,
+                # load the page in a real browser and let Claude read it — the
+                # same path pasted text takes.
+                raw = render.fetch_page_text(url.strip())
+                slug = _create_from_text(raw)
+                if not slug:
+                    return RedirectResponse(
+                        f"/add?err={quote('לא הצלחתי לקרוא מתכון מהקישור הזה. נסי להעתיק את הטקסט של המתכון ולהדביק אותו בשדה הטקסט.')}",
+                        status_code=303)
         else:
-            raw = text
             if pdf is not None and pdf.filename:
                 data = await pdf.read()
                 raw = _pdf_text(data)
@@ -186,21 +232,22 @@ async def add_recipe(
                 return RedirectResponse(
                     f"/add?err={quote('לא הוזן מתכון. הדביקי טקסט, קישור או קובץ PDF')}",
                     status_code=303)
-            parsed = ai.parse_recipe(raw)
-            if not parsed.title or not parsed.ingredients:
+            slug = _create_from_text(raw)
+            if not slug:
                 return RedirectResponse(
                     f"/add?err={quote('לא הצלחתי לזהות מתכון בטקסט שהודבק')}", status_code=303)
-            slug = mealie_client.create_recipe(parsed.title)
-            mealie_client.fill_recipe(slug, parsed.ingredients, parsed.steps,
-                                      parsed.servings, parsed.total_time)
+    except PlaywrightError:
+        return RedirectResponse(
+            f"/add?err={quote('לא הצלחתי לפתוח את הקישור. בדקי שהכתובת נכונה, או הדביקי את הטקסט של המתכון.')}",
+            status_code=303)
     except requests.RequestException as e:
         return RedirectResponse(f"/add?err={quote(f'שגיאה בשמירת המתכון: {e}')}", status_code=303)
 
     # Select it straight away — adding a recipe almost always means wanting it.
-    db.set_state("selected_slug", slug)
-    db.set_state("page_slug", slug)
-    db.set_state("page_index", 0)
-    return RedirectResponse(f"/?msg={quote('המתכון נוסף ונבחר להצגה')}", status_code=303)
+    _select(slug)
+    return RedirectResponse(
+        f"/?msg={quote('המתכון נוסף ונבחר! לחצי על הכפתור במסך כדי להציג אותו')}",
+        status_code=303)
 
 
 @app.get("/recipe-image/{recipe_id}")
@@ -212,6 +259,17 @@ def recipe_image(recipe_id: str):
         return Response(status_code=404)
     return Response(content=data, media_type=content_type,
                     headers={"Cache-Control": "public, max-age=86400"})
+
+
+def _create_from_text(raw: str) -> Optional[str]:
+    """Parse free text into a recipe and store it in Mealie. None if it isn't one."""
+    parsed = ai.parse_recipe(raw)
+    if not parsed.title or not parsed.ingredients:
+        return None
+    slug = mealie_client.create_recipe(parsed.title)
+    mealie_client.fill_recipe(slug, parsed.ingredients, parsed.steps,
+                              parsed.servings, parsed.total_time)
+    return slug
 
 
 def _pdf_text(data: bytes) -> str:

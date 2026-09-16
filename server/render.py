@@ -47,6 +47,24 @@ def render_recipe_png(recipe: dict, low_battery: bool = False) -> bytes:
     return png_bytes
 
 
+def fetch_page_text(url: str) -> str:
+    """Visible text of a web page, via the browser we already ship.
+
+    Used as a fallback when Mealie's scraper can't read a site: many recipe
+    pages either omit recipe metadata or render entirely in JavaScript, both of
+    which defeat a plain HTML scrape but not a real browser.
+    """
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 2000})
+            page.goto(url, wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_timeout(1500)  # let late-loading recipe content settle
+            return page.evaluate("() => document.body.innerText")
+        finally:
+            browser.close()
+
+
 def _lines(value: str) -> list[str]:
     return [line for line in (value or "").splitlines() if line.strip()]
 
