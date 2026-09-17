@@ -185,8 +185,17 @@
   {% if error %}<div class="banner bad">{{ error }}</div>{% endif %}
   {% if preparing %}
   <div class="banner prep">
-    <strong>⏳ מכינה את המתכון...</strong><br>
-    מתרגמת לעברית ומכינה את התצוגה — זה לוקח כדקה. הדף יתרענן לבד.
+    {# Two very different waits. A first translation is a ~60-90s API call; a
+       re-layout of an already-translated recipe is ~5s of local rendering.
+       Saying "translating" for both was wrong — translations are stored
+       permanently and never repeat. #}
+    {% if translating %}
+      <strong>⏳ מתרגמת את המתכון לעברית...</strong><br>
+      זה קורה פעם אחת בלבד לכל מתכון, ולוקח כדקה. הדף יתרענן לבד.
+    {% else %}
+      <strong>⏳ מכינה את התצוגה...</strong><br>
+      המתכון כבר מתורגם ושמור — רק מסדרת אותו מחדש למסך. עוד כמה שניות.
+    {% endif %}
     <br><span class="small">אפשר ללחוץ על הכפתור במסך אחרי שההודעה הזו תיעלם.</span>
   </div>
   {% elif pending %}

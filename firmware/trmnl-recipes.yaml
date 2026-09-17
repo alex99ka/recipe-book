@@ -152,6 +152,28 @@ wifi:
 
 captive_portal:
 
+# Sleeping the moment a page is drawn meant every single page turn paid the full
+# wake + WiFi-associate cost (~2-3s) before it could even ask for the next
+# image. Paging through a recipe is bursty — several presses in a row — so the
+# device now stays up briefly after each draw. mode: restart means each new
+# press pushes the sleep back, so a run of page turns keeps WiFi up and only
+# costs a fetch and a refresh.
+#
+# Window length is the speed/battery dial, set here for speed by preference.
+# Rough cost on the 2000mAh cell, at ~100mA awake with WiFi up:
+#   40s  -> ~1mAh per session  -> many months
+#   5min -> ~8mAh per session  -> ~3-4 weeks at 10 sessions/day
+#  10min -> ~17mAh per session -> ~1.5 weeks
+# Only the first press of a session ever pays the wake+associate cost; within
+# the window a press is just a fetch and a refresh.
+script:
+  - id: sleep_soon
+    mode: restart
+    then:
+      - delay: 5min
+      - logger.log: "idle after last press — sleeping"
+      - deep_sleep.enter: deep_sleep_1
+
 http_request:
   verify_ssl: false
   timeout: 15s
@@ -200,10 +222,10 @@ image:
     update_interval: never  # fetched explicitly on WiFi connect, not polled
     on_download_finished:
       - component.update: eink_display
-      - deep_sleep.enter: deep_sleep_1
+      - script.execute: sleep_soon
     on_error:
       - logger.log: "image fetch failed — sleeping without redrawing"
-      - deep_sleep.enter: deep_sleep_1
+      - script.execute: sleep_soon
 
 # ---- Battery: PIN_BATTERY (GPIO1) + PIN_VBAT_SWITCH (GPIO6, active HIGH) +
 # the 2x divider ratio, all from the same official firmware referenced above
@@ -231,7 +253,9 @@ sensor:
 # going dark silently forever.
 deep_sleep:
   id: deep_sleep_1
-  run_duration: 30s
+  # Hard cap on any single wake. Must comfortably exceed the sleep_soon delay,
+  # or it would cut the stay-awake window short.
+  run_duration: 12min
   # Wakes on its own every 45min so the idle screen can refresh without anyone
   # touching it. The server decides whether enough idle time has actually
   # passed, so most of these wakes fetch nothing and go straight back to sleep.
@@ -280,6 +304,7 @@ binary_sensor:
     on_press:
       then:
         - logger.log: "KEY1 pressed — load the recipe chosen in the app"
+        - script.execute: sleep_soon    # pressing again pushes the sleep back
         - online_image.set_url:
             id: recipe_image
             url: "http://${server_host}:${server_port}/device/load.png"
@@ -299,6 +324,7 @@ binary_sensor:
     on_press:
       then:
         - logger.log: "KEY2 pressed — previous page"
+        - script.execute: sleep_soon    # pressing again pushes the sleep back
         - online_image.set_url:
             id: recipe_image
             url: "http://${server_host}:${server_port}/device/prev.png"
@@ -318,6 +344,7 @@ binary_sensor:
     on_press:
       then:
         - logger.log: "KEY3 pressed — next page"
+        - script.execute: sleep_soon    # pressing again pushes the sleep back
         - online_image.set_url:
             id: recipe_image
             url: "http://${server_host}:${server_port}/device/next.png"

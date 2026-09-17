@@ -128,6 +128,18 @@ def _warm(slug: str):
             _warming.discard(slug)
 
 
+def _has_translation(slug: str) -> bool:
+    """Whether the Hebrew for this recipe is already stored.
+
+    Translations are permanent, keyed by Mealie's own updatedAt — a recipe is
+    only ever re-translated if its content actually changes in Mealie.
+    """
+    try:
+        return db.get_translation(slug) is not None
+    except Exception:
+        return False
+
+
 def _is_ready(slug: str) -> bool:
     return _cached(slug, False)
 
@@ -271,6 +283,12 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = "",
          "q": q, "mealie_url": mealie_client.MEALIE_URL,
          "pending": _panel_pending() and (not selected or _is_ready(selected)),
          "preparing": bool(selected) and not _is_ready(selected),
+         # Distinguishes the two waits, which take very different times and
+         # deserve different messages: translating a recipe for the first time
+         # is a ~60-90s Claude call, while re-laying-out an already-translated
+         # one is ~5s of local rendering. Saying "translating" for both was
+         # simply wrong — translations are cached permanently.
+         "translating": bool(selected) and not _has_translation(selected),
          "battery": battery_percent(db.get_state("last_battery_mv")),
          "idle_queued": db.get_state("force_idle") == "1",
          "last_seen": db.get_state("last_seen_at"),
