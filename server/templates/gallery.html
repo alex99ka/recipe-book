@@ -78,6 +78,18 @@
   a.fchip.owner { border-color: #b9cee6; }
   a.fchip.clear { border-color: #e0b4b0; color: #b03a2e; }
   .count { color: #888; font-size: 13px; margin-bottom: 12px; }
+  .tagform { flex: 0 0 auto; margin: 0; }
+  .tagform select {
+    font-family: inherit; font-size: 13.5px; padding: 7px 11px;
+    border: 1px solid #ddd; border-radius: 15px; background: #fff; color: #444;
+    max-width: 190px;
+  }
+  .idleform { margin-top: 14px; border-top: 1px solid #eee; padding-top: 14px; }
+  button.idle {
+    width: 100%; padding: 12px; font-size: 15px; font-weight: 600; border: 0;
+    border-radius: 9px; background: #4a6b8a; color: #fff; font-family: inherit;
+    cursor: pointer;
+  }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
   .card {
     background: #fff; border-radius: 12px; overflow: hidden;
@@ -160,6 +172,13 @@
       <button type="submit">עדכון התצוגה</button>
       <div class="small">השינוי יופיע במסך בלחיצה הבאה על הכפתור.</div>
     </form>
+    <form method="post" action="/settings/idle" class="idleform">
+      <button type="submit" class="idle">🌤️ הצג מסך מנוחה (מזג אוויר ויומן)</button>
+      <div class="small">
+        {% if idle_queued %}ממתין ללחיצה על הכפתור במסך.
+        {% else %}יוצג בלחיצה הבאה על הכפתור; הלחיצה שאחריה תחזיר את המתכון.{% endif %}
+      </div>
+    </form>
   </details>
 
   {% if msg %}<div class="banner ok">{{ msg }}</div>{% endif %}
@@ -185,17 +204,32 @@
 
   {% if all_owners or all_tags %}
   <div class="filters">
-    {% if owner or tag %}
-      <a class="fchip clear" href="/{% if q %}?q={{ q }}{% endif %}">✕ נקה סינון</a>
-    {% endif %}
+    {# Owners stay as buttons: there are only two, and switching between them is
+       the most common filter. Tags became a dropdown once a cookbook import
+       pushed the list past what a scrolling chip row could hold. #}
     {% for o in all_owners %}
       <a class="fchip owner {% if owner == o %}on{% endif %}"
          href="/?owner={% if owner == o %}{% else %}{{ o }}{% endif %}{% if tag %}&tag={{ tag }}{% endif %}{% if q %}&q={{ q }}{% endif %}">{{ o }}</a>
     {% endfor %}
-    {% for t in all_tags %}
-      <a class="fchip {% if tag == t %}on{% endif %}"
-         href="/?tag={% if tag == t %}{% else %}{{ t }}{% endif %}{% if owner %}&owner={{ owner }}{% endif %}{% if q %}&q={{ q }}{% endif %}">{{ t }}</a>
-    {% endfor %}
+    <form method="get" action="/" class="tagform">
+      {% if owner %}<input type="hidden" name="owner" value="{{ owner }}">{% endif %}
+      {% if q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}
+      <select name="tag" onchange="this.form.submit()">
+        <option value="">כל התגיות</option>
+        {% for group, names in tag_groups %}
+          {% if names %}
+          <optgroup label="{{ group }}">
+            {% for t in names %}
+            <option value="{{ t }}" {% if tag == t %}selected{% endif %}>{{ t }}</option>
+            {% endfor %}
+          </optgroup>
+          {% endif %}
+        {% endfor %}
+      </select>
+    </form>
+    {% if owner or tag or q %}
+      <a class="fchip clear" href="/">✕ נקה</a>
+    {% endif %}
   </div>
   <div class="count">{{ recipes|length }} מתוך {{ total }} מתכונים</div>
   {% endif %}

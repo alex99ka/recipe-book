@@ -220,7 +220,11 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = "",
     error = err or None
     recipes = []
     try:
-        items = mealie_client.list_all_recipes(search=q)
+        # Fetched unfiltered and searched here rather than passing `q` to Mealie:
+        # Mealie searches names only, so a search for "טבעוני" would miss every
+        # recipe that carries it as a tag. With a library this size the whole
+        # list is cheap to scan.
+        items = mealie_client.list_all_recipes()
     except requests.RequestException as e:
         items = []
         error = f"לא ניתן להתחבר ל-Mealie: {e}"
@@ -228,14 +232,16 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = "",
     # actually on the panel rather than only what was explicitly picked.
     selected = _selected_slug() if items else None
     translations = {t["mealie_slug"]: t for t in db.list_translations()} if items else {}
-    all_tags, all_owners = set(), set()
+    all_tags, all_owners, all_cats, all_books = set(), set(), set(), set()
     for r in items:
         cached = translations.get(r["slug"])
         r_owner, tags = mealie_client.split_owner(mealie_client.names_of(r, "tags"))
         cats = mealie_client.names_of(r, "recipeCategory")
         if r_owner:
             all_owners.add(r_owner)
-        all_tags.update(tags + cats)
+        all_tags.update(tags)
+        all_cats.update(cats)
+        all_books.update(t for t in tags if t in SOURCE_BOOKS)
         # Filters are applied here rather than in the Mealie query so the chip
         # lists still show every option, not just those matching the current
         # filter — otherwise picking one filter hides the way back out.
@@ -243,6 +249,12 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = "",
             continue
         if tag and tag not in tags and tag not in cats:
             continue
+        if q:
+            haystack = " ".join(
+                [r["name"], cached["title_he"] if cached else ""] + tags + cats
+            ).lower()
+            if q.strip().lower() not in haystack:
+                continue
         recipes.append({
             "slug": r["slug"],
             "name": r["name"],
@@ -260,6 +272,7 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = "",
          "pending": _panel_pending() and (not selected or _is_ready(selected)),
          "preparing": bool(selected) and not _is_ready(selected),
          "battery": battery_percent(db.get_state("last_battery_mv")),
+         "idle_queued": db.get_state("force_idle") == "1",
          "last_seen": db.get_state("last_seen_at"),
          "fonts": fonts.FONTS, "scales": fonts.SCALES,
          "font_now": _style()["font"], "scale_now": _style()["scale"],
@@ -268,9 +281,40 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = "",
          # `trmnl` is a leftover from when the display required a tag; it means
          # nothing now and would just take up a filter slot.
          "all_tags": sorted(t for t in all_tags
-                            if t != mealie_client.DISPLAY_TAG)[:24],
+                            if t != mealie_client.DISPLAY_TAG),
+         "tag_groups": _tag_groups(all_tags, all_cats, all_books),
          "total": len(items)},
     )
+
+
+# Source-book tags, so the dropdown can group them apart from ordinary tags.
+# Mirrors import_cookbooks.SOURCE_NAMES; imported lazily so the web app does
+# not pull pypdf into its import path.
+def _source_books() -> set:
+    try:
+        from import_cookbooks import SOURCE_NAMES
+        return set(SOURCE_NAMES.values())
+    except Exception:
+        return set()
+
+
+SOURCE_BOOKS = _source_books()
+
+
+def _tag_groups(tags: set, cats: set, books: set) -> list:
+    """Tags grouped for the dropdown.
+
+    A flat alphabetical list of 40+ tags is hard to scan; separating the course,
+    the cookbook a recipe came from, and everything else makes the common
+    choices findable.
+    """
+    plain = sorted(t for t in tags
+                   if t not in books and t != mealie_client.DISPLAY_TAG)
+    return [
+        ("קטגוריה", sorted(cats)),
+        ("ספר מקור", sorted(books)),
+        ("תגיות", plain),
+    ]
 
 
 def _panel_pending() -> bool:
@@ -382,6 +426,20 @@ async def add_recipe(
     return RedirectResponse(
         f"/?msg={quote('המתכון נוסף ונבחר! לחצי על הכפתור במסך כדי להציג אותו')}",
         status_code=303)
+
+
+@app.post("/settings/idle")
+def show_idle():
+    """Put the idle screen up on the next button press.
+
+    The panel cannot be pushed to — it is asleep with WiFi off — so this queues
+    the request rather than applying it immediately, the same way choosing a
+    recipe does.
+    """
+    db.set_states({"force_idle": "1"})
+    threading.Thread(target=_idle_png, daemon=True).start()  # pre-render it
+    return RedirectResponse(
+        f"/?msg={quote('מסך המנוחה יוצג בלחיצה הבאה על הכפתור')}", status_code=303)
 
 
 @app.post("/settings/style")
@@ -618,6 +676,16 @@ def _serve_page(battery_mv: Optional[int], step: int, reset: bool) -> Response:
     step  +1 next page, -1 previous page, 0 stay put.
     reset start again at page 1 regardless of where we were.
     """
+    # A screensaver queued from the web app wins over whatever this button
+    # would normally do, then clears itself so the next press resumes the
+    # recipe.
+    if db.get_state("force_idle") == "1":
+        png = _idle_png(battery_mv)
+        if png:
+            db.set_states({"force_idle": "", "showing": "idle",
+                           "last_press_at": datetime.now(timezone.utc).isoformat()})
+            return Response(content=png, media_type="image/png")
+
     state = db.get_states(["selected_slug", "page_index", "page_slug"])
     slug = state["selected_slug"] or _selected_slug()
     if not slug:
@@ -742,6 +810,16 @@ def device_next(battery_mv: Optional[int] = None):
     first page at the end.
     """
     # One batched read instead of three separate ones — see db.get_states.
+    # A screensaver queued from the web app wins over whatever this button
+    # would normally do, then clears itself so the next press resumes the
+    # recipe.
+    if db.get_state("force_idle") == "1":
+        png = _idle_png(battery_mv)
+        if png:
+            db.set_states({"force_idle": "", "showing": "idle",
+                           "last_press_at": datetime.now(timezone.utc).isoformat()})
+            return Response(content=png, media_type="image/png")
+
     state = db.get_states(["selected_slug", "page_index", "page_slug"])
     slug = state["selected_slug"] or _selected_slug()
     if not slug:

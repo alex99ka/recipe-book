@@ -5,7 +5,8 @@ inactivity it shows something useful instead. Weather works today; the calendar
 half is scaffolded but returns a placeholder until a calendar feed is supplied.
 """
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import requests
 from dotenv import load_dotenv
@@ -87,56 +88,81 @@ def get_weather() -> dict:
     }
 
 
-def get_events() -> list[dict]:
-    """Upcoming calendar events.
+def get_events(days_ahead: int = 14, limit: int = 6) -> list[dict]:
+    """Upcoming calendar events, recurrences expanded.
 
-    Returns [] until CALENDAR_ICS_URL is configured. Kept as a seam so the idle
-    screen's layout and the device-side plumbing can be built and tested now,
-    with only this function to fill in later.
+    Returns [] until CALENDAR_ICS_URL is configured, so the idle screen can be
+    built and tested without a calendar attached.
     """
     if not CALENDAR_ICS_URL:
         return []
     try:
-        resp = requests.get(CALENDAR_ICS_URL, timeout=20)
+        resp = requests.get(CALENDAR_ICS_URL, timeout=25)
         resp.raise_for_status()
-        return _parse_ics(resp.text)
-    except requests.RequestException:
+        return parse_ics(resp.content, days_ahead=days_ahead, limit=limit)
+    except Exception:
+        # A missing forecast or calendar must never take the idle screen down;
+        # the template simply shows what it has.
         return []
 
 
-def _parse_ics(text: str) -> list[dict]:
-    """Minimal ICS reader: upcoming timed events, soonest first.
+def parse_ics(data, days_ahead: int = 14, limit: int = 6) -> list[dict]:
+    """Expand an ICS feed into the next few events.
 
-    Deliberately not a full ICS implementation — no recurrence expansion, no
-    timezone database. Enough to list what is coming up; worth replacing with a
-    real library if recurring events matter.
+    Uses icalendar + recurring_ical_events rather than reading the file by hand.
+    A real feed folds long lines (a title continues on the next line, prefixed
+    with a space), carries per-event timezones (DTSTART;TZID=Asia/Jerusalem),
+    mixes timed and all-day events, and repeats events via RRULE. A hand-rolled
+    reader silently truncated titles and dropped every recurring event, because
+    recurrences only carry their original start date — which is usually in the
+    past.
     """
-    events, current = [], None
-    for raw in text.splitlines():
-        line = raw.strip()
-        if line == "BEGIN:VEVENT":
-            current = {}
-        elif line == "END:VEVENT" and current is not None:
-            if current.get("start") and current.get("title"):
-                events.append(current)
-            current = None
-        elif current is not None and ":" in line:
-            key, _, value = line.partition(":")
-            key = key.split(";")[0].upper()
-            if key == "SUMMARY":
-                current["title"] = value
-            elif key == "DTSTART":
-                try:
-                    v = value.rstrip("Z")
-                    fmt = "%Y%m%dT%H%M%S" if "T" in v else "%Y%m%d"
-                    dt = datetime.strptime(v, fmt)
-                    current["start"] = dt.replace(tzinfo=timezone.utc)
-                    current["time"] = dt.strftime("%H:%M") if "T" in v else ""
-                except ValueError:
-                    pass
+    import icalendar
+    import recurring_ical_events
 
-    now = datetime.now(timezone.utc)
-    upcoming = [e for e in events if e["start"] >= now]
-    upcoming.sort(key=lambda e: e["start"])
-    return [{"title": e["title"], "time": e.get("time", ""),
-             "day": _DAYS[e["start"].weekday()]} for e in upcoming[:6]]
+    tz = ZoneInfo(TIMEZONE)
+    cal = icalendar.Calendar.from_ical(data)
+    now = datetime.now(tz)
+    window_end = now + timedelta(days=days_ahead)
+    occurrences = recurring_ical_events.of(cal).between(now, window_end)
+
+    events = []
+    for ev in occurrences:
+        start = ev.get("DTSTART").dt
+        all_day = not isinstance(start, datetime)
+        if all_day:
+            start_dt = datetime.combine(start, datetime.min.time(), tzinfo=tz)
+        else:
+            start_dt = start.astimezone(tz) if start.tzinfo else start.replace(tzinfo=tz)
+        if start_dt < now and not all_day:
+            continue
+        events.append({
+            "start": start_dt,
+            "title": str(ev.get("SUMMARY", "")).strip(),
+            "time": "" if all_day else start_dt.strftime("%H:%M"),
+            "day": _day_label(start_dt, now),
+        })
+
+    events.sort(key=lambda e: e["start"])
+    seen, out = set(), []
+    for e in events:
+        if not e["title"]:
+            continue
+        key = (e["title"], e["start"])
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({k: e[k] for k in ("title", "time", "day")})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _day_label(when: datetime, now: datetime) -> str:
+    """'היום' / 'מחר' read better than a weekday name for imminent events."""
+    delta = (when.date() - now.date()).days
+    if delta == 0:
+        return "היום"
+    if delta == 1:
+        return "מחר"
+    return _DAYS[when.weekday()]
