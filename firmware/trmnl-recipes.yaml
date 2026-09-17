@@ -150,6 +150,41 @@ wifi:
             ESP_LOGI("wake", "fetching %s", page.c_str());
             return base + page;
 
+# ---- Locally drawn failure screen.
+#
+# The server renders error screens for problems it can see, but it cannot serve
+# an "I can't reach the server" screen when it is the thing that is down — which
+# is exactly the case that had us guessing for an afternoon. This draws that
+# message on the device itself.
+#
+# Two ESPHome constraints shape what follows:
+#  * No Hebrew glyphset ships with ESPHome, so the glyphs are listed explicitly.
+#    Only the characters these three lines use are included — every glyph costs
+#    flash, and the full Hebrew range would be wasteful for a fixed message.
+#  * The font renderer draws glyphs in string order with no bidi handling, so
+#    Hebrew would come out backwards. The strings below are therefore written
+#    pre-reversed on purpose. They are NOT typos: "תרשל רוביח ןיא" renders as
+#    "אין חיבור לשרת". Keep them pure Hebrew — mixing digits or Latin in a
+#    reversed string puts those the wrong way round.
+font:
+  - file: "../server/static/fonts/NotoSansHebrew-Bold.ttf"
+    id: font_big
+    size: 44
+    glyphs: [' ', '!', 'א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ח', 'י', 'ל', 'ן', 'ע', 'פ', 'צ', 'ק', 'ר', 'ש', 'ת']
+  - file: "../server/static/fonts/NotoSansHebrew-Regular.ttf"
+    id: font_small
+    size: 26
+    glyphs: [' ', '!', 'א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ח', 'י', 'ל', 'ן', 'ע', 'פ', 'צ', 'ק', 'ר', 'ש', 'ת']
+
+globals:
+  # Set when a fetch fails, so the display lambda knows to draw the message
+  # instead of a stale image. Not restored across deep sleep: every wake starts
+  # by trying to fetch, and should show the image if that works.
+  - id: fetch_failed
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+
 captive_portal:
 
 # Sleeping the moment a page is drawn meant every single page turn paid the full
@@ -205,6 +240,15 @@ display:
     reset_pin: GPIO38
     update_interval: never  # we redraw explicitly, only when a new image lands
     lambda: |-
+      if (id(fetch_failed)) {
+        // Strings are stored pre-reversed because the font renderer has no bidi
+        // support - see the font block above.
+        it.printf(400, 150, id(font_big), TextAlign::CENTER, "!");
+        it.printf(400, 230, id(font_big), TextAlign::CENTER, "תרשל רוביח ןיא");
+        it.printf(400, 300, id(font_small), TextAlign::CENTER, "לעופ תרשהש וקדב");
+        it.printf(400, 345, id(font_small), TextAlign::CENTER, "עגר דועב בוש וצחל");
+        return;
+      }
       // color_on/color_off swapped deliberately. The server renders the recipe
       // the human-readable way round (white background, black text - measured
       // 93% light pixels), but ESPHome's BINARY mapping treats the light
@@ -221,10 +265,15 @@ image:
     type: BINARY
     update_interval: never  # fetched explicitly on WiFi connect, not polled
     on_download_finished:
+      - lambda: id(fetch_failed) = false;
       - component.update: eink_display
       - script.execute: sleep_soon
     on_error:
-      - logger.log: "image fetch failed — sleeping without redrawing"
+      - logger.log: "image fetch failed — drawing the failure screen"
+      # Previously this slept without redrawing, so a failure was
+      # indistinguishable from the button doing nothing at all.
+      - lambda: id(fetch_failed) = true;
+      - component.update: eink_display
       - script.execute: sleep_soon
 
 # ---- Battery: PIN_BATTERY (GPIO1) + PIN_VBAT_SWITCH (GPIO6, active HIGH) +
