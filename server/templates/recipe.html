@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f9f7f3">
+<title>{{ title }}</title>
+<link rel="stylesheet" href="/static/css/app.css">
+<style>
+  /* A reading layout: one comfortable column on a phone, ingredients beside the
+     method on a wide screen so you are not scrolling back and forth mid-cook. */
+  .hero {
+    width: 100%; aspect-ratio: 16 / 9; overflow: hidden;
+    border-radius: var(--radius-img); background: var(--gold-soft); margin-bottom: 20px;
+  }
+  .hero img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .meta { display: flex; flex-wrap: wrap; gap: 8px 18px; color: var(--muted);
+          font-size: 15px; margin: 6px 0 16px; }
+  .meta b { color: var(--ink); font-weight: 600; }
+  .cols { display: flex; gap: 34px; align-items: flex-start; }
+  .col-ing { flex: 0 0 320px; }
+  .col-steps { flex: 1; min-width: 0; }
+  @media (max-width: 760px) { .cols { display: block; } .col-ing { margin-bottom: 26px; } }
+  .sect { font-family: 'AppHeading', sans-serif; font-weight: 600; font-size: 19px;
+          padding-bottom: 8px; border-bottom: 2px solid var(--ink); margin-bottom: 14px; }
+  ul.ing { list-style: none; }
+  ul.ing li { padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 16px; }
+  ol.steps { padding-inline-start: 0; list-style: none; counter-reset: s; }
+  ol.steps li {
+    counter-increment: s; position: relative; padding-inline-start: 44px;
+    margin-bottom: 18px; font-size: 16.5px; line-height: 1.65;
+  }
+  ol.steps li::before {
+    content: counter(s); position: absolute; inset-inline-start: 0; top: 1px;
+    width: 30px; height: 30px; border-radius: 999px;
+    background: var(--gold-soft); color: var(--gold);
+    font-family: 'AppHeading', sans-serif; font-weight: 700; font-size: 15px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .sticky {
+    position: sticky; bottom: 0; background: var(--bg);
+    padding: 14px 0 6px; margin-top: 30px; border-top: 1px solid var(--line);
+  }
+</style>
+</head>
+<body>
+  <a class="back" href="/">← חזרה לספר המתכונים</a>
+
+  {% if image %}<div class="hero" style="margin-top:14px"><img src="{{ image }}" alt=""></div>{% endif %}
+
+  <h1 style="margin-top:{% if image %}0{% else %}14px{% endif %}">{{ title }}</h1>
+  {% if original and original != title %}<div class="muted" style="font-size:15px">{{ original }}</div>{% endif %}
+
+  <div class="meta">
+    {% if servings %}<span>מנות: <b>{{ servings }}</b></span>{% endif %}
+    {% if total_time %}<span>זמן הכנה: <b>{{ total_time }}</b></span>{% endif %}
+    {% if not translated %}<span>· טרם תורגם לעברית</span>{% endif %}
+  </div>
+
+  {% if owner or categories or tags %}
+  <div class="chips" style="margin-bottom:22px">
+    {% if owner %}<span class="chip owner">{{ owner }}</span>{% endif %}
+    {% for c in categories %}<span class="chip cat">{{ c }}</span>{% endfor %}
+    {% for t in tags %}<span class="chip">{{ t }}</span>{% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="cols">
+    <div class="col-ing">
+      <div class="sect">מצרכים</div>
+      <ul class="ing">
+        {% for i in ingredients %}<li>{{ i }}</li>{% endfor %}
+      </ul>
+    </div>
+    <div class="col-steps">
+      <div class="sect">אופן ההכנה</div>
+      <ol class="steps">
+        {% for s in steps %}<li>{{ s }}</li>{% endfor %}
+      </ol>
+    </div>
+  </div>
+
+  {% if source_url %}
+  <div class="small" style="margin-top:26px">
+    מקור: <a href="{{ source_url }}" dir="ltr" target="_blank" rel="noopener">{{ source_url }}</a>
+  </div>
+  {% endif %}
+
+  <div class="sticky">
+    <div class="actions">
+      <form method="post" action="/select/{{ slug }}" class="grow">
+        <button type="submit">{% if is_selected %}הצג מחדש על המסך{% else %}הצג על המסך{% endif %}</button>
+      </form>
+      <a class="edit" href="/edit/{{ slug }}" title="עריכה">✏️</a>
+    </div>
+  </div>
+</body>
+</html>

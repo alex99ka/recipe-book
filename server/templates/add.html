@@ -16,7 +16,7 @@
 
   {% if error %}<div class="banner bad">{{ error }}</div>{% endif %}
 
-  <form method="post" action="/add" enctype="multipart/form-data">
+  <form method="post" action="/add" enctype="multipart/form-data" id="addForm">
     <div class="panel">
       <h2>🔗 קישור</h2>
       <div class="hint">
@@ -51,10 +51,27 @@
       </div>
     </div>
 
-    <button type="submit">שמירה והצגה על המסך</button>
-    <div class="small" style="margin-top:12px; text-align:center">
+    <button type="submit" id="saveBtn">שמירה והצגה על המסך</button>
+    <div class="small" style="margin-top:12px; text-align:center" id="saveHint">
       השמירה יכולה לקחת כדקה — המתכון מתורגם אוטומטית לעברית עבור המסך במטבח.
     </div>
+    <div class="busy-note" id="busyNote" hidden>
+      <strong>שומרת את המתכון...</strong><br>
+      קוראת את המתכון ומתרגמת אותו לעברית. זה לוקח עד דקה — אפשר להשאיר את הדף פתוח.
+    </div>
   </form>
+
+<script>
+  // Saving takes up to a minute (reading the source, then translating). Without
+  // feedback the page looks frozen and people press save again, which creates a
+  // duplicate recipe — so the button is disabled and says what is happening.
+  document.getElementById('addForm').addEventListener('submit', function () {
+    const btn = document.getElementById('saveBtn');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner"></span>שומרת...';
+    document.getElementById('saveHint').hidden = true;
+    document.getElementById('busyNote').hidden = false;
+  });
+</script>
 </body>
 </html>

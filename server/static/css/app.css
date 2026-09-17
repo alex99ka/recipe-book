@@ -216,3 +216,35 @@ a.add {
   box-shadow: 0 6px 20px rgba(156, 112, 42, .32);
 }
 a.back { color: var(--gold); font-size: 15px; font-weight: 600; }
+
+/* ---- recipe card links ---- */
+a.media { display: block; text-decoration: none; }
+a.name { display: block; color: var(--ink); text-decoration: none; }
+a.name:hover { color: var(--gold); }
+
+/* ---- panel preview ----
+ * The e-ink render is pure black and white, so it is shown on a dark mat with a
+ * little inset: against the cream page a white rectangle would read as a gap
+ * rather than a screen.
+ */
+.preview-wrap {
+  margin-top: 14px; background: var(--ink); padding: 10px;
+  border-radius: 14px;
+}
+img.preview { width: 100%; display: block; border-radius: 6px; background: #fff; }
+
+/* ---- busy state ----
+ * Adding a recipe can take a minute (translation). Without feedback the page
+ * looks hung, and people submit again — which creates a duplicate recipe.
+ */
+button[disabled] { opacity: .75; cursor: progress; }
+.spinner {
+  display: inline-block; width: 15px; height: 15px; vertical-align: -2px;
+  margin-inline-end: 9px; border: 2px solid rgba(255,255,255,.45);
+  border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.busy-note {
+  margin-top: 14px; padding: 14px 16px; border-radius: var(--radius);
+  background: var(--gold-soft); color: var(--gold); font-size: 15px; line-height: 1.5;
+}

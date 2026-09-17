@@ -569,6 +569,73 @@ def set_style(font: str = Form(""), scale: str = Form("")):
                             status_code=303)
 
 
+@app.get("/recipe/{slug}", response_class=HTMLResponse)
+def recipe_detail(request: Request, slug: str):
+    """Read a recipe in the app.
+
+    Until now a card could only be pushed to the panel or edited — there was no
+    way to actually read a recipe on a phone, which is what you want at the
+    shops or when the panel is showing something else. Prefers the stored Hebrew
+    and falls back to Mealie's original when a recipe has not been translated
+    yet, so every recipe is readable rather than only the ones shown on the
+    panel.
+    """
+    try:
+        r = mealie_client.get_recipe(slug)
+    except requests.RequestException as e:
+        return RedirectResponse(f"/?err={quote(str(e))}", status_code=303)
+
+    tr = db.get_translation(slug)
+    owner, tags = mealie_client.split_owner(mealie_client.names_of(r, "tags"))
+    if tr:
+        title = tr["title_he"]
+        ingredients = [x for x in (tr["ingredients_he"] or "").splitlines() if x.strip()]
+        steps = [x for x in (tr["steps_he"] or "").splitlines() if x.strip()]
+        servings, total_time = tr["servings"], tr["time_minutes"]
+    else:
+        title = r.get("name", "")
+        ingredients = mealie_client.ingredient_lines(r)
+        steps = mealie_client.instruction_lines(r)
+        servings = str(r.get("recipeServings") or "")
+        total_time = str(r.get("totalTime") or "")
+
+    return templates.TemplateResponse("recipe.html", {
+        "request": request, "slug": slug, "title": title,
+        "original": r.get("name", ""), "translated": bool(tr),
+        "image": mealie_client.image_url(r),
+        "ingredients": ingredients, "steps": steps,
+        "servings": servings, "total_time": total_time,
+        "owner": owner, "tags": tags,
+        "categories": mealie_client.names_of(r, "recipeCategory"),
+        "source_url": r.get("orgURL") or "",
+        "is_selected": db.get_state("selected_slug") == slug,
+    })
+
+
+@app.get("/panel.png")
+def panel_preview():
+    """What the kitchen panel is showing right now.
+
+    Reads from the same cache the device is served from, without advancing the
+    page — so opening the app can never change what is on the wall.
+    """
+    slug = db.get_state("selected_slug")
+    if db.get_state("showing") == "idle":
+        png = _idle_png()
+        if png:
+            return Response(content=png, media_type="image/png",
+                            headers={"Cache-Control": "no-store"})
+    if not slug or not _cached(slug, False):
+        return Response(status_code=204)
+    pages = _get_device_pages(slug, False)
+    try:
+        idx = int(db.get_state("page_index") or 0)
+    except ValueError:
+        idx = 0
+    return Response(content=pages[min(idx, len(pages) - 1)], media_type="image/png",
+                    headers={"Cache-Control": "no-store"})
+
+
 @app.get("/edit/{slug}", response_class=HTMLResponse)
 def edit_form(request: Request, slug: str, err: str = ""):
     try:

@@ -45,6 +45,24 @@
   </div>
   {% endif %}
 
+  <details class="panel panel-preview">
+    <summary>📺 מה מוצג כרגע על המסך</summary>
+    {# Loaded lazily inside a <details> so the gallery does not pay for a
+       480px PNG on every page view. Reads the same cache the device is served
+       from and never advances the page, so opening this cannot change the wall. #}
+    <div class="preview-wrap" id="previewWrap">
+      <img class="preview" src="/panel.png" alt="תצוגת המסך"
+           onerror="document.getElementById('previewWrap').hidden = true;
+                    document.getElementById('previewNone').hidden = false;">
+    </div>
+    <div class="small" id="previewNone" hidden style="margin-top:12px">
+      אין כרגע תצוגה זמינה — לחצי על הכפתור במסך כדי לטעון מתכון.
+    </div>
+    <div class="small" style="margin-top:10px">
+      זו התמונה שהמסך מציג כרגע. היא מתעדכנת רק בלחיצה על הכפתור שבמסך.
+    </div>
+  </details>
+
   <details class="panel">
     <summary>⚙️ תצוגה — גופן, גודל ומסך מנוחה</summary>
     <form method="post" action="/settings/style">
@@ -114,7 +132,7 @@
   <div class="grid">
     {% for r in recipes %}
     <div class="card {% if r.is_selected %}selected{% endif %}">
-      <div class="media">
+      <a class="media" href="/recipe/{{ r.slug }}">
         {% if r.image %}
           {# Mealie can report an image that isn't on disk; fall back rather than
              leaving a broken-image icon on the card. #}
@@ -123,9 +141,9 @@
         {% else %}
           <div class="noimg">🍲</div>
         {% endif %}
-      </div>
+      </a>
       <div class="body">
-        <div class="name">{{ r.title_he or r.name }}</div>
+        <a class="name" href="/recipe/{{ r.slug }}">{{ r.title_he or r.name }}</a>
         {% if r.title_he and r.name != r.title_he %}<div class="he">{{ r.name }}</div>{% endif %}
         {% if r.owner or r.categories or r.tags %}
         <div class="chips">
