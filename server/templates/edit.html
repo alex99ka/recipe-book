@@ -3,66 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#f7f5f2">
+<meta name="theme-color" content="#f9f7f3">
 <title>עריכת מתכון</title>
-<style>
-  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
-  body {
-    font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
-    background: #f7f5f2; color: #222;
-    padding: 16px 14px 40px; max-width: 700px; margin: 0 auto;
-  }
-  a.back { color: #1c5d8f; text-decoration: none; font-size: 15px; }
-  h1 { font-size: 24px; margin: 10px 0 18px; }
-  .banner { padding: 12px 14px; border-radius: 10px; margin-bottom: 14px;
-            font-size: 15px; background: #fdecea; border: 1px solid #f5b5ae; }
-  .card { background: #fff; border-radius: 12px; padding: 16px;
-          box-shadow: 0 1px 3px rgba(0,0,0,.08); margin-bottom: 14px; }
-  label { display: block; font-size: 16px; font-weight: 600; margin-bottom: 6px; }
-  .hint { color: #888; font-size: 13.5px; margin-bottom: 10px; }
-  input[type=text] {
-    width: 100%; padding: 12px 14px; font-size: 16px; border: 1px solid #ddd;
-    border-radius: 10px; font-family: inherit; background: #fff;
-  }
-  .owners { display: flex; gap: 10px; }
-  .owners label {
-    flex: 1; font-weight: 500; text-align: center; padding: 13px;
-    border: 2px solid #ddd; border-radius: 10px; cursor: pointer; margin: 0;
-    background: #fff;
-  }
-  .owners input { display: none; }
-  .owners input:checked + span { font-weight: 700; }
-  .owners label:has(input:checked) { border-color: #1c5d8f; background: #eef4fa; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-  .chip {
-    background: #eee; border: 0; border-radius: 14px; padding: 6px 12px;
-    font-size: 13.5px; font-family: inherit; cursor: pointer; color: #333;
-  }
-  button.save {
-    width: 100%; padding: 15px; font-size: 17px; font-weight: 600; border: 0;
-    border-radius: 11px; background: #1c5d8f; color: #fff; font-family: inherit;
-    cursor: pointer;
-  }
-  button.del {
-    width: 100%; padding: 14px; font-size: 16px; font-weight: 600;
-    border: 1px solid #c0392b; border-radius: 11px; background: #fff;
-    color: #c0392b; font-family: inherit; cursor: pointer; margin-top: 22px;
-  }
-</style>
+<link rel="stylesheet" href="/static/css/app.css">
 </head>
 <body>
   <a class="back" href="/">← חזרה לספר המתכונים</a>
-  <h1>עריכת מתכון</h1>
+  <h1 style="margin:12px 0 22px">עריכת מתכון</h1>
 
-  {% if error %}<div class="banner">{{ error }}</div>{% endif %}
+  {% if error %}<div class="banner bad">{{ error }}</div>{% endif %}
 
   <form method="post" action="/edit/{{ slug }}">
-    <div class="card">
+    <div class="panel">
       <label for="name">שם המתכון</label>
       <input type="text" id="name" name="name" value="{{ name }}">
     </div>
 
-    <div class="card">
+    <div class="panel">
       <label>של מי המתכון?</label>
       <div class="owners">
         {% for o in owners %}
@@ -74,33 +31,35 @@
       </div>
     </div>
 
-    <div class="card">
+    <div class="panel">
       <label for="categories">קטגוריה</label>
       <div class="hint">למשל: מנה עיקרית, קינוח, סלט</div>
       <input type="text" id="categories" name="categories" value="{{ categories }}">
       {% if all_categories %}
-      <div class="chips">
+      <div class="chips" style="margin-top:12px">
         {% for c in all_categories[:12] %}
-        <button type="button" class="chip" onclick="addTo('categories','{{ c }}')">{{ c }}</button>
+        <button type="button" class="chip" style="width:auto;padding:5px 12px;background:var(--surface)"
+                onclick="addTo('categories','{{ c }}')">{{ c }}</button>
         {% endfor %}
       </div>
       {% endif %}
     </div>
 
-    <div class="card">
+    <div class="panel">
       <label for="tags">תגיות</label>
       <div class="hint">מופרדות בפסיקים. התגיות נוספו אוטומטית — אפשר לשנות ולהוסיף משלך.</div>
       <input type="text" id="tags" name="tags" value="{{ tags }}">
       {% if all_tags %}
-      <div class="chips">
+      <div class="chips" style="margin-top:12px">
         {% for t in all_tags[:16] %}
-        <button type="button" class="chip" onclick="addTo('tags','{{ t }}')">{{ t }}</button>
+        <button type="button" class="chip" style="width:auto;padding:5px 12px;background:var(--surface)"
+                onclick="addTo('tags','{{ t }}')">{{ t }}</button>
         {% endfor %}
       </div>
       {% endif %}
     </div>
 
-    <button class="save" type="submit">שמירה</button>
+    <button type="submit">שמירה</button>
   </form>
 
   <form method="post" action="/delete/{{ slug }}"
@@ -109,8 +68,8 @@
   </form>
 
 <script>
-  // Tapping a chip appends it to the field rather than replacing what's there,
-  // so suggestions and hand-typed values mix freely.
+  // Tapping a chip appends it rather than replacing, so suggestions and
+  // hand-typed values mix freely.
   function addTo(id, value) {
     const el = document.getElementById(id);
     const parts = el.value.split(',').map(s => s.trim()).filter(Boolean);

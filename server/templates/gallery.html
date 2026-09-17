@@ -3,139 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#f7f5f2">
+<meta name="theme-color" content="#f9f7f3">
 <title>ספר המתכונים</title>
 {% if preparing %}
-<!-- Poll while a recipe is being translated+rendered so the user sees it become
-     ready rather than having to guess when to press the button. -->
+<!-- Poll while a recipe is being prepared so the user sees it become ready
+     rather than guessing when to press the button. -->
 <meta http-equiv="refresh" content="8">
 {% endif %}
-<style>
-  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
-  body {
-    font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
-    background: #f7f5f2; color: #222;
-    padding: 16px 14px 96px; max-width: 900px; margin: 0 auto;
-  }
-  h1 { font-size: 26px; margin-bottom: 2px; }
-  .sub { color: #777; font-size: 14px; }
-  .topbar { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
-  .battery {
-    margin-inline-start: auto; background: #fff; border-radius: 10px;
-    padding: 8px 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08);
-    display: flex; align-items: center; gap: 6px; white-space: nowrap;
-  }
-  .battery .pct { font-weight: 700; font-size: 16px; }
-  .battery.low .pct { color: #c0392b; }
-  details.display-settings {
-    background: #fff; border-radius: 12px; padding: 12px 14px; margin-bottom: 14px;
-    box-shadow: 0 1px 3px rgba(0,0,0,.08);
-  }
-  details.display-settings summary { font-size: 16px; font-weight: 600; cursor: pointer; }
-  details.display-settings label { display: block; font-size: 14px; font-weight: 600; margin: 12px 0 6px; }
-  .opts { display: flex; flex-wrap: wrap; gap: 6px; }
-  .opts .opt {
-    margin: 0; font-weight: 500; border: 2px solid #ddd; border-radius: 9px;
-    padding: 9px 12px; cursor: pointer; background: #fff; font-size: 14px;
-  }
-  .opts .opt input { display: none; }
-  .opts .opt:has(input:checked) { border-color: #1c5d8f; background: #eef4fa; font-weight: 700; }
-  details.display-settings select {
-    width: 100%; padding: 11px; font-size: 15px; border: 1px solid #ddd;
-    border-radius: 9px; font-family: inherit; background: #fff;
-  }
-  details.display-settings button {
-    width: 100%; margin-top: 12px; padding: 12px; font-size: 16px; font-weight: 600;
-    border: 0; border-radius: 9px; background: #1c5d8f; color: #fff;
-    font-family: inherit; cursor: pointer;
-  }
-  details.display-settings .small { color: #888; font-size: 13px; margin-top: 8px; }
-  .banner { padding: 12px 14px; border-radius: 10px; margin-bottom: 14px; font-size: 15px; }
-  .ok { background: #e7f5ea; border: 1px solid #a8d8b5; }
-  .bad { background: #fdecea; border: 1px solid #f5b5ae; }
-  .wait { background: #fff6e0; border: 1px solid #e8cf94; line-height: 1.5; }
-  .prep { background: #e8f0fa; border: 1px solid #a9c6e8; line-height: 1.5; }
-  .small { font-size: 13px; color: #666; }
-  form.search { display: flex; gap: 8px; margin-bottom: 16px; }
-  input[type=search] {
-    flex: 1; padding: 12px 14px; font-size: 16px; border: 1px solid #ddd;
-    border-radius: 10px; background: #fff; font-family: inherit;
-  }
-  /* Filter chips. Scrollable rather than wrapping to many rows: with a full
-     cookbook imported there are dozens of tags, and a tall block of them would
-     push the recipes themselves off the screen. */
-  .filters {
-    display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px;
-    margin-bottom: 8px; -webkit-overflow-scrolling: touch;
-  }
-  .filters::-webkit-scrollbar { height: 0; }
-  a.fchip {
-    flex: 0 0 auto; text-decoration: none; font-size: 13.5px;
-    background: #fff; color: #444; border: 1px solid #ddd; border-radius: 15px;
-    padding: 7px 13px; white-space: nowrap;
-  }
-  a.fchip.on { background: #1c5d8f; color: #fff; border-color: #1c5d8f; font-weight: 600; }
-  a.fchip.owner { border-color: #b9cee6; }
-  a.fchip.clear { border-color: #e0b4b0; color: #b03a2e; }
-  .count { color: #888; font-size: 13px; margin-bottom: 12px; }
-  .tagform { flex: 0 0 auto; margin: 0; }
-  .tagform select {
-    font-family: inherit; font-size: 13.5px; padding: 7px 11px;
-    border: 1px solid #ddd; border-radius: 15px; background: #fff; color: #444;
-    max-width: 190px;
-  }
-  .idleform { margin-top: 14px; border-top: 1px solid #eee; padding-top: 14px; }
-  button.idle {
-    width: 100%; padding: 12px; font-size: 15px; font-weight: 600; border: 0;
-    border-radius: 9px; background: #4a6b8a; color: #fff; font-family: inherit;
-    cursor: pointer;
-  }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
-  .card {
-    background: #fff; border-radius: 12px; overflow: hidden;
-    box-shadow: 0 1px 3px rgba(0,0,0,.08); display: flex; flex-direction: column;
-    border: 2px solid transparent;
-  }
-  .card.selected { border-color: #2e7d32; }
-  .thumb { width: 100%; height: 130px; object-fit: cover; background: #eee; display: block; }
-  .noimg {
-    height: 130px; background: #ece8e1; display: flex; align-items: center;
-    justify-content: center; font-size: 34px;
-  }
-  .body { padding: 10px 12px 12px; display: flex; flex-direction: column; flex: 1; gap: 8px; }
-  .name { font-size: 16px; font-weight: 600; line-height: 1.35; }
-  .he { font-size: 13px; color: #777; }
-  .spacer { flex: 1; }
-  button.show {
-    width: 100%; padding: 12px; font-size: 16px; font-weight: 600;
-    border: 0; border-radius: 9px; background: #2e7d32; color: #fff;
-    font-family: inherit; cursor: pointer;
-  }
-  .card.selected button.show { background: #ccc; color: #555; }
-  .badge { font-size: 13px; color: #2e7d32; font-weight: 600; }
-  .chips { display: flex; flex-wrap: wrap; gap: 5px; }
-  .chip {
-    font-size: 12px; background: #f0ece6; color: #555;
-    border-radius: 12px; padding: 3px 9px; white-space: nowrap;
-  }
-  .chip.owner { background: #e3ecf7; color: #1c5d8f; font-weight: 600; }
-  .chip.cat { background: #e9f3ea; color: #2e7d32; }
-  .actions { display: flex; gap: 8px; align-items: stretch; }
-  .actions .grow { flex: 1; }
-  a.edit {
-    display: flex; align-items: center; justify-content: center;
-    width: 46px; border: 1px solid #ddd; border-radius: 9px;
-    text-decoration: none; font-size: 18px; background: #fff;
-  }
-  .empty { background: #fff; border-radius: 12px; padding: 28px; text-align: center; color: #777; }
-  /* Big, unmissable add button — the primary action, reachable with a thumb. */
-  a.add {
-    position: fixed; inset-inline-end: 18px; bottom: 18px; z-index: 5;
-    background: #1c5d8f; color: #fff; text-decoration: none;
-    padding: 15px 22px; border-radius: 30px; font-size: 17px; font-weight: 600;
-    box-shadow: 0 3px 10px rgba(0,0,0,.25);
-  }
-</style>
+<link rel="stylesheet" href="/static/css/app.css">
 </head>
 <body>
   <div class="topbar">
@@ -145,50 +20,15 @@
     </div>
     {% if battery is not none %}
     <div class="battery {% if battery <= 20 %}low{% endif %}" title="מצב הסוללה של המסך">
-      <span class="pct">{{ battery }}%</span>
-      <span class="ico">🔋</span>
+      <span class="pct">{{ battery }}%</span><span>🔋</span>
     </div>
     {% endif %}
   </div>
-
-  <details class="display-settings">
-    <summary>⚙️ תצוגה — גופן וגודל</summary>
-    <form method="post" action="/settings/style">
-      <label>גודל הטקסט</label>
-      <div class="opts">
-        {% for key, label in scales.items() %}
-        <label class="opt">
-          <input type="radio" name="scale" value="{{ key }}" {% if scale_now == key %}checked{% endif %}>
-          <span>{{ label }}</span>
-        </label>
-        {% endfor %}
-      </div>
-      <label style="margin-top:14px">הגופן</label>
-      <select name="font">
-        {% for key, f in fonts.items() %}
-        <option value="{{ key }}" {% if font_now == key %}selected{% endif %}>{{ f[0] }}</option>
-        {% endfor %}
-      </select>
-      <button type="submit">עדכון התצוגה</button>
-      <div class="small">השינוי יופיע במסך בלחיצה הבאה על הכפתור.</div>
-    </form>
-    <form method="post" action="/settings/idle" class="idleform">
-      <button type="submit" class="idle">🌤️ הצג מסך מנוחה (מזג אוויר ויומן)</button>
-      <div class="small">
-        {% if idle_queued %}ממתין ללחיצה על הכפתור במסך.
-        {% else %}יוצג בלחיצה הבאה על הכפתור; הלחיצה שאחריה תחזיר את המתכון.{% endif %}
-      </div>
-    </form>
-  </details>
 
   {% if msg %}<div class="banner ok">{{ msg }}</div>{% endif %}
   {% if error %}<div class="banner bad">{{ error }}</div>{% endif %}
   {% if preparing %}
   <div class="banner prep">
-    {# Two very different waits. A first translation is a ~60-90s API call; a
-       re-layout of an already-translated recipe is ~5s of local rendering.
-       Saying "translating" for both was wrong — translations are stored
-       permanently and never repeat. #}
     {% if translating %}
       <strong>⏳ מתרגמת את המתכון לעברית...</strong><br>
       זה קורה פעם אחת בלבד לכל מתכון, ולוקח כדקה. הדף יתרענן לבד.
@@ -205,17 +45,46 @@
   </div>
   {% endif %}
 
+  <details class="panel">
+    <summary>⚙️ תצוגה — גופן, גודל ומסך מנוחה</summary>
+    <form method="post" action="/settings/style">
+      <label>גודל הטקסט</label>
+      <div class="opts">
+        {% for key, label in scales.items() %}
+        <label class="opt">
+          <input type="radio" name="scale" value="{{ key }}" {% if scale_now == key %}checked{% endif %}>
+          <span>{{ label }}</span>
+        </label>
+        {% endfor %}
+      </div>
+      <label>הגופן</label>
+      <select name="font">
+        {% for key, f in fonts.items() %}
+        <option value="{{ key }}" {% if font_now == key %}selected{% endif %}>{{ f[0] }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" style="margin-top:14px">עדכון התצוגה</button>
+      <div class="small" style="margin-top:8px">השינוי יופיע במסך בלחיצה הבאה על הכפתור.</div>
+    </form>
+    <form method="post" action="/settings/idle" style="margin-top:18px; border-top:1px solid var(--line); padding-top:18px">
+      <button type="submit" class="secondary">🌤️ הצג מסך מנוחה (מזג אוויר ויומן)</button>
+      <div class="small" style="margin-top:8px">
+        {% if idle_queued %}ממתין ללחיצה על הכפתור במסך.
+        {% else %}יוצג בלחיצה הבאה על הכפתור; הלחיצה שאחריה תחזיר את המתכון.{% endif %}
+      </div>
+    </form>
+  </details>
+
   <form class="search" method="get" action="/">
-    <input type="search" name="q" value="{{ q }}" placeholder="חיפוש מתכון...">
+    <input type="search" name="q" value="{{ q }}" placeholder="חיפוש לפי שם, תגית או מרכיב...">
     {% if owner %}<input type="hidden" name="owner" value="{{ owner }}">{% endif %}
     {% if tag %}<input type="hidden" name="tag" value="{{ tag }}">{% endif %}
   </form>
 
   {% if all_owners or all_tags %}
   <div class="filters">
-    {# Owners stay as buttons: there are only two, and switching between them is
-       the most common filter. Tags became a dropdown once a cookbook import
-       pushed the list past what a scrolling chip row could hold. #}
+    {# Owners stay as buttons — there are two, and it is the most common filter.
+       Tags became a dropdown once a cookbook import pushed the list past forty. #}
     {% for o in all_owners %}
       <a class="fchip owner {% if owner == o %}on{% endif %}"
          href="/?owner={% if owner == o %}{% else %}{{ o }}{% endif %}{% if tag %}&tag={{ tag }}{% endif %}{% if q %}&q={{ q }}{% endif %}">{{ o }}</a>
@@ -236,9 +105,7 @@
         {% endfor %}
       </select>
     </form>
-    {% if owner or tag or q %}
-      <a class="fchip clear" href="/">✕ נקה</a>
-    {% endif %}
+    {% if owner or tag or q %}<a class="fchip clear" href="/">✕ נקה</a>{% endif %}
   </div>
   <div class="count">{{ recipes|length }} מתוך {{ total }} מתכונים</div>
   {% endif %}
@@ -247,17 +114,19 @@
   <div class="grid">
     {% for r in recipes %}
     <div class="card {% if r.is_selected %}selected{% endif %}">
-      {% if r.image %}
-        {# Mealie can report an image that isn't actually on disk, which left a
-           broken-image icon on the card. Swap in the placeholder if it 404s. #}
-        <img class="thumb" src="{{ r.image }}" alt=""
-             onerror="this.outerHTML='&lt;div class=\'noimg\'&gt;🍲&lt;/div&gt;'">
-      {% else %}
-        <div class="noimg">🍲</div>
-      {% endif %}
+      <div class="media">
+        {% if r.image %}
+          {# Mealie can report an image that isn't on disk; fall back rather than
+             leaving a broken-image icon on the card. #}
+          <img src="{{ r.image }}" alt=""
+               onerror="this.parentNode.innerHTML='&lt;div class=\'noimg\'&gt;🍲&lt;/div&gt;'">
+        {% else %}
+          <div class="noimg">🍲</div>
+        {% endif %}
+      </div>
       <div class="body">
-        <div class="name">{{ r.name }}</div>
-        {% if r.title_he %}<div class="he">{{ r.title_he }}</div>{% endif %}
+        <div class="name">{{ r.title_he or r.name }}</div>
+        {% if r.title_he and r.name != r.title_he %}<div class="he">{{ r.name }}</div>{% endif %}
         {% if r.owner or r.categories or r.tags %}
         <div class="chips">
           {% if r.owner %}<span class="chip owner">{{ r.owner }}</span>{% endif %}
@@ -281,7 +150,11 @@
   </div>
   {% else %}
   <div class="empty">
-    אין עדיין מתכונים.<br>לחצי על "הוספת מתכון" כדי להתחיל.
+    {% if q or tag or owner %}
+      לא נמצאו מתכונים שמתאימים לחיפוש.<br><a href="/">נקי את הסינון</a>
+    {% else %}
+      אין עדיין מתכונים.<br>לחצי על "הוספת מתכון" כדי להתחיל.
+    {% endif %}
   </div>
   {% endif %}
 

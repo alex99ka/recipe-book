@@ -20,6 +20,7 @@ import anthropic
 import requests
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from playwright.sync_api import Error as PlaywrightError
 
@@ -35,6 +36,9 @@ BASE_DIR = Path(__file__).parent
 
 app = FastAPI(title="TRMNL Recipe Book")
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+# Serves the web app's stylesheet and the Hebrew webfonts. The same font files
+# are used for rendering the panel, so there is one copy, not two.
+app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 
 # In-memory render cache, keyed by (slug, low_battery), holding every rendered
 # page of that recipe. Cleared per-slug whenever that recipe gets a fresh
