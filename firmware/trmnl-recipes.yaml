@@ -24,6 +24,26 @@ substitutions:
   server_host: 192.168.1.227
   server_port: "8001"
 
+  # EXPERIMENT — partial refresh.
+  #
+  # A full refresh on this panel takes ~5s and is the bulk of the delay after a
+  # button press. ESPHome only allows `full_update_every` (i.e. partial refresh)
+  # on driver types "a" and "c"; the model we use, 7.50inv2, is type "b" and so
+  # can only ever do full refreshes. 7.50inv2p is type "c" and drives very
+  # similar hardware, so it *may* work here and bring page turns to ~1s.
+  #
+  # This is unproven on this panel. If the display comes out blank, garbled, or
+  # heavily ghosted, revert by setting:
+  #     epaper_model: 7.50inv2
+  #     partial_every: "0"
+  # and reflashing. A known-good copy of this file is kept beside it as
+  # trmnl-recipes.yaml.stable. Nothing here is written to the panel permanently
+  # — a reflash fully restores previous behaviour.
+  epaper_model: "7.50inv2p"
+  # Do a full refresh every Nth draw to clear accumulated ghosting; partial
+  # refreshes in between. "0" disables partial refresh entirely.
+  partial_every: "8"
+
 esphome:
   name: trmnl-recipes
   friendly_name: "Recipe Book"
@@ -143,7 +163,8 @@ spi:
 display:
   - platform: waveshare_epaper
     id: eink_display
-    model: 7.50inv2
+    model: ${epaper_model}
+    full_update_every: ${partial_every}
     cs_pin: GPIO44
     dc_pin: GPIO10
     busy_pin:

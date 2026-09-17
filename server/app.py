@@ -358,9 +358,13 @@ def _select(slug: str):
     # pending until someone presses the button. Without this the UI looks like
     # nothing happened.
     db.set_state("selected_at", datetime.now(timezone.utc).isoformat())
-    # Prepare it now, while a human is looking at a web page and can be told
-    # it's working — rather than when the device asks and can only wait 15s.
-    threading.Thread(target=_warm, args=(slug,), daemon=True).start()
+    # Wait briefly for the render: an already-translated recipe re-renders in
+    # ~4-6s, and waiting closes the window where a button press finds an empty
+    # cache and silently does nothing. A recipe that still needs translating
+    # blows past the timeout and falls back to the "preparing" banner.
+    _t = threading.Thread(target=_warm, args=(slug,), daemon=True)
+    _t.start()
+    _t.join(timeout=12)
 
 
 @app.get("/add", response_class=HTMLResponse)
@@ -463,7 +467,15 @@ def set_style(font: str = Form(""), scale: str = Form("")):
             # be rebuilt, and starting mid-way through a re-flowed recipe would
             # land on the wrong content.
             db.set_states({"page_index": 0, "page_slug": ""})
-            threading.Thread(target=_warm, args=(slug,), daemon=True).start()
+            # Wait for the re-render rather than backgrounding it. Re-rendering
+            # an already-translated recipe takes ~4-6s, and returning
+            # immediately meant a button pressed in those few seconds hit an
+            # empty cache, got 204, and changed nothing — which reads exactly
+            # like the setting being broken. The timeout is the escape hatch for
+            # the rare case where the recipe still needs translating (~90s).
+            t = threading.Thread(target=_warm, args=(slug,), daemon=True)
+            t.start()
+            t.join(timeout=25)
     return RedirectResponse(f"/?msg={quote('התצוגה עודכנה — לחצי על הכפתור במסך')}",
                             status_code=303)
 
