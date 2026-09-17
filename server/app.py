@@ -29,6 +29,7 @@ import db
 import fonts
 import mealie_client
 import render
+import video
 
 BASE_DIR = Path(__file__).parent
 
@@ -198,6 +199,54 @@ def battery_percent(mv) -> Optional[int]:
         if v1 <= mv <= v2:
             return round(p1 + (p2 - p1) * (mv - v1) / (v2 - v1))
     return None
+
+
+# Error screens, cached so a failure never costs a render on the device's clock.
+_error_cache: dict = {}
+
+
+def _error_png(kind: str) -> Optional[bytes]:
+    """Render (and cache) the screen for a given failure.
+
+    Returning 204 on failure was the original sin: the panel kept its previous
+    image, so every fault looked identical from the kitchen. Showing the reason
+    costs one render and saves an evening of guessing.
+    """
+    if kind in _error_cache:
+        return _error_cache[kind]
+    screens = {
+        "no_recipes": (
+            "אין מתכונים",
+            "עדיין לא נוספו מתכונים לספר.",
+            "כדי להוסיף: פתחי את ספר המתכונים בטלפון והוסיפי מתכון.",
+        ),
+        "preparing": (
+            "המתכון בהכנה",
+            "המתכון נבחר אך עדיין לא מוכן לתצוגה.",
+            "אם זה מתכון חדש — התרגום לוקח כדקה. לחצי שוב על הכפתור בעוד רגע.",
+        ),
+        "server": (
+            "אין חיבור לשרת",
+            "המסך לא הצליח לקבל את המתכון מהשרת.",
+            "בדקו ש-recipe-server פועל על ה-Pi, ושהכתובת 192.168.1.227 עדיין נכונה.",
+        ),
+    }
+    if kind not in screens:
+        return None
+    title, detail, fix = screens[kind]
+    try:
+        png = render.render_error_png(title, detail, fix, style=_style())
+    except Exception:
+        return None
+    _error_cache[kind] = png
+    return png
+
+
+def _error_response(kind: str) -> Response:
+    png = _error_png(kind)
+    if not png:
+        return Response(status_code=204)
+    return Response(content=png, media_type="image/png")
 
 
 def _selected_slug() -> Optional[str]:
@@ -405,7 +454,25 @@ async def add_recipe(
     """
     raw = text
     try:
-        if url.strip():
+        if url.strip() and video.is_video_url(url.strip()):
+            # A cooking video is not a web page with recipe metadata, so the
+            # normal scraper has nothing to find. The caption usually holds the
+            # ingredients; subtitles and, failing that, the audio fill the rest.
+            raw, meta = video.gather_text(url.strip())
+            if len(raw) < video.MIN_USEFUL_CHARS:
+                return RedirectResponse(
+                    f"/add?err={quote('לא הצלחתי לחלץ מספיק טקסט מהסרטון. נסי להעתיק את תיאור הסרטון ולהדביק אותו בשדה הטקסט.')}",
+                    status_code=303)
+            slug = _create_from_text(raw)
+            if not slug:
+                return RedirectResponse(
+                    f"/add?err={quote('לא זיהיתי מתכון בסרטון הזה.')}", status_code=303)
+            # Keep the link so the video stays one tap from the written version.
+            try:
+                mealie_client.set_source_url(slug, meta["url"])
+            except requests.RequestException:
+                pass
+        elif url.strip():
             try:
                 slug = mealie_client.create_from_url(url.strip())
             except requests.RequestException:
@@ -719,19 +786,19 @@ def _serve_page(battery_mv: Optional[int], step: int, reset: bool) -> Response:
     state = db.get_states(["selected_slug", "page_index", "page_slug"])
     slug = state["selected_slug"] or _selected_slug()
     if not slug:
-        return Response(status_code=204)
+        return _error_response("no_recipes")
     low_battery = battery_mv is not None and battery_mv < 3300
 
     # Never render inside a device request: it times out after 15s, so a slow
-    # first render would fail and leave the panel stale. Start preparing and
-    # answer immediately; the panel keeps its current image until the next press.
+    # first render would fail and leave the panel stale. Start preparing and say
+    # so on the panel, rather than returning 204 and looking broken.
     if not _cached(slug, low_battery):
         threading.Thread(target=_warm, args=(slug,), daemon=True).start()
-        return Response(status_code=204)
+        return _error_response("preparing")
 
     pages = _get_device_pages(slug, low_battery)
     if not pages:
-        return Response(status_code=204)
+        return _error_response("preparing")
 
     try:
         page_index = int(state["page_index"] or 0)

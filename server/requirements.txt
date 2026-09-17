@@ -11,3 +11,4 @@ pypdf==5.1.0
 python-multipart==0.0.12
 icalendar==6.1.0
 recurring-ical-events==3.3.3
+yt-dlp==2025.9.5

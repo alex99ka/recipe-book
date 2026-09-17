@@ -84,16 +84,33 @@ def fill_recipe(slug: str, ingredients: list[str], steps: list[str],
     """Populate a recipe's body. Mealie's POST only takes a name, so content has
     to go in as a follow-up PUT of the whole object — fetch, mutate, put back."""
     recipe = get_recipe(slug)
+    # quantity 0, not 1: our ingredient lines already carry their own amounts
+    # as text ("300 גרם טופו"), and Mealie prepends a non-zero quantity to the
+    # display string — which produced "1 300 גרם טופו" on every imported recipe.
+    # disableAmount tells Mealie to treat these as plain text rather than trying
+    # to parse amounts out of them.
     recipe["recipeIngredient"] = [
-        {"note": line, "display": line, "title": None, "unit": None,
-         "food": None, "quantity": 1, "originalText": line}
+        {"note": line, "title": None, "unit": None,
+         "food": None, "quantity": 0, "originalText": line}
         for line in ingredients
     ]
+    settings = recipe.get("settings") or {}
+    settings["disableAmount"] = True
+    recipe["settings"] = settings
     recipe["recipeInstructions"] = [{"title": "", "text": line} for line in steps]
     if servings:
         recipe["recipeYield"] = servings
     if total_time:
         recipe["totalTime"] = total_time
+    resp = _session.put(f"{MEALIE_URL}/api/recipes/{slug}", json=recipe, timeout=30)
+    resp.raise_for_status()
+
+
+def set_source_url(slug: str, url: str) -> None:
+    """Record where a recipe came from. Mealie shows orgURL as a source link,
+    so a recipe imported from a video keeps a tap-through to the original."""
+    recipe = get_recipe(slug)
+    recipe["orgURL"] = url
     resp = _session.put(f"{MEALIE_URL}/api/recipes/{slug}", json=recipe, timeout=30)
     resp.raise_for_status()
 

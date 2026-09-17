@@ -94,6 +94,34 @@ def render_idle_png(weather: dict, events: list, battery=None,
             browser.close()
 
 
+def render_error_png(title: str, detail: str, fix: str = "",
+                     footer: str = "", style: dict | None = None) -> bytes:
+    """A screen that says what went wrong.
+
+    Until now every failure left the panel showing whatever it had last drawn,
+    which made four completely unrelated faults — a flipped ribbon, a render
+    timeout, a font-size race, and an out-of-memory decode — produce exactly one
+    symptom: "I pressed the button and nothing happened". A panel that names the
+    failure turns that into a glance.
+    """
+    st = _style(style)
+    html = _env.get_template("error.html").render(
+        title=title, detail=detail, fix=fix,
+        footer=footer or "ספר המתכונים",
+        font_regular=st["font"]["regular"],
+        font_bold=st["font"]["bold"],
+        font_variable=st["font"]["variable"],
+    )
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": PANEL_WIDTH, "height": PANEL_HEIGHT})
+            page.set_content(html, wait_until="networkidle")
+            return _to_device_png(page.screenshot())
+        finally:
+            browser.close()
+
+
 def fetch_page_text(url: str) -> str:
     """Visible text of a web page, via the browser we already ship.
 
