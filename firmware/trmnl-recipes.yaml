@@ -56,6 +56,16 @@ esp32:
 
 logger:
 
+# The XIAO ESP32-S3 carries 8MB of octal PSRAM, which ESPHome does not enable
+# unless asked. Without it everything competes for ~300KB of internal SRAM, and
+# decoding an 800x480 PNG on top of the display's own frame buffer tipped it
+# over: "Error decoding image: Out of memory", after which on_error sleeps
+# without redrawing and the panel silently keeps its previous image. With PSRAM
+# the image buffers have room to spare.
+psram:
+  mode: octal
+  speed: 80MHz
+
 api:
   encryption:
     key: !secret api_encryption_key
