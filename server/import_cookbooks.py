@@ -30,6 +30,22 @@ PAGES_PER_CHUNK = 8
 CHUNK_OVERLAP = 1
 MIN_PAGE_CHARS = 40   # photo-only pages carry no text worth sending
 
+# Every imported recipe gets a tag naming the book it came from, so you can ask
+# "what was in the Thai class?" later. Filenames make poor labels, so the known
+# ones are mapped to something readable; anything else falls back to its stem.
+SOURCE_NAMES = {
+    "ספר_מתכונים": "טבעוני וטעים",
+    "Thailand Cooking class": "סדנת תאילנד",
+    "Thailand Cooking class ": "סדנת תאילנד",
+    "ויאטנם סדנת בישול": "סדנת ויאטנם",
+    "Vegan Ramen recipe": "ראמן טבעוני",
+    "meat Ramen recipe": "ראמן בשרי",
+}
+
+
+def source_tag(pdf: Path) -> str:
+    return SOURCE_NAMES.get(pdf.stem.strip(), pdf.stem.strip())
+
 
 def normalise(title: str) -> str:
     """Compare titles ignoring case, punctuation and Hebrew niqqud."""
@@ -109,7 +125,7 @@ def main():
                 existing.add(key)
                 if args.dry_run:
                     created += 1
-                    print(f"    + would add: {r.title} "
+                    print(f"    + would add [{source_tag(pdf)}]: {r.title} "
                           f"({len(r.ingredients)} ingredients, {len(r.steps)} steps)")
                     continue
                 try:
@@ -117,6 +133,7 @@ def main():
                     mealie_client.fill_recipe(slug, r.ingredients, r.steps,
                                               r.servings, r.total_time)
                     tags = [args.owner] if args.owner else []
+                    tags.append(source_tag(pdf))
                     try:
                         meta = ai.suggest_metadata(r.title, r.ingredients, r.steps)
                         tags += meta.tags
