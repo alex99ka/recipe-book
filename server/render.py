@@ -68,7 +68,7 @@ _IDLE_MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", 
 
 def render_idle_png(weather: dict, events: list, battery=None,
                     now=None, style: dict | None = None) -> bytes:
-    """The idle screen: clock, weather and calendar.
+    """The idle screen: date, weather and calendar.
 
     Shown when the panel has been untouched for a while, so the kitchen has
     something useful on it rather than a stale recipe.
@@ -76,7 +76,6 @@ def render_idle_png(weather: dict, events: list, battery=None,
     now = now or datetime.now()
     st = _style(style)
     html = _env.get_template("idle.html").render(
-        clock=now.strftime("%H:%M"),
         date_label=f"{_IDLE_DAYS[now.weekday()]}, {now.day} ב{_IDLE_MONTHS[now.month - 1]}",
         weather=weather or {},
         events=events or [],

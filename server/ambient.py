@@ -88,7 +88,7 @@ def get_weather() -> dict:
     }
 
 
-def get_events(days_ahead: int = 14, limit: int = 6) -> list[dict]:
+def get_events(days_ahead: int = 21, limit: int = 12) -> list[dict]:
     """Upcoming calendar events, recurrences expanded.
 
     Returns [] until CALENDAR_ICS_URL is configured, so the idle screen can be
@@ -106,7 +106,7 @@ def get_events(days_ahead: int = 14, limit: int = 6) -> list[dict]:
         return []
 
 
-def parse_ics(data, days_ahead: int = 14, limit: int = 6) -> list[dict]:
+def parse_ics(data, days_ahead: int = 21, limit: int = 12) -> list[dict]:
     """Expand an ICS feed into the next few events.
 
     Uses icalendar + recurring_ical_events rather than reading the file by hand.
@@ -152,7 +152,8 @@ def parse_ics(data, days_ahead: int = 14, limit: int = 6) -> list[dict]:
         if key in seen:
             continue
         seen.add(key)
-        out.append({k: e[k] for k in ("title", "time", "day")})
+        out.append({k: e[k] for k in ("title", "time", "day")}
+                   | {"date": e["start"].strftime("%d/%m")})
         if len(out) >= limit:
             break
     return out
