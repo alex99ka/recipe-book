@@ -37,6 +37,22 @@
     font-family: 'AppHeading', sans-serif; font-weight: 700; font-size: 15px;
     display: flex; align-items: center; justify-content: center;
   }
+  .scalebar { display: flex; align-items: center; gap: 7px; margin-bottom: 12px; }
+  .scalelabel { font-size: 14px; color: var(--muted); }
+  .scalebtn {
+    width: auto; padding: 7px 14px; font-size: 15px; border-radius: 999px;
+    background: var(--surface); color: var(--ink); border: 1px solid var(--line);
+  }
+  .scalebtn.on { background: var(--gold); color: #fff; border-color: var(--gold); }
+  #scaleCustom {
+    width: 68px; padding: 7px 10px; font-size: 15px; text-align: center;
+    border-radius: 999px; margin-inline-start: 4px;
+  }
+  .scalenote {
+    font-size: 13px; color: var(--gold); background: var(--gold-soft);
+    border-radius: 12px; padding: 8px 12px; margin-bottom: 12px; line-height: 1.45;
+  }
+  ul.ing li.scaled { font-weight: 600; }
   .sticky {
     position: sticky; bottom: 0; background: var(--bg);
     padding: 14px 0 6px; margin-top: 30px; border-top: 1px solid var(--line);
@@ -68,7 +84,18 @@
   <div class="cols">
     <div class="col-ing">
       <div class="sect">מצרכים</div>
-      <ul class="ing">
+      <div class="scalebar">
+        <span class="scalelabel">כמות:</span>
+        {% for f in [1, 2, 3] %}
+        <button type="button" class="scalebtn {% if f == 1 %}on{% endif %}" data-factor="{{ f }}">×{{ f }}</button>
+        {% endfor %}
+        <input type="number" id="scaleCustom" min="1" max="50" value="1"
+               inputmode="numeric" aria-label="כמות מותאמת">
+      </div>
+      <div class="scalenote" id="scaleBadge" hidden>
+        הכמויות שהוכפלו מסומנות. זמני הבישול לא משתנים בהכפלה.
+      </div>
+      <ul class="ing" id="ingList">
         {% for i in ingredients %}<li>{{ i }}</li>{% endfor %}
       </ul>
     </div>
@@ -94,5 +121,6 @@
       <a class="edit" href="/edit/{{ slug }}" title="עריכה">✏️</a>
     </div>
   </div>
+<script src="/static/js/scale.js"></script>
 </body>
 </html>
