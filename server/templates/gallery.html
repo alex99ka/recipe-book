@@ -95,6 +95,13 @@
       <a class="btn secondary" href="/settings/calendars"
          style="display:block; text-align:center">📅 ניהול היומנים</a>
     </div>
+    {% if cache and cache.recipes %}
+    <div class="small" style="margin-top:14px; border-top:1px solid var(--line); padding-top:14px">
+      ⚡ {{ cache.recipes }} מתכונים מוכנים להצגה מיידית
+      ({{ cache.pages }} עמודים, {{ cache.megabytes }} מ"ב).
+      התמונות נשמרות בדיסק של ה-Pi, כך שהמסך לא מחכה לעיבוד מחדש.
+    </div>
+    {% endif %}
   </details>
 
   <form class="search" method="get" action="/">

@@ -190,45 +190,32 @@ wifi:
                     - deep_sleep.enter: deep_sleep_1
           on_error:
             then:
-              - logger.log: "server unreachable — drawing the failure screen"
-              - lambda: id(fetch_failed) = true;
-              - component.update: eink_display
-              - script.execute: sleep_soon
+              # Leave the panel alone. See the note above the display block:
+              # e-ink holds its picture without power, so "server unreachable"
+              # already looks like "the screen you were reading", which is a
+              # better answer than an error message nobody can act on.
+              - logger.log: "server unreachable — leaving the panel as it is"
+              - deep_sleep.enter: deep_sleep_1
 
-# ---- Locally drawn failure screen.
+# ---- No locally drawn failure screen, on purpose.
 #
-# The server renders error screens for problems it can see, but it cannot serve
-# an "I can't reach the server" screen when it is the thing that is down — which
-# is exactly the case that had us guessing for an afternoon. This draws that
-# message on the device itself.
+# There used to be one: three lines of pre-reversed Hebrew saying "no connection
+# to the server", drawn by the device when a fetch failed. It was removed at the
+# user's request, and removing it is the right call rather than a concession.
 #
-# Two ESPHome constraints shape what follows:
-#  * No Hebrew glyphset ships with ESPHome, so the glyphs are listed explicitly.
-#    Only the characters these three lines use are included — every glyph costs
-#    flash, and the full Hebrew range would be wasteful for a fixed message.
-#  * The font renderer draws glyphs in string order with no bidi handling, so
-#    Hebrew would come out backwards. The strings below are therefore written
-#    pre-reversed on purpose. They are NOT typos: "תרשל רוביח ןיא" renders as
-#    "אין חיבור לשרת". Keep them pure Hebrew — mixing digits or Latin in a
-#    reversed string puts those the wrong way round.
-font:
-  - file: "../server/static/fonts/NotoSansHebrew-Bold.ttf"
-    id: font_big
-    size: 44
-    glyphs: [' ', '!', 'א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ח', 'י', 'ל', 'ן', 'ע', 'פ', 'צ', 'ק', 'ר', 'ש', 'ת']
-  - file: "../server/static/fonts/NotoSansHebrew-Regular.ttf"
-    id: font_small
-    size: 26
-    glyphs: [' ', '!', 'א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ח', 'י', 'ל', 'ן', 'ע', 'פ', 'צ', 'ק', 'ר', 'ש', 'ת']
+# E-ink holds its picture with no power at all. So when the server cannot be
+# reached, doing nothing leaves the panel showing the recipe or the screensaver
+# it was already showing — which is both more useful and more honest than an
+# error nobody in a kitchen can act on. The message also had nothing to say: by
+# the time it appeared the cause was already over, and the panel would redraw
+# correctly on the next press regardless.
+#
+# This also deletes the only reason this config needed fonts. ESPHome ships no
+# Hebrew glyphset and its renderer has no bidi handling, so that screen needed
+# an explicit glyph list and strings stored backwards; all of that is gone with
+# it, along with the flash the glyphs cost.
 
 globals:
-  # Set when a fetch fails, so the display lambda knows to draw the message
-  # instead of a stale image. Not restored across deep sleep: every wake starts
-  # by trying to fetch, and should show the image if that works.
-  - id: fetch_failed
-    type: bool
-    restore_value: false
-    initial_value: 'false'
   # Which image the server told us to fetch this wake, or "none". Carried in a
   # global because the decision is made in one automation and acted on in the
   # next.
@@ -292,15 +279,12 @@ display:
     reset_pin: GPIO38
     update_interval: never  # we redraw explicitly, only when a new image lands
     lambda: |-
-      if (id(fetch_failed)) {
-        // Strings are stored pre-reversed because the font renderer has no bidi
-        // support - see the font block above.
-        it.printf(400, 150, id(font_big), TextAlign::CENTER, "!");
-        it.printf(400, 230, id(font_big), TextAlign::CENTER, "תרשל רוביח ןיא");
-        it.printf(400, 300, id(font_small), TextAlign::CENTER, "לעופ תרשהש וקדב");
-        it.printf(400, 345, id(font_small), TextAlign::CENTER, "עגר דועב בוש וצחל");
-        return;
-      }
+      // Only ever draws the image the server sent. There is deliberately no
+      // failure branch here any more — see the note above the globals block:
+      // when a fetch fails the panel is left holding whatever it had, because
+      // e-ink keeps its picture without power and a stale recipe beats an
+      // error message.
+      //
       // color_on/color_off swapped deliberately. The server renders the recipe
       // the human-readable way round (white background, black text - measured
       // 93% light pixels), but ESPHome's BINARY mapping treats the light
@@ -317,18 +301,16 @@ image:
     type: BINARY
     update_interval: never  # fetched explicitly on WiFi connect, not polled
     on_download_finished:
-      - lambda: id(fetch_failed) = false;
       - component.update: eink_display
       - script.execute: sleep_soon
     on_error:
-      # Reached only when there really was an image to fetch and fetching it
-      # failed — the "nothing has changed" case is decided before this request
-      # is ever made, by /device/wake above. It used to land here as a 204 and
-      # draw a false alarm over the screensaver.
-      - logger.log: "image fetch failed — drawing the failure screen"
-      - lambda: id(fetch_failed) = true;
-      - component.update: eink_display
-      - script.execute: sleep_soon
+      # Nothing is drawn. The panel keeps the last picture it was given, which
+      # on an idle device is the screensaver and otherwise is the recipe someone
+      # was reading — either beats replacing it with an error. Sleeping straight
+      # away rather than holding the stay-awake window open: there is nothing to
+      # page through, and a press wakes it again in a second.
+      - logger.log: "image fetch failed — leaving the panel as it is"
+      - deep_sleep.enter: deep_sleep_1
 
 # ---- Battery: PIN_BATTERY (GPIO1) + PIN_VBAT_SWITCH (GPIO6, active HIGH) +
 # the 2x divider ratio, all from the same official firmware referenced above
@@ -359,10 +341,17 @@ deep_sleep:
   # Hard cap on any single wake. Must comfortably exceed the sleep_soon delay,
   # or it would cut the stay-awake window short.
   run_duration: 12min
-  # Wakes on its own every 45min so the idle screen can refresh without anyone
-  # touching it. The server decides whether enough idle time has actually
-  # passed, so most of these wakes fetch nothing and go straight back to sleep.
-  sleep_duration: 45min
+  # Wakes on its own so the idle screen can appear without anyone touching the
+  # panel. The server decides whether enough idle time has actually passed
+  # (IDLE_AFTER_MINUTES, currently 90), so most of these wakes are told "nothing
+  # to redraw" and go straight back to sleep.
+  #
+  # 30min, down from 45: the screensaver can only appear on one of these wakes,
+  # so at 45min it could be 135 minutes after the last press rather than the 90
+  # intended. At 30 it lands between 90 and 120. The extra wakes are close to
+  # free now that a no-op one is a single HTTP round trip and an immediate
+  # sleep — roughly 2 seconds at ~100mA, about 3mAh a day out of 2000.
+  sleep_duration: 30min
   # ext1 rather than a single wakeup_pin: EXT0 supports exactly one pin, and
   # three buttons need to wake the device. ANY_LOW because each button pulls
   # its pin low when pressed.

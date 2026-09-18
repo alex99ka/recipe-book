@@ -40,6 +40,20 @@ CALENDAR_ICS_URL = os.environ.get("CALENDAR_ICS_URL", "")
 # — which the settings page says out loud rather than quietly lying.
 MAX_SHADES = 5
 
+# Which of the five shades to actually use, given how many calendars there are.
+# With three feeds, taking the first three (black, dark, mid) puts the two
+# hardest-to-separate steps next to each other for no reason — the light and
+# outline ends are sitting unused. Spreading the choice across the range instead
+# means two calendars get black and outline, three get black, mid and outline,
+# and only at five do the close pairs appear at all.
+_SPREAD = {1: [0], 2: [0, 4], 3: [0, 2, 4], 4: [0, 2, 3, 4], 5: [0, 1, 2, 3, 4]}
+
+
+def shade_for(index: int, total: int) -> int:
+    """The shade a calendar should use, given its position and how many there are."""
+    spread = _SPREAD.get(min(total, MAX_SHADES), _SPREAD[MAX_SHADES])
+    return spread[index % len(spread)]
+
 
 def env_calendars() -> list[dict]:
     """Feeds configured the old way, in CALENDAR_ICS_URL. Seed data only."""

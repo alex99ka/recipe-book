@@ -3,9 +3,11 @@
 Uses a real browser engine (Playwright/Chromium) so Hebrew RTL text layout is
 handled correctly, instead of hand-rolling bitmap fonts on the device.
 """
+import os
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from jinja2 import Environment, FileSystemLoader
 
@@ -67,6 +69,20 @@ def render_recipe_png(recipe: dict, low_battery: bool = False, style: dict | Non
 
 _IDLE_DAYS = ["יום שני", "יום שלישי", "יום רביעי", "יום חמישי",
               "יום שישי", "שבת", "יום ראשון"]
+
+
+def _local_now() -> datetime:
+    """What day it is where the panel hangs, not where the container thinks.
+
+    The container runs on UTC. `datetime.now()` therefore disagreed with the
+    calendar columns — which have always used the configured timezone — for the
+    three hours between midnight in Israel and midnight UTC, so the header read
+    "Friday 18 September" above a column headed "today, 19/09". Same env var as
+    ambient.py, so there is one answer to "what day is it" on this panel.
+    """
+    return datetime.now(ZoneInfo(os.environ.get("WEATHER_TZ", "Asia/Jerusalem")))
+
+
 _IDLE_MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי",
                 "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"]
 
@@ -79,7 +95,7 @@ def render_idle_png(weather: dict, events: list, battery=None,
     Shown when the panel has been untouched for a while, so the kitchen has
     something useful on it rather than a stale recipe.
     """
-    now = now or datetime.now()
+    now = now or _local_now()
     st = _style(style)
     html = _env.get_template("idle.html").render(
         date_label=f"{_IDLE_DAYS[now.weekday()]}, {now.day} ב{_IDLE_MONTHS[now.month - 1]}",

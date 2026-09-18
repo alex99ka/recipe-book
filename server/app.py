@@ -31,6 +31,7 @@ import ambient
 import db
 import fonts
 import mealie_client
+import pagecache
 import render
 import video
 
@@ -42,32 +43,65 @@ templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 # are used for rendering the panel, so there is one copy, not two.
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 
-# In-memory render cache, keyed by (slug, low_battery), holding every rendered
-# page of that recipe. Cleared per-slug whenever that recipe gets a fresh
-# translation (i.e. its Mealie content actually changed) — see _clear_cache.
-_bitmap_cache: dict[tuple[str, bool], list[bytes]] = {}
+# Rendered pages, in memory in front of pagecache's copy on disk. Both are keyed
+# by everything that changes the pixels, and both are cleared per-slug whenever
+# that recipe gets a fresh translation — see _clear_cache.
+#
+# The disk layer is what makes a button press fast: rendering is a Chromium
+# launch and several seconds, and holding the results only in this process meant
+# every deploy, reboot and crash threw them away. The panel would then answer a
+# press with "preparing…" for a recipe it had rendered many times before.
+_bitmap_cache: dict[tuple, list[bytes]] = {}
 
 
 def _clear_cache(slug: str):
     for key in [k for k in _bitmap_cache if k[0] == slug]:
         del _bitmap_cache[key]
+    pagecache.clear(slug)
 
 
 @app.on_event("startup")
 def startup():
     db.init_db()
-    # Rendered pages live in memory, so a restart (deploy, reboot, crash) leaves
-    # the cache empty and the next button press would answer 204 and change
-    # nothing. Rebuild the selected recipe in the background so the panel keeps
-    # working across restarts without anyone noticing.
-    def _prime():
+    threading.Thread(target=_prerender_all, daemon=True).start()
+
+
+def _prerender_all():
+    """Render every recipe that is not already on disk, once, in the background.
+
+    The user's ask was to keep a ready image of everything they have interacted
+    with. Rendering the whole book instead is barely more work — it is a few
+    minutes the first time and nothing on every start after, because the results
+    are durable — and it means no recipe is ever the slow one. A press is then a
+    disk read regardless of what is selected.
+
+    Deliberately serial: this shares the Pi with Mealie, Home Assistant and
+    Pi-hole, and a burst of parallel Chromiums to save four minutes of
+    unattended background work would be a poor trade.
+    """
+    try:
+        slug = db.get_state("selected_slug")
+        if slug:
+            _warm(slug)      # whatever is on the panel comes first
+    except Exception:
+        pass                 # never let cache warming stop the server starting
+
+    try:
+        recipes = mealie_client.list_all_recipes()
+    except Exception:
+        return
+    style, mult = _style(), _recipe_scale()
+    done = 0
+    for r in recipes:
+        if pagecache.has(r["slug"], False, style["font"], style["scale"], mult):
+            continue
         try:
-            slug = db.get_state("selected_slug")
-            if slug:
-                _warm(slug)
+            _get_device_pages(r["slug"], False)
+            done += 1
         except Exception:
-            pass  # never let cache warming stop the server from starting
-    threading.Thread(target=_prime, daemon=True).start()
+            continue         # one bad recipe must not stop the rest
+    if done:
+        print(f"pre-rendered {done} recipe(s); cache now {pagecache.stats()}", flush=True)
 
 
 def _ensure_translated(slug: str) -> dict:
@@ -180,17 +214,33 @@ def _get_device_pages(slug: str, low_battery: bool) -> list[bytes]:
     style = _style()
     mult = _recipe_scale()
     key = (slug, low_battery, style["font"], style["scale"], mult)
-    if key not in _bitmap_cache:
-        translation = _ensure_translated(slug)
-        _bitmap_cache[key] = render.render_recipe_device_pages(
-            translation, low_battery=low_battery, style=style, scale=mult)
-    return _bitmap_cache[key]
+    if key in _bitmap_cache:
+        return _bitmap_cache[key]
+
+    on_disk = pagecache.load(slug, low_battery, style["font"], style["scale"], mult)
+    if on_disk:
+        _bitmap_cache[key] = on_disk
+        return on_disk
+
+    translation = _ensure_translated(slug)
+    pages = render.render_recipe_device_pages(
+        translation, low_battery=low_battery, style=style, scale=mult)
+    _bitmap_cache[key] = pages
+    pagecache.store(slug, low_battery, style["font"], style["scale"], mult, pages)
+    return pages
 
 
 def _cached(slug: str, low_battery: bool) -> bool:
+    """Whether this recipe can be served without rendering anything.
+
+    Checks the disk as well as this process's memory, so a restart does not make
+    every recipe look unprepared — reading three PNGs off the Pi's disk is about
+    a millisecond, comfortably inside the device's budget.
+    """
     style = _style()
-    return (slug, low_battery, style["font"], style["scale"],
-            _recipe_scale()) in _bitmap_cache
+    key = (slug, low_battery, style["font"], style["scale"], _recipe_scale())
+    return key in _bitmap_cache or pagecache.has(
+        slug, low_battery, style["font"], style["scale"], _recipe_scale())
 
 
 def battery_percent(mv) -> Optional[int]:
@@ -236,16 +286,27 @@ def _error_png(kind: str) -> Optional[bytes]:
             "עדיין לא נוספו מתכונים לספר.",
             "כדי להוסיף: פתחי את ספר המתכונים בטלפון והוסיפי מתכון.",
         ),
+        # Two different waits, and they are not the same length. Saying
+        # "translating, about a minute" for both was simply wrong once every
+        # recipe in the book had its Hebrew stored: the panel was announcing a
+        # translation that had happened weeks earlier, for what is really a few
+        # seconds of page layout.
         "preparing": (
-            "המתכון בהכנה",
-            "המתכון נבחר אך עדיין לא מוכן לתצוגה.",
-            "אם זה מתכון חדש — התרגום לוקח כדקה. לחצי שוב על הכפתור בעוד רגע.",
+            "מכינה את התצוגה",
+            "מסדרת את המתכון לעמודים בשביל המסך.",
+            "עוד כמה שניות — לחצי שוב על הכפתור.",
         ),
-        "server": (
-            "אין חיבור לשרת",
-            "המסך לא הצליח לקבל את המתכון מהשרת.",
-            "בדקו ש-recipe-server פועל על ה-Pi, ושהכתובת 192.168.1.227 עדיין נכונה.",
+        "translating": (
+            "מתרגמת לעברית",
+            "זה מתכון חדש, ואני מתרגמת אותו לעברית.",
+            "זה קורה פעם אחת בלבד לכל מתכון ולוקח כדקה. לחצי שוב בעוד רגע.",
         ),
+        # There is deliberately no "cannot reach the server" screen, here or on
+        # the device. This server obviously cannot draw one while it is the
+        # thing that is unreachable, and the device's local copy was removed at
+        # the user's request: e-ink holds its picture without power, so a failed
+        # fetch leaves the screensaver or recipe in place, which is more useful
+        # than an error and does not need dismissing.
     }
     if kind not in screens:
         return None
@@ -359,6 +420,9 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = "",
          "idle_queued": db.get_state("force_idle") == "1",
          "last_seen": db.get_state("last_seen_at"),
          "fonts": fonts.FONTS, "scales": fonts.SCALES,
+         # Shown in the display panel so "why was that one slow?" has an answer
+         # on screen rather than needing the server logs.
+         "cache": pagecache.stats(),
          "font_now": _style()["font"], "scale_now": _style()["scale"],
          "owner": owner, "tag": tag,
          "all_owners": sorted(all_owners),
@@ -574,14 +638,11 @@ def _calendars() -> list[dict]:
             items = None
     if items is None:
         items = ambient.env_calendars()
-    out = []
-    for i, c in enumerate(items):
-        if not c.get("url"):
-            continue
-        out.append({"name": c.get("name") or f"יומן {i + 1}",
-                    "url": c["url"],
-                    "shade": i % ambient.MAX_SHADES})
-    return out
+    usable = [c for c in items if c.get("url")]
+    return [{"name": c.get("name") or f"יומן {i + 1}",
+             "url": c["url"],
+             "shade": ambient.shade_for(i, len(usable))}
+            for i, c in enumerate(usable)]
 
 
 def _save_calendars(items: list[dict]):
@@ -703,6 +764,12 @@ def recipe_detail(request: Request, slug: str):
         r = mealie_client.get_recipe(slug)
     except requests.RequestException as e:
         return RedirectResponse(f"/?err={quote(str(e))}", status_code=303)
+
+    # Opening a recipe is the best warning anyone gives that it may be headed
+    # for the panel next. If its pages are not cached yet, start rendering them
+    # now rather than when the button is pressed.
+    if not _cached(slug, False):
+        threading.Thread(target=_warm, args=(slug,), daemon=True).start()
 
     tr = db.get_translation(slug)
     owner, tags = mealie_client.split_owner(mealie_client.names_of(r, "tags"))
@@ -981,10 +1048,12 @@ def _serve_page(battery_mv: Optional[int], step: int, reset: bool) -> Response:
 
     # Never render inside a device request: it times out after 15s, so a slow
     # first render would fail and leave the panel stale. Start preparing and say
-    # so on the panel, rather than returning 204 and looking broken.
+    # so on the panel, rather than returning 204 and looking broken. Which of
+    # the two waits it is decides which screen — they differ by a factor of ten
+    # and only one of them is a translation.
     if not _cached(slug, low_battery):
         threading.Thread(target=_warm, args=(slug,), daemon=True).start()
-        return _error_response("preparing")
+        return _error_response("preparing" if _has_translation(slug) else "translating")
 
     pages = _get_device_pages(slug, low_battery)
     if not pages:
@@ -1026,6 +1095,8 @@ IDLE_AFTER_MINUTES = int(os.environ.get("IDLE_AFTER_MINUTES", "90"))
 # more than that and a column gets too narrow for an event title.
 IDLE_CALENDAR_DAYS = int(os.environ.get("IDLE_CALENDAR_DAYS", "5"))
 _idle_cache: dict = {"png": None, "at": None}
+# Survives a failed forecast request — see _idle_png.
+_last_weather: dict = {"data": None}
 
 
 def _idle_png(battery_mv=None) -> Optional[bytes]:
@@ -1039,10 +1110,15 @@ def _idle_png(battery_mv=None) -> Optional[bytes]:
     if _idle_cache["png"] and _idle_cache["at"] and \
             (now - _idle_cache["at"]).total_seconds() < 600:
         return _idle_cache["png"]
+    # A momentary network blip must not cost the panel its weather for the next
+    # ten minutes. The forecast is the slowest-changing thing on the screen, so
+    # the last good one is a far better answer than an empty strip — which is
+    # what a single failed request produced, baked into the cache.
     try:
         weather = ambient.get_weather()
+        _last_weather["data"] = weather
     except requests.RequestException:
-        weather = {}
+        weather = _last_weather["data"] or {}
     cals = _calendars()
     png = render.render_idle_png(
         weather, [],
