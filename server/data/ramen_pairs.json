@@ -1,0 +1,48 @@
+[
+ {
+  "slug": "gyoza-wrapper-slug-test",
+  "was": "gyoza-wrapper-dz",
+  "name": "Gyoza Wrapper (chicken ramen set)",
+  "title_he": "דפי גיוזה — לרמן העוף"
+ },
+ {
+  "slug": "gyoza-filling-and-wrapping-aeemdz",
+  "name": "Gyoza filling and wrapping (pork)",
+  "title_he": "גיוזה בשר חזיר — מילוי וקיפול"
+ },
+ {
+  "slug": "grilled-pork-cha-shu-nq-gsp-dz",
+  "name": "Grilled pork / Cha Shu",
+  "title_he": "צ'אשו — נתח חזיר מבושל ברוטב סויה"
+ },
+ {
+  "slug": "seasoned-soft-boiled-egg-wdz",
+  "name": "Seasoned soft boiled egg (chicken ramen set)",
+  "title_he": "ביצי רמן כבושות — לרמן העוף"
+ },
+ {
+  "slug": "ramen-f-wtidz",
+  "name": "Ramen with chicken stock",
+  "title_he": "רמן מיסו — ציר עוף"
+ },
+ {
+  "slug": "gyoza-wrapper-jiao-zi-nopi",
+  "name": "Gyoza Wrapper (vegan ramen set)",
+  "title_he": "דפי גיוזה — לרמן הטבעוני"
+ },
+ {
+  "slug": "gyoza-filling-and-wrapping-jiao-zi-noju-tobao-mifang",
+  "name": "Gyoza filling and wrapping (tofu)",
+  "title_he": "גיוזה טופו — מילוי וקיפול"
+ },
+ {
+  "slug": "seasoned-soft-boiled-egg-zhu-luan-wei-yu",
+  "name": "Seasoned soft boiled egg (vegan ramen set)",
+  "title_he": "ביצי רמן כבושות — לרמן הטבעוני"
+ },
+ {
+  "slug": "ramen-ramen",
+  "name": "Ramen with mushroom stock (vegan)",
+  "title_he": "רמן מיסו טבעוני — ציר פטריות"
+ }
+]

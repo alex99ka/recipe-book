@@ -86,6 +86,18 @@ def list_translations():
         return conn.execute("SELECT * FROM translations ORDER BY translated_at DESC").fetchall()
 
 
+def delete_translation(slug):
+    """Drop a cached translation.
+
+    Needed because Mealie re-slugs a recipe when it is renamed: the translation
+    is still correct but is filed under a slug that no longer resolves, and the
+    recipe it belongs to looks untranslated. See rename_recipes.py, which moves
+    the row and then deletes the stale key.
+    """
+    with get_conn() as conn:
+        conn.execute("DELETE FROM translations WHERE mealie_slug = %s", (slug,))
+
+
 def get_state(key, default=None):
     with get_conn() as conn:
         row = conn.execute("SELECT value FROM state WHERE key = %s", (key,)).fetchone()

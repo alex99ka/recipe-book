@@ -131,23 +131,34 @@ wifi:
       # round trip and straight back to sleep.
       #
       # How we woke decides what we ask for:
-      #   timer wake      -> the idle screen, but only if the server agrees
-      #   KEY2 / KEY3     -> previous / next page
-      #   KEY1 or a reset -> load the recipe chosen in the app, from page 1
+      #   timer wake  -> the idle screen, but only if the server agrees
+      #   KEY2 / KEY3 -> previous / next page
+      #   KEY1        -> load the recipe chosen in the app, from page 1
+      #   anything else (power-on, brownout, the reboot after an OTA) -> nothing
+      #
+      # That last case has to be told apart from KEY1, and used not to be: any
+      # wake that was not the timer fell through to "load", so every reset
+      # jumped the panel to whichever recipe was selected in the app, unasked.
+      # Checking the wakeup cause itself rather than only the ext1 mask fixes
+      # it — a reset asks for "reset", and e-ink holds its picture without
+      # power, so the server can simply say there is nothing to redraw.
       - http_request.get:
           url: !lambda |-
-            std::string cause = "load";
-            if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER) {
+            esp_sleep_wakeup_cause_t wake = esp_sleep_get_wakeup_cause();
+            std::string cause = "reset";
+            if (wake == ESP_SLEEP_WAKEUP_TIMER) {
               cause = "timer";
-            } else {
+            } else if (wake == ESP_SLEEP_WAKEUP_EXT1) {
               uint64_t mask = esp_sleep_get_ext1_wakeup_status();
               if (mask & (1ULL << 3)) cause = "prev";
               else if (mask & (1ULL << 5)) cause = "next";
+              else cause = "load";
               // The server logs which cause it was asked about, which is how the
               // physical buttons got mapped — the device sleeps far faster than
               // a serial session can attach, defeating every attempt over USB.
               ESP_LOGI("wake", "ext1 mask=0x%llx", (unsigned long long) mask);
             }
+            ESP_LOGI("wake", "cause=%s (wakeup_cause=%d)", cause.c_str(), (int) wake);
             return std::string("http://${server_host}:${server_port}/device/wake?cause=")
                    + cause + "&battery_mv="
                    + std::to_string(int(id(battery_voltage).state * 1000));

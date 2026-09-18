@@ -1098,11 +1098,18 @@ def device_wake(battery_mv: Optional[int] = None, cause: str = "load"):
             "last_battery_mv": battery_mv,
             "last_seen_at": datetime.now(timezone.utc).isoformat(),
         })
-    if cause == "timer":
+    if cause in ("timer", "reset"):
         # A queued screensaver should appear without waiting for a button.
-        if db.get_state("force_idle") == "1" or _idle_due():
+        if db.get_state("force_idle") == "1":
             return PlainTextResponse("idle.png")
-        return PlainTextResponse("none")
+        # "reset" is a power-on, a brownout, or the reboot after an OTA — not
+        # something anyone asked for. E-ink holds its picture without power, so
+        # the panel is still showing whatever it was; redrawing would only lose
+        # the reader's place. The firmware used to report these as KEY1, which
+        # jumped the panel to the selected recipe every time it rebooted.
+        if cause == "reset":
+            return PlainTextResponse("none")
+        return PlainTextResponse("idle.png" if _idle_due() else "none")
     # A button press always draws something — an error screen if need be. The
     # alternative, answering "nothing", is the failure mode that had us chasing
     # four unrelated faults that all presented as "I pressed it and nothing
