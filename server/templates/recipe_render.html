@@ -39,6 +39,9 @@
     display: flex;
     gap: 24px;
   }
+  /* Marked on the panel too: someone reading the screen must be able to tell
+     the quantities are not as written. */
+  .scaled-by { font-weight: 700; }
   .low-battery {
     margin-inline-start: auto;
     font-weight: 700;
@@ -67,6 +70,7 @@
 <body>
   <h1>{{ title }}</h1>
   <div class="meta">
+    {% if qty_scale and qty_scale > 1 %}<span class="scaled-by">כמות ×{{ qty_scale }}</span>{% endif %}
     {% if servings %}<span>מנות: {{ servings }}</span>{% endif %}
     {% if time_minutes %}<span>זמן הכנה: {{ time_minutes }}</span>{% endif %}
     {% if low_battery %}<span class="low-battery">🔋 סוללה חלשה</span>{% endif %}

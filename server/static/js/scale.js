@@ -5,9 +5,11 @@
  * numbers inside the sentence and multiplying them in place, leaving the words
  * alone.
  *
- * Runs entirely in the browser: doubling a recipe is a thing you do repeatedly
- * while cooking, and a round trip per tap would be slower and would also change
- * what the panel shows, which is not wanted.
+ * The maths runs in the browser because doubling is something you toggle
+ * repeatedly while cooking and a round trip per tap would drag. The chosen
+ * multiplier then travels with "show on screen", and scaling.py re-does the
+ * same arithmetic server-side for the e-ink render — test_scale.py holds the
+ * two implementations to one shared set of expectations.
  */
 (function () {
   // "¹/₂" appears in text lifted from PDFs; normalise to plain digits first.
@@ -94,6 +96,18 @@
         li.classList.add('scaled');
       });
       if (badge) badge.hidden = factor === 1;
+
+      // The panel should show what the page shows, so the multiplier travels
+      // with "show on screen" and the button says what it will do.
+      const field = document.getElementById('scaleField');
+      if (field) field.value = factor;
+      const label = document.getElementById('showLabel');
+      if (label) {
+        if (!label.dataset.base) label.dataset.base = label.textContent.trim();
+        label.textContent = factor === 1
+          ? label.dataset.base
+          : label.dataset.base + ' (×' + factor + ')';
+      }
       document.querySelectorAll('.scalebtn').forEach(b => {
         b.classList.toggle('on', Number(b.dataset.factor) === factor);
       });

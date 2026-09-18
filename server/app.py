@@ -156,6 +156,14 @@ def _style() -> dict:
             "scale": s["font_scale"] or fonts.DEFAULT_SCALE}
 
 
+def _recipe_scale() -> int:
+    """How many times the displayed recipe is multiplied (1 = as written)."""
+    try:
+        return max(1, min(50, int(db.get_state("recipe_scale") or 1)))
+    except (TypeError, ValueError):
+        return 1
+
+
 def _get_device_pages(slug: str, low_battery: bool) -> list[bytes]:
     """All screens for a recipe, rendered once and cached.
 
@@ -168,17 +176,19 @@ def _get_device_pages(slug: str, low_battery: bool) -> list[bytes]:
     previous style is instant because its pages are still cached.
     """
     style = _style()
-    key = (slug, low_battery, style["font"], style["scale"])
+    mult = _recipe_scale()
+    key = (slug, low_battery, style["font"], style["scale"], mult)
     if key not in _bitmap_cache:
         translation = _ensure_translated(slug)
         _bitmap_cache[key] = render.render_recipe_device_pages(
-            translation, low_battery=low_battery, style=style)
+            translation, low_battery=low_battery, style=style, scale=mult)
     return _bitmap_cache[key]
 
 
 def _cached(slug: str, low_battery: bool) -> bool:
     style = _style()
-    return (slug, low_battery, style["font"], style["scale"]) in _bitmap_cache
+    return (slug, low_battery, style["font"], style["scale"],
+            _recipe_scale()) in _bitmap_cache
 
 
 def battery_percent(mv) -> Optional[int]:
@@ -343,6 +353,7 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = "",
          # simply wrong — translations are cached permanently.
          "translating": bool(selected) and not _has_translation(selected),
          "battery": battery_percent(db.get_state("last_battery_mv")),
+         "recipe_scale": _recipe_scale(),
          "idle_queued": db.get_state("force_idle") == "1",
          "last_seen": db.get_state("last_seen_at"),
          "fonts": fonts.FONTS, "scales": fonts.SCALES,
@@ -405,12 +416,21 @@ def _panel_pending() -> bool:
 
 
 @app.post("/select/{slug}")
-def select_recipe(slug: str):
+def select_recipe(slug: str, scale: str = Form("1")):
     """Put a recipe on the panel. Resets to its first page so the next button
     press shows the start of the recipe, not wherever the last one left off."""
+    try:
+        mult = max(1, min(50, int(scale or 1)))
+    except ValueError:
+        mult = 1
+    # Stored before _select so the warm-up renders at the right multiplier
+    # rather than rendering once at x1 and again on the next request.
+    db.set_states({"recipe_scale": mult})
     _select(slug)
-    return RedirectResponse(f"/?msg={quote('המתכון נבחר! לחצי על הכפתור במסך כדי להציג אותו')}",
-                            status_code=303)
+    note = 'המתכון נבחר! לחצי על הכפתור במסך כדי להציג אותו'
+    if mult > 1:
+        note = f'המתכון נבחר בכמות ×{mult}! לחצי על הכפתור במסך כדי להציג אותו'
+    return RedirectResponse(f"/?msg={quote(note)}", status_code=303)
 
 
 def _select(slug: str):

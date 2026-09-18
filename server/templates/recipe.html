@@ -116,7 +116,12 @@
   <div class="sticky">
     <div class="actions">
       <form method="post" action="/select/{{ slug }}" class="grow">
-        <button type="submit">{% if is_selected %}הצג מחדש על המסך{% else %}הצג על המסך{% endif %}</button>
+        {# Carries whatever multiplier is showing, so the panel matches the page
+           you are looking at rather than always rendering the original. #}
+        <input type="hidden" name="scale" id="scaleField" value="1">
+        <button type="submit">
+          <span id="showLabel">{% if is_selected %}הצג מחדש על המסך{% else %}הצג על המסך{% endif %}</span>
+        </button>
       </form>
       <a class="edit" href="/edit/{{ slug }}" title="עריכה">✏️</a>
     </div>

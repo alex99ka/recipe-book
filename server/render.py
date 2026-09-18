@@ -10,6 +10,7 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader
 
 import fonts
+import scaling
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
@@ -30,15 +31,18 @@ def _style(style: dict | None) -> dict:
     return {"font": font, "scale": fonts.scale_factor(style.get("scale", fonts.DEFAULT_SCALE))}
 
 
-def _render_html(recipe: dict, low_battery: bool = False, style: dict | None = None) -> str:
+def _render_html(recipe: dict, low_battery: bool = False, style: dict | None = None,
+                 scale: int = 1) -> str:
     """Renders the Hebrew version of the recipe — this is what the e-ink device shows."""
     st = _style(style)
     template = _env.get_template("recipe_render.html")
     return template.render(
         title=recipe["title_he"],
-        servings=recipe["servings"],
+        servings=scaling.scale_servings(recipe["servings"], scale),
         time_minutes=recipe["time_minutes"],
-        ingredients=[line for line in recipe["ingredients_he"].splitlines() if line.strip()],
+        qty_scale=scale,      # `scale` in the template is the font multiplier
+        ingredients=scaling.scale_ingredients(
+            [line for line in recipe["ingredients_he"].splitlines() if line.strip()], scale),
         steps=[line for line in recipe["steps_he"].splitlines() if line.strip()],
         low_battery=low_battery,
         font_regular=st["font"]["regular"],
@@ -48,9 +52,10 @@ def _render_html(recipe: dict, low_battery: bool = False, style: dict | None = N
     )
 
 
-def render_recipe_png(recipe: dict, low_battery: bool = False, style: dict | None = None) -> bytes:
+def render_recipe_png(recipe: dict, low_battery: bool = False, style: dict | None = None,
+                      scale: int = 1) -> bytes:
     """Render a recipe to a plain (grayscale, not yet dithered) PNG — used for browser preview."""
-    html = _render_html(recipe, low_battery=low_battery, style=style)
+    html = _render_html(recipe, low_battery=low_battery, style=style, scale=scale)
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={"width": PANEL_WIDTH, "height": PANEL_HEIGHT})
@@ -145,10 +150,12 @@ def _lines(value: str) -> list[str]:
     return [line for line in (value or "").splitlines() if line.strip()]
 
 
-def _meta_line(recipe) -> str:
+def _meta_line(recipe, scale: int = 1) -> str:
     parts = []
+    if scale and scale > 1:
+        parts.append(f"כמות ×{scale}")
     if recipe.get("servings"):
-        parts.append("מנות: " + str(recipe["servings"]))
+        parts.append("מנות: " + scaling.scale_servings(str(recipe["servings"]), scale))
     if recipe.get("time_minutes"):
         parts.append("זמן הכנה: " + str(recipe["time_minutes"]))
     return " · ".join(parts)
@@ -222,10 +229,11 @@ def _pack(page, recipe, section, items, ordered, low_battery, columns=1, style=N
     return pages
 
 
-def _fits_on_one_page(page, recipe, low_battery, style=None) -> bool:
+def _fits_on_one_page(page, recipe, low_battery, style=None, scale=1) -> bool:
     """True if the original two-column layout holds the whole recipe. Short
     recipes keep that denser look; only long ones get paginated."""
-    page.set_content(_render_html(recipe, low_battery=low_battery, style=style), wait_until="networkidle")
+    page.set_content(_render_html(recipe, low_battery=low_battery, style=style, scale=scale),
+                     wait_until="networkidle")
     return page.evaluate(
         "() => document.body.scrollHeight <= document.body.clientHeight"
         " && [...document.querySelectorAll('.col')].every("
@@ -233,21 +241,22 @@ def _fits_on_one_page(page, recipe, low_battery, style=None) -> bool:
     )
 
 
-def render_recipe_pages(recipe: dict, low_battery: bool = False, style: dict | None = None) -> list[bytes]:
+def render_recipe_pages(recipe: dict, low_battery: bool = False, style: dict | None = None,
+                        scale: int = 1) -> list[bytes]:
     """Render a recipe as one or more 800x480 screens.
 
     Returns plain (undithered) PNGs, one per page. A recipe that fits keeps the
     two-column layout as a single page; longer ones become single-column pages —
     ingredients first, then the steps — so nothing is silently cut off.
     """
-    ingredients = _lines(recipe["ingredients_he"])
-    steps = _lines(recipe["steps_he"])
+    ingredients = scaling.scale_ingredients(_lines(recipe["ingredients_he"]), scale)
+    steps = _lines(recipe["steps_he"])   # cooking times do not scale with quantity
 
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={"width": PANEL_WIDTH, "height": PANEL_HEIGHT})
         try:
-            if _fits_on_one_page(page, recipe, low_battery, style):
+            if _fits_on_one_page(page, recipe, low_battery, style, scale):
                 return [page.screenshot()]
 
             # Ingredients are short lines and pack well two-up; steps are
@@ -263,7 +272,7 @@ def render_recipe_pages(recipe: dict, low_battery: bool = False, style: dict | N
                 page.set_content(
                     _page_html(recipe, "מצרכים", group, False, 1,
                                f"{n}/{total}", low_battery,
-                               meta=_meta_line(recipe) if n == 1 else "",
+                               meta=_meta_line(recipe, scale) if n == 1 else "",
                                columns=2, style=style),
                     wait_until="networkidle",
                 )
@@ -283,9 +292,10 @@ def render_recipe_pages(recipe: dict, low_battery: bool = False, style: dict | N
 
 
 def render_recipe_device_pages(recipe: dict, low_battery: bool = False,
-                               style: dict | None = None) -> list[bytes]:
+                               style: dict | None = None, scale: int = 1) -> list[bytes]:
     """Every page of a recipe, each as a device-ready dithered PNG."""
-    return [_to_device_png(p) for p in render_recipe_pages(recipe, low_battery=low_battery, style=style)]
+    return [_to_device_png(p)
+            for p in render_recipe_pages(recipe, low_battery=low_battery, style=style, scale=scale)]
 
 
 def render_recipe_device_png(recipe: dict, low_battery: bool = False) -> bytes:
