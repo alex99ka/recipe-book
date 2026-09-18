@@ -19,9 +19,19 @@ LONGITUDE = float(os.environ.get("WEATHER_LON", "34.7818"))
 LOCATION_NAME = os.environ.get("WEATHER_PLACE", "תל אביב")
 TIMEZONE = os.environ.get("WEATHER_TZ", "Asia/Jerusalem")
 
-# A private ICS URL (Google Calendar → Settings → "Secret address in iCal
-# format"). Unset until provided; the idle screen shows a placeholder instead.
+# One or more private ICS URLs (Google Calendar → Settings for that calendar →
+# "Secret address in iCal format"), separated by commas or newlines.
+#
+# Plural on purpose: Google's secret address is per-calendar, not per-account,
+# so a single URL exports one calendar only. The first one supplied here was a
+# shared calendar with 148 events, exactly one of them in the future — the
+# screen looked broken when it was merely pointed at the wrong calendar.
 CALENDAR_ICS_URL = os.environ.get("CALENDAR_ICS_URL", "")
+
+
+def calendar_urls() -> list[str]:
+    raw = CALENDAR_ICS_URL.replace(chr(10), ",").replace(";", ",")
+    return [u.strip() for u in raw.split(",") if u.strip().startswith("http")]
 
 # Open-Meteo needs no API key and no account, which matters for a device that
 # should keep working for years without someone renewing a credential.
@@ -94,16 +104,29 @@ def get_events(days_ahead: int = 21, limit: int = 12) -> list[dict]:
     Returns [] until CALENDAR_ICS_URL is configured, so the idle screen can be
     built and tested without a calendar attached.
     """
-    if not CALENDAR_ICS_URL:
+    urls = calendar_urls()
+    if not urls:
         return []
-    try:
-        resp = requests.get(CALENDAR_ICS_URL, timeout=25)
-        resp.raise_for_status()
-        return parse_ics(resp.content, days_ahead=days_ahead, limit=limit)
-    except Exception:
-        # A missing forecast or calendar must never take the idle screen down;
-        # the template simply shows what it has.
-        return []
+    merged = []
+    for url in urls:
+        try:
+            resp = requests.get(url, timeout=25)
+            resp.raise_for_status()
+            merged.extend(parse_ics(resp.content, days_ahead=days_ahead, limit=limit))
+        except Exception:
+            # One unreachable calendar must not blank the others, and a failure
+            # here must never take the idle screen down.
+            continue
+    # Merging can surface the same event twice when calendars are shared between
+    # accounts; drop exact repeats.
+    seen, out = set(), []
+    for e in sorted(merged, key=lambda x: (x.get("date_iso") or "", x.get("time") or "")):
+        key = (e.get("date_iso"), e.get("time"), e.get("title"))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(e)
+    return out[:limit]
 
 
 def parse_ics(data, days_ahead: int = 21, limit: int = 12) -> list[dict]:
