@@ -89,7 +89,25 @@
   .fcday .d { font-size: 13.5px; font-weight: 700; }
   .fcday .t { font-size: 13.5px; }
 
-  .calhead { font-size: 16px; font-weight: 700; margin-bottom: 7px; }
+  .calbar { display: flex; align-items: baseline; gap: 12px; margin-bottom: 7px; }
+  .calhead { font-size: 16px; font-weight: 700; }
+  /* Which shade belongs to which calendar. Only drawn when there is more than
+     one — with a single feed the marks distinguish nothing and are just noise. */
+  .legend { display: flex; gap: 12px; margin-inline-start: auto; align-items: center; }
+  .legend span.n { font-size: 12.5px; }
+  .legend > span { display: flex; align-items: center; gap: 5px; }
+
+  /* One shade of grey per calendar. These five steps are what survives the
+     1-bit dither at this size — measured through the real render pipeline, not
+     assumed. A sixth step was not reliably distinguishable, so calendars past
+     the fifth reuse a shade and the settings page says so. */
+  .cal { flex: 0 0 6px; border-radius: 3px; align-self: stretch; }
+  .cal.s0 { background: #000; }
+  .cal.s1 { background: #555; }
+  .cal.s2 { background: #999; }
+  .cal.s3 { background: #c8c8c8; }
+  .cal.s4 { background: #fff; box-shadow: inset 0 0 0 1.5px #000; }
+  .legend .cal { flex: 0 0 auto; width: 11px; height: 15px; align-self: center; }
   /* One column per day, filling the remaining height. */
   .days-grid {
     display: grid; grid-template-columns: repeat({{ days|length }}, 1fr);
@@ -109,7 +127,8 @@
   .dname { font-size: 16px; font-weight: 700; display: block; }
   .dnum { font-size: 12.5px; display: block; }
   .dayevents { padding: 7px 7px 0; overflow: hidden; }
-  .ev { margin-bottom: 9px; line-height: 1.3; }
+  .ev { display: flex; gap: 5px; margin-bottom: 9px; line-height: 1.3; }
+  .evbody { min-width: 0; flex: 1; }
   .evt { display: block; font-size: 13px; font-weight: 700; }
   /* Clip a long title after three lines so it cannot push the next event out
      of its column. */
@@ -146,7 +165,16 @@
   </div>
   {% endif %}
 
-  <div class="calhead">היומן</div>
+  <div class="calbar">
+    <span class="calhead">היומן</span>
+    {% if calendars|length > 1 %}
+    <span class="legend">
+      {% for c in calendars %}
+      <span><span class="cal s{{ c.shade }}"></span><span class="n">{{ c.name }}</span></span>
+      {% endfor %}
+    </span>
+    {% endif %}
+  </div>
   {# A column per day. Empty days are kept rather than skipped: the grid stays
      aligned, and "nothing on Sunday" is legible at a glance in a way a list of
      only the busy days cannot be. #}
@@ -160,8 +188,11 @@
       <div class="dayevents">
         {% for e in d.events %}
         <div class="ev">
-          {% if e.time %}<span class="evt">{{ e.time }}</span>{% endif %}
-          <span class="evn">{{ e.title }}</span>
+          {% if calendars|length > 1 %}<span class="cal s{{ e.cal or 0 }}"></span>{% endif %}
+          <div class="evbody">
+            {% if e.time %}<span class="evt">{{ e.time }}</span>{% endif %}
+            <span class="evn">{{ e.title }}</span>
+          </div>
         </div>
         {% else %}
         <div class="evnone">—</div>

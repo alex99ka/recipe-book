@@ -26,12 +26,44 @@ TIMEZONE = os.environ.get("WEATHER_TZ", "Asia/Jerusalem")
 # so a single URL exports one calendar only. The first one supplied here was a
 # shared calendar with 148 events, exactly one of them in the future — the
 # screen looked broken when it was merely pointed at the wrong calendar.
+#
+# This is now only the seed value. Calendars are managed in the web app and
+# stored in the database; these are imported once, the first time that list is
+# read, so an existing deployment keeps working without anyone re-entering URLs.
 CALENDAR_ICS_URL = os.environ.get("CALENDAR_ICS_URL", "")
 
+# How many visually distinct shades the 1-bit panel can actually carry. Measured
+# rather than assumed: a strip of candidate chips was rendered through the real
+# pipeline (Chromium → Floyd–Steinberg → 1-bit) at the 8px size they appear on
+# screen, and black / dark / mid / light grey / outline came out clearly
+# separable, while a sixth step did not. Beyond five calendars the shades repeat
+# — which the settings page says out loud rather than quietly lying.
+MAX_SHADES = 5
 
-def calendar_urls() -> list[str]:
+
+def env_calendars() -> list[dict]:
+    """Feeds configured the old way, in CALENDAR_ICS_URL. Seed data only."""
     raw = CALENDAR_ICS_URL.replace(chr(10), ",").replace(";", ",")
-    return [u.strip() for u in raw.split(",") if u.strip().startswith("http")]
+    urls = [u.strip() for u in raw.split(",") if u.strip().startswith("http")]
+    return [{"name": calendar_name(u), "url": u} for u in urls]
+
+
+def calendar_name(url: str) -> str:
+    """A readable name guessed from a Google iCal URL.
+
+    Google's secret address embeds the calendar's id: an email address for a
+    primary calendar, or a random hex string @group.calendar.google.com for a
+    shared one. The first makes a decent default name; the second does not, so
+    it falls back to something neutral the user can rename.
+    """
+    from urllib.parse import unquote
+    for part in unquote(url).split("/"):
+        if "@" in part:
+            local = part.split("@")[0]
+            if part.endswith("group.calendar.google.com"):
+                return "יומן משותף"
+            return local
+    return "יומן"
 
 # Open-Meteo needs no API key and no account, which matters for a device that
 # should keep working for years without someone renewing a credential.
@@ -98,29 +130,34 @@ def get_weather() -> dict:
     }
 
 
-def get_events(days_ahead: int = 21, limit: int = 12) -> list[dict]:
-    """Upcoming calendar events, recurrences expanded.
+def get_events(days_ahead: int = 21, limit: int = 12, calendars=None) -> list[dict]:
+    """Upcoming calendar events from every configured feed, recurrences expanded.
 
-    Returns [] until CALENDAR_ICS_URL is configured, so the idle screen can be
-    built and tested without a calendar attached.
+    Each event carries the index of the calendar it came from, which the idle
+    screen turns into a shade of grey so a glance tells you whose event it is.
+
+    Returns [] when no calendar is configured, so the idle screen can be built
+    and tested without one attached.
     """
-    urls = calendar_urls()
-    if not urls:
+    cals = env_calendars() if calendars is None else calendars
+    if not cals:
         return []
     merged = []
-    for url in urls:
+    for i, cal in enumerate(cals):
         try:
-            resp = requests.get(url, timeout=25)
+            resp = requests.get(cal["url"], timeout=25)
             resp.raise_for_status()
-            merged.extend(parse_ics(resp.content, days_ahead=days_ahead, limit=limit))
+            for e in parse_ics(resp.content, days_ahead=days_ahead, limit=limit):
+                merged.append(e | {"cal": i % MAX_SHADES, "cal_name": cal.get("name", "")})
         except Exception:
             # One unreachable calendar must not blank the others, and a failure
             # here must never take the idle screen down.
             continue
     # Merging can surface the same event twice when calendars are shared between
-    # accounts; drop exact repeats.
+    # accounts; drop exact repeats, keeping the copy from the earlier calendar.
     seen, out = set(), []
-    for e in sorted(merged, key=lambda x: (x.get("date_iso") or "", x.get("time") or "")):
+    for e in sorted(merged, key=lambda x: (x.get("date_iso") or "", x.get("time") or "",
+                                           x.get("cal", 0))):
         key = (e.get("date_iso"), e.get("time"), e.get("title"))
         if key in seen:
             continue
@@ -183,7 +220,20 @@ def parse_ics(data, days_ahead: int = 21, limit: int = 12) -> list[dict]:
     return out
 
 
-def get_days(days: int = 4, per_day: int = 5, events=None) -> list[dict]:
+def count_upcoming(url: str, days_ahead: int = 30) -> int:
+    """How many events a single feed actually has coming up.
+
+    Shown next to each calendar in the settings page. The one bug this whole
+    feature grew out of was a feed that was reachable, valid, and full of
+    events — 148 of them, all but one in the past. "Connected" told nobody
+    anything; "0 events in the next 30 days" would have.
+    """
+    resp = requests.get(url, timeout=20)
+    resp.raise_for_status()
+    return len(parse_ics(resp.content, days_ahead=days_ahead, limit=500))
+
+
+def get_days(days: int = 4, per_day: int = 5, events=None, calendars=None) -> list[dict]:
     """Events bucketed into consecutive day columns, Google-Calendar style.
 
     Empty days are included deliberately: a column per day keeps the grid
@@ -192,7 +242,8 @@ def get_days(days: int = 4, per_day: int = 5, events=None) -> list[dict]:
     """
     tz = ZoneInfo(TIMEZONE)
     today = datetime.now(tz).date()
-    evs = get_events(days_ahead=days + 1, limit=200) if events is None else events
+    evs = (get_events(days_ahead=days + 1, limit=200, calendars=calendars)
+           if events is None else events)
 
     buckets = {}
     for e in evs:

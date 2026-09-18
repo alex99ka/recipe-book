@@ -116,39 +116,73 @@ wifi:
       - component.update: battery_voltage
       - delay: 20ms
       - switch.turn_off: battery_read_enable
-      - http_request.get:
-          url: !lambda |-
-            return std::string("http://${server_host}:${server_port}/device/battery?battery_mv=")
-                   + std::to_string(int(id(battery_voltage).state * 1000));
-          on_error:
-            then:
-              - logger.log: "battery telemetry POST failed (non-fatal, continuing)"
-      # Which screen to fetch depends on how we woke. Deciding it here means
-      # one request per wake — the panel is on battery, and every extra second
-      # awake costs charge.
-      #   timer wake      -> the idle screen (weather + calendar)
+      # One request opens every wake: it reports the battery and asks what to
+      # draw. The reply is a filename, or "none" for "nothing has changed".
+      #
+      # The device used to decide this itself and fetch the image blind. That
+      # could not work, because ESPHome's online_image funnels every non-200
+      # into a single on_error with no status code — so the server's 204
+      # ("you're already showing the idle screen, keep it") was indistinguishable
+      # from the server being down, and the panel drew "no connection to server"
+      # over a perfectly good screensaver every 45 minutes and stayed stuck
+      # there. Asking first means an image is only ever fetched when there is
+      # one to fetch, so a failed image fetch now genuinely is a failure. It
+      # also costs *fewer* requests: a timer wake with nothing to show is one
+      # round trip and straight back to sleep.
+      #
+      # How we woke decides what we ask for:
+      #   timer wake      -> the idle screen, but only if the server agrees
       #   KEY2 / KEY3     -> previous / next page
       #   KEY1 or a reset -> load the recipe chosen in the app, from page 1
-      - online_image.set_url:
-          id: recipe_image
+      - http_request.get:
           url: !lambda |-
-            std::string base = "http://${server_host}:${server_port}/device/";
-            std::string page = "load.png";
+            std::string cause = "load";
             if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER) {
-              page = "idle.png";
+              cause = "timer";
             } else {
               uint64_t mask = esp_sleep_get_ext1_wakeup_status();
-              if (mask & (1ULL << 3)) page = "prev.png";
-              else if (mask & (1ULL << 5)) page = "next.png";
-              // No separate "which key" report is needed: the endpoint that
-              // gets hit identifies the pin, and the server logs every request.
-              // That is how the physical buttons get mapped — the device sleeps
-              // far faster than a serial session can attach, which defeated
-              // every earlier attempt to map them over USB.
+              if (mask & (1ULL << 3)) cause = "prev";
+              else if (mask & (1ULL << 5)) cause = "next";
+              // The server logs which cause it was asked about, which is how the
+              // physical buttons got mapped — the device sleeps far faster than
+              // a serial session can attach, defeating every attempt over USB.
               ESP_LOGI("wake", "ext1 mask=0x%llx", (unsigned long long) mask);
             }
-            ESP_LOGI("wake", "fetching %s", page.c_str());
-            return base + page;
+            return std::string("http://${server_host}:${server_port}/device/wake?cause=")
+                   + cause + "&battery_mv="
+                   + std::to_string(int(id(battery_voltage).state * 1000));
+          capture_response: true
+          on_response:
+            then:
+              - lambda: |-
+                  std::string page = body;
+                  while (!page.empty() && (page.back() == '\n' || page.back() == '\r' ||
+                                           page.back() == ' ')) {
+                    page.pop_back();
+                  }
+                  id(next_page) = page;
+                  ESP_LOGI("wake", "server says: %s", page.c_str());
+              - if:
+                  condition:
+                    lambda: 'return !id(next_page).empty() && id(next_page) != "none";'
+                  then:
+                    - online_image.set_url:
+                        id: recipe_image
+                        url: !lambda |-
+                          return std::string("http://${server_host}:${server_port}/device/")
+                                 + id(next_page);
+                  else:
+                    # Nothing to redraw. Sleep now rather than burning the
+                    # stay-awake window: nobody is standing at the panel on a
+                    # timer wake, and a press wakes it again in a second.
+                    - logger.log: "nothing to redraw — straight back to sleep"
+                    - deep_sleep.enter: deep_sleep_1
+          on_error:
+            then:
+              - logger.log: "server unreachable — drawing the failure screen"
+              - lambda: id(fetch_failed) = true;
+              - component.update: eink_display
+              - script.execute: sleep_soon
 
 # ---- Locally drawn failure screen.
 #
@@ -184,6 +218,13 @@ globals:
     type: bool
     restore_value: false
     initial_value: 'false'
+  # Which image the server told us to fetch this wake, or "none". Carried in a
+  # global because the decision is made in one automation and acted on in the
+  # next.
+  - id: next_page
+    type: std::string
+    restore_value: false
+    initial_value: '""'
 
 captive_portal:
 
@@ -269,9 +310,11 @@ image:
       - component.update: eink_display
       - script.execute: sleep_soon
     on_error:
+      # Reached only when there really was an image to fetch and fetching it
+      # failed — the "nothing has changed" case is decided before this request
+      # is ever made, by /device/wake above. It used to land here as a 204 and
+      # draw a false alarm over the screensaver.
       - logger.log: "image fetch failed — drawing the failure screen"
-      # Previously this slept without redrawing, so a failure was
-      # indistinguishable from the button doing nothing at all.
       - lambda: id(fetch_failed) = true;
       - component.update: eink_display
       - script.execute: sleep_soon

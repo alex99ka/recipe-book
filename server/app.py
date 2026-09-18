@@ -8,6 +8,7 @@ the e-ink device as a PNG.
 
 Run with: uvicorn app:app --host 0.0.0.0 --port 8000
 """
+import json
 import os
 import threading
 from datetime import datetime, timezone
@@ -19,7 +20,8 @@ from urllib.parse import quote
 import anthropic
 import requests
 from fastapi import FastAPI, File, Form, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import (HTMLResponse, PlainTextResponse, RedirectResponse,
+                               Response)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from playwright.sync_api import Error as PlaywrightError
@@ -555,6 +557,103 @@ def show_idle():
         f"/?msg={quote('מסך המנוחה יוצג בלחיצה הבאה על הכפתור')}", status_code=303)
 
 
+def _calendars() -> list[dict]:
+    """The configured calendar feeds, with a shade index each.
+
+    Stored in the database rather than the environment so they can be added and
+    removed from the web app without an ssh session and a container restart —
+    which is how the wrong calendar stayed wired up for as long as it did.
+    CALENDAR_ICS_URL is still honoured as a seed for an existing deployment.
+    """
+    raw = db.get_state("calendars")
+    items = None
+    if raw:
+        try:
+            items = json.loads(raw)
+        except ValueError:
+            items = None
+    if items is None:
+        items = ambient.env_calendars()
+    out = []
+    for i, c in enumerate(items):
+        if not c.get("url"):
+            continue
+        out.append({"name": c.get("name") or f"יומן {i + 1}",
+                    "url": c["url"],
+                    "shade": i % ambient.MAX_SHADES})
+    return out
+
+
+def _save_calendars(items: list[dict]):
+    db.set_state("calendars", json.dumps(
+        [{"name": c["name"], "url": c["url"]} for c in items], ensure_ascii=False))
+    _idle_cache.update({"png": None, "at": None})   # the screensaver is now stale
+
+
+@app.get("/settings/calendars", response_class=HTMLResponse)
+def calendars_page(request: Request, msg: str = "", err: str = ""):
+    cals = _calendars()
+    # Report what each feed actually contains, not merely that it is reachable.
+    for c in cals:
+        try:
+            c["upcoming"] = ambient.count_upcoming(c["url"])
+        except Exception as e:
+            c["upcoming"] = None
+            c["error"] = str(e)[:120]
+    return templates.TemplateResponse(
+        "calendars.html",
+        {"request": request, "calendars": cals, "msg": msg or None, "error": err or None,
+         "max_shades": ambient.MAX_SHADES},
+    )
+
+
+@app.post("/settings/calendars/add")
+def calendar_add(url: str = Form(""), name: str = Form("")):
+    """Add a feed, after checking it is one — a bad URL fails here, not silently
+    on the panel six hours later."""
+    url = url.strip()
+    if not url.startswith("http"):
+        return RedirectResponse(
+            "/settings/calendars?err=" + quote("צריך כתובת ICS מלאה שמתחילה ב-http"),
+            status_code=303)
+    try:
+        upcoming = ambient.count_upcoming(url)
+    except Exception as e:
+        return RedirectResponse(
+            "/settings/calendars?err=" + quote(f"לא הצלחתי לקרוא את היומן: {e}"[:160]),
+            status_code=303)
+    cals = _calendars()
+    if any(c["url"] == url for c in cals):
+        return RedirectResponse(
+            "/settings/calendars?err=" + quote("היומן הזה כבר מוגדר"), status_code=303)
+    cals.append({"name": name.strip() or ambient.calendar_name(url), "url": url})
+    _save_calendars(cals)
+    return RedirectResponse(
+        "/settings/calendars?msg=" + quote(
+            f"היומן נוסף — {upcoming} אירועים בחודש הקרוב"), status_code=303)
+
+
+@app.post("/settings/calendars/delete")
+def calendar_delete(index: int = Form(-1)):
+    cals = _calendars()
+    if 0 <= index < len(cals):
+        removed = cals.pop(index)
+        _save_calendars(cals)
+        return RedirectResponse(
+            "/settings/calendars?msg=" + quote(f"היומן \"{removed['name']}\" הוסר"),
+            status_code=303)
+    return RedirectResponse("/settings/calendars", status_code=303)
+
+
+@app.post("/settings/calendars/rename")
+def calendar_rename(index: int = Form(-1), name: str = Form("")):
+    cals = _calendars()
+    if 0 <= index < len(cals) and name.strip():
+        cals[index]["name"] = name.strip()
+        _save_calendars(cals)
+    return RedirectResponse("/settings/calendars", status_code=303)
+
+
 @app.post("/settings/style")
 def set_style(font: str = Form(""), scale: str = Form("")):
     """Change the display font or size.
@@ -944,34 +1043,85 @@ def _idle_png(battery_mv=None) -> Optional[bytes]:
         weather = ambient.get_weather()
     except requests.RequestException:
         weather = {}
+    cals = _calendars()
     png = render.render_idle_png(
         weather, [],
         battery=battery_percent(battery_mv or db.get_state("last_battery_mv")),
         style=_style(),
-        days=ambient.get_days(IDLE_CALENDAR_DAYS),
+        days=ambient.get_days(IDLE_CALENDAR_DAYS, calendars=cals),
+        calendars=cals,
     )
     _idle_cache.update({"png": png, "at": now})
     return png
+
+
+def _idle_due() -> bool:
+    """Whether a timer wake should replace what's on the panel with the idle screen.
+
+    False means "leave the panel alone": either someone was using it recently,
+    or it is already showing the idle screen and redrawing would cost a refresh
+    to produce the same picture.
+    """
+    state = db.get_states(["last_press_at", "showing"])
+    last = state["last_press_at"]
+    if last:
+        try:
+            idle_for = datetime.now(timezone.utc) - datetime.fromisoformat(last)
+            if idle_for.total_seconds() < IDLE_AFTER_MINUTES * 60:
+                return False
+        except ValueError:
+            pass
+    return state["showing"] != "idle"
+
+
+@app.get("/device/wake")
+def device_wake(battery_mv: Optional[int] = None, cause: str = "load"):
+    """First request of every wake: report the battery, get told what to draw.
+
+    Answers with the filename the device should fetch next, or "none" for
+    "nothing has changed, go back to sleep".
+
+    This exists because the device cannot tell those two apart on its own.
+    ESPHome's `online_image` reports any non-200 to a single `on_error` hook
+    with no status code, so the 204 ("keep what you are showing") this server
+    used to answer a redundant timer wake with was indistinguishable from the
+    server being unreachable — and the device dutifully drew "אין חיבור לשרת"
+    over a perfectly good screensaver, every 45 minutes, and got stuck there.
+
+    Deciding here instead means an image request is only ever made when there
+    *is* an image, so a failed image fetch now genuinely means a failure. It
+    also saves the second request entirely on a no-op timer wake, which is most
+    of them on a battery-powered panel.
+    """
+    if battery_mv is not None:
+        db.set_states({
+            "last_battery_mv": battery_mv,
+            "last_seen_at": datetime.now(timezone.utc).isoformat(),
+        })
+    if cause == "timer":
+        # A queued screensaver should appear without waiting for a button.
+        if db.get_state("force_idle") == "1" or _idle_due():
+            return PlainTextResponse("idle.png")
+        return PlainTextResponse("none")
+    # A button press always draws something — an error screen if need be. The
+    # alternative, answering "nothing", is the failure mode that had us chasing
+    # four unrelated faults that all presented as "I pressed it and nothing
+    # happened".
+    page = cause if cause in ("load", "prev", "next") else "load"
+    return PlainTextResponse(f"{page}.png")
 
 
 @app.get("/device/idle.png")
 def device_idle(battery_mv: Optional[int] = None):
     """Timer wake: show weather and calendar instead of a stale recipe.
 
-    Only serves the idle screen once the panel has genuinely been untouched for
-    IDLE_AFTER_MINUTES — a timer wake that happens while someone is mid-recipe
-    should leave their recipe alone. 204 means "keep what you are showing".
+    Re-checks _idle_due so an older firmware that fetches this directly, without
+    asking /device/wake first, still behaves.
     """
-    last = db.get_state("last_press_at")
-    if last:
-        try:
-            idle_for = datetime.now(timezone.utc) - datetime.fromisoformat(last)
-            if idle_for.total_seconds() < IDLE_AFTER_MINUTES * 60:
-                return Response(status_code=204)
-        except ValueError:
-            pass
-    if db.get_state("showing") == "idle":
-        return Response(status_code=204)  # already on the idle screen
+    if db.get_state("force_idle") == "1":
+        db.set_states({"force_idle": ""})
+    elif not _idle_due():
+        return Response(status_code=204)
     png = _idle_png(battery_mv)
     if not png:
         return Response(status_code=204)
@@ -994,59 +1144,20 @@ def device_keypress(pin: int):
 
 @app.get("/device/next.png")
 def device_next(battery_mv: Optional[int] = None):
-    """The button's endpoint: advance one page through the selected recipe.
+    """KEY3 — advance one page through the selected recipe.
 
     The button used to jump to a different recipe, which made long recipes
     unusable — most of the text was simply never reachable. Now the recipe is
     chosen in the web UI and the button pages through it, wrapping back to the
     first page at the end.
+
+    Shares _serve_page with the other two keys. It used to have its own copy of
+    that logic, which had drifted: this one still answered 204 when the recipe
+    was not yet rendered, so the panel changed nothing and the press looked
+    dead. The shared path puts "the recipe is being prepared" on the screen
+    instead.
     """
-    # One batched read instead of three separate ones — see db.get_states.
-    # A screensaver queued from the web app wins over whatever this button
-    # would normally do, then clears itself so the next press resumes the
-    # recipe.
-    if db.get_state("force_idle") == "1":
-        png = _idle_png(battery_mv)
-        if png:
-            db.set_states({"force_idle": "", "showing": "idle",
-                           "last_press_at": datetime.now(timezone.utc).isoformat()})
-            return Response(content=png, media_type="image/png")
-
-    state = db.get_states(["selected_slug", "page_index", "page_slug"])
-    slug = state["selected_slug"] or _selected_slug()
-    if not slug:
-        return Response(status_code=204)
-    low_battery = battery_mv is not None and battery_mv < 3300
-
-    # Never render inside the device's request: it times out after 15s, so a
-    # slow first render would just fail and leave the panel stale. If the recipe
-    # is not ready, start preparing it and answer immediately — the panel keeps
-    # its current image and the next press shows the new one.
-    if not _cached(slug, low_battery):
-        threading.Thread(target=_warm, args=(slug,), daemon=True).start()
-        return Response(status_code=204)
-
-    pages = _get_device_pages(slug, low_battery)
-    if not pages:
-        return Response(status_code=204)
-
-    try:
-        page_index = int(state["page_index"] or 0)
-    except ValueError:
-        page_index = 0
-    # Advance only if we are still on the recipe we last served; selecting a new
-    # recipe in the UI resets to its first page rather than landing mid-way.
-    if state["page_slug"] == slug:
-        page_index = (page_index + 1) % len(pages)
-    else:
-        page_index = 0
-    db.set_states({
-        "page_slug": slug,
-        "page_index": page_index,
-        "last_press_at": datetime.now(timezone.utc).isoformat(),
-        "showing": "recipe",
-    })
-    return Response(content=pages[page_index], media_type="image/png")
+    return _serve_page(battery_mv, step=1, reset=False)
 
 
 @app.get("/device/current.png")

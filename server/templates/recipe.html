@@ -9,11 +9,17 @@
 <style>
   /* A reading layout: one comfortable column on a phone, ingredients beside the
      method on a wide screen so you are not scrolling back and forth mid-cook. */
+  /* The hero sizes itself to the photograph instead of cropping it into a fixed
+     16:9 box — a portrait cookbook scan lost its top and bottom that way. A
+     max-height keeps a very tall photo from pushing the recipe off the screen. */
   .hero {
-    width: 100%; aspect-ratio: 16 / 9; overflow: hidden;
+    width: 100%; overflow: hidden; text-align: center;
     border-radius: var(--radius-img); background: var(--gold-soft); margin-bottom: 20px;
   }
-  .hero img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .hero img {
+    max-width: 100%; max-height: 62vh; width: auto; height: auto;
+    object-fit: contain; display: inline-block; vertical-align: middle;
+  }
   .meta { display: flex; flex-wrap: wrap; gap: 8px 18px; color: var(--muted);
           font-size: 15px; margin: 6px 0 16px; }
   .meta b { color: var(--ink); font-weight: 600; }
