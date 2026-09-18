@@ -903,6 +903,9 @@ def device_prev(battery_mv: Optional[int] = None):
 
 
 IDLE_AFTER_MINUTES = int(os.environ.get("IDLE_AFTER_MINUTES", "90"))
+# Day columns on the idle screen. Four fits the available width comfortably;
+# more than that and a column gets too narrow for an event title.
+IDLE_CALENDAR_DAYS = int(os.environ.get("IDLE_CALENDAR_DAYS", "5"))
 _idle_cache: dict = {"png": None, "at": None}
 
 
@@ -922,9 +925,10 @@ def _idle_png(battery_mv=None) -> Optional[bytes]:
     except requests.RequestException:
         weather = {}
     png = render.render_idle_png(
-        weather, ambient.get_events(),
+        weather, [],
         battery=battery_percent(battery_mv or db.get_state("last_battery_mv")),
         style=_style(),
+        days=ambient.get_days(IDLE_CALENDAR_DAYS),
     )
     _idle_cache.update({"png": png, "at": now})
     return png

@@ -59,56 +59,66 @@
     width: 800px; height: 480px; overflow: hidden;
     font-family: 'Hebrew', sans-serif; background: #fff; color: #000;
   }
-  body { padding: 18px 24px; display: flex; flex-direction: column; }
+  body { padding: 16px 20px; display: flex; flex-direction: column; }
+
+  /* No clock: the panel only redraws when it wakes, so a printed time would be
+     stale the moment it is shown. The date holds for the whole day. */
   header {
     display: flex; align-items: baseline; gap: 14px;
-    border-bottom: 3px solid #000; padding-bottom: 7px; margin-bottom: 12px;
+    border-bottom: 3px solid #000; padding-bottom: 6px; margin-bottom: 10px;
   }
-  /* No clock: the panel only redraws when it wakes, so a printed time would be
-     stale as soon as it is shown. The date still holds for the whole day. */
-  .date { font-size: 26px; font-weight: 700; }
-  .batt { margin-inline-start: auto; font-size: 16px; }
+  .date { font-size: 24px; font-weight: 700; }
+  .batt { margin-inline-start: auto; font-size: 15px; }
 
-  .cols { flex: 1; display: flex; gap: 22px; min-height: 0; }
-  .col { min-width: 0; }
-  .wx-col { flex: 0 0 250px; }
-  .cal {
-    flex: 1; border-inline-start: 2px solid #000; padding-inline-start: 22px;
-    min-height: 0; overflow: hidden;
+  /* Weather is a strip across the top rather than a side column. As a column it
+     took 250px of an 800px panel, which left five day-columns at ~86px — too
+     narrow for an event title. Horizontally it costs ~80px of height and hands
+     the full width to the calendar. */
+  .wxbar {
+    display: flex; align-items: center; gap: 16px;
+    border-bottom: 2px solid #000; padding-bottom: 10px; margin-bottom: 12px;
   }
-  h2 { font-size: 18px; font-weight: 700; margin-bottom: 8px; }
-
-  .now { display: flex; align-items: center; gap: 12px; }
-  .now .icon { line-height: 0; }
-  .wx { display: block; }
-  .now .temp { font-size: 50px; font-weight: 700; line-height: 1; }
-  .now .desc { font-size: 16px; }
-  .hum { font-size: 14px; margin: 6px 0 12px; }
-  .days { display: flex; flex-direction: column; gap: 6px; }
-  .day {
-    display: flex; align-items: center; gap: 8px;
-    border: 2px solid #000; border-radius: 7px; padding: 5px 9px;
+  .wxnow { display: flex; align-items: center; gap: 10px; }
+  .wxtemp { font-size: 40px; font-weight: 700; line-height: 1; }
+  .wxdesc { font-size: 14px; line-height: 1.3; }
+  .wxfc { display: flex; gap: 8px; margin-inline-start: auto; }
+  .fcday {
+    display: flex; align-items: center; gap: 7px;
+    border: 2px solid #000; border-radius: 8px; padding: 5px 10px;
   }
-  .day .d { font-size: 15px; font-weight: 700; flex: 0 0 52px; }
-  .day .i { line-height: 0; }
-  .day .t { font-size: 15px; margin-inline-start: auto; }
+  .fcday .d { font-size: 13.5px; font-weight: 700; }
+  .fcday .t { font-size: 13.5px; }
 
-  /* Two columns of events: a single list wasted most of the width. */
-  .cal { column-count: 2; column-gap: 20px; column-fill: auto; }
-  .cal h2 { column-span: all; }
+  .calhead { font-size: 16px; font-weight: 700; margin-bottom: 7px; }
+  /* One column per day, filling the remaining height. */
+  .days-grid {
+    display: grid; grid-template-columns: repeat({{ days|length }}, 1fr);
+    gap: 9px; flex: 1; min-height: 0;
+  }
+  .daycol {
+    border: 2px solid #000; border-radius: 9px; overflow: hidden;
+    display: flex; flex-direction: column; min-width: 0;
+  }
   .dayhead {
-    font-size: 15px; font-weight: 700; margin: 8px 0 4px;
-    border-bottom: 1px solid #000; padding-bottom: 2px; break-after: avoid;
+    border-bottom: 2px solid #000; padding: 5px 6px; text-align: center;
+    line-height: 1.15;
   }
-  .dayhead .dt { font-weight: 400; font-size: 13px; }
-  .event {
-    display: flex; gap: 8px; align-items: baseline; margin-bottom: 4px;
-    break-inside: avoid;
+  /* Today is inverted rather than merely bolder — on a 1-bit panel a weight
+     difference reads far more weakly than a filled block. */
+  .daycol.today .dayhead { background: #000; color: #fff; }
+  .dname { font-size: 16px; font-weight: 700; display: block; }
+  .dnum { font-size: 12.5px; display: block; }
+  .dayevents { padding: 7px 7px 0; overflow: hidden; }
+  .ev { margin-bottom: 9px; line-height: 1.3; }
+  .evt { display: block; font-size: 13px; font-weight: 700; }
+  /* Clip a long title after three lines so it cannot push the next event out
+     of its column. */
+  .evn {
+    font-size: 14px; display: -webkit-box; -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical; overflow: hidden;
   }
-  .event .when { font-size: 14px; font-weight: 700; flex: 0 0 42px; }
-  .event .what { font-size: 15px; line-height: 1.3; }
-  .placeholder { font-size: 15px; line-height: 1.6; }
-  .placeholder .muted { opacity: .55; }
+  .evnone { font-size: 14px; opacity: .3; text-align: center; margin-top: 10px; }
+  .evmore { font-size: 12px; opacity: .6; }
 </style>
 </head>
 <body>
@@ -117,47 +127,49 @@
     {% if battery is not none %}<span class="batt">{{ battery }}% סוללה</span>{% endif %}
   </header>
 
-  <div class="cols">
-    {# Weather is a fixed-width column: it needs the same space whatever the
-       forecast says, while the calendar should absorb whatever is left. #}
-    <div class="col wx-col">
-      <div class="now">
-        <span class="icon">{{ wx(weather.icon, 66) }}</span>
-        <div>
-          <div class="temp">{{ weather.temp }}°</div>
-          <div class="desc">{{ weather.text }}</div>
-        </div>
-      </div>
-      {% if weather.humidity %}<div class="hum">לחות {{ weather.humidity }}% · {{ weather.place }}</div>{% endif %}
-      <div class="days">
-        {% for d in weather.days %}
-        <div class="day">
-          <span class="d">{{ d.label }}</span>
-          <span class="i">{{ wx(d.icon, 22) }}</span>
-          <span class="t">{{ d.high }}°/{{ d.low }}°</span>
-        </div>
-        {% endfor %}
-      </div>
+  {% if weather.temp is defined %}
+  <div class="wxbar">
+    <div class="wxnow">
+      {{ wx(weather.icon, 46) }}
+      <span class="wxtemp">{{ weather.temp }}°</span>
+      <span class="wxdesc">{{ weather.text }}<br>{{ weather.place }}{% if weather.humidity %} · לחות {{ weather.humidity }}%{% endif %}</span>
     </div>
+    <div class="wxfc">
+      {% for d in weather.days %}
+      <div class="fcday">
+        <span class="d">{{ d.label }}</span>
+        {{ wx(d.icon, 20) }}
+        <span class="t">{{ d.high }}°/{{ d.low }}°</span>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
 
-    <div class="col cal">
-      <h2>היומן</h2>
-      {% if events %}
-        {% set ns = namespace(last='') %}
-        {% for e in events %}
-          {% if e.day != ns.last %}
-            <div class="dayhead">{{ e.day }} <span class="dt">{{ e.date }}</span></div>
-            {% set ns.last = e.day %}
-          {% endif %}
-          <div class="event">
-            <span class="when">{{ e.time if e.time else '—' }}</span>
-            <span class="what">{{ e.title }}</span>
-          </div>
+  <div class="calhead">היומן</div>
+  {# A column per day. Empty days are kept rather than skipped: the grid stays
+     aligned, and "nothing on Sunday" is legible at a glance in a way a list of
+     only the busy days cannot be. #}
+  <div class="days-grid">
+    {% for d in days %}
+    <div class="daycol {% if d.is_today %}today{% endif %}">
+      <div class="dayhead">
+        <span class="dname">{{ d.label }}</span>
+        <span class="dnum">{{ d.date }}</span>
+      </div>
+      <div class="dayevents">
+        {% for e in d.events %}
+        <div class="ev">
+          {% if e.time %}<span class="evt">{{ e.time }}</span>{% endif %}
+          <span class="evn">{{ e.title }}</span>
+        </div>
+        {% else %}
+        <div class="evnone">—</div>
         {% endfor %}
-      {% else %}
-        <div class="placeholder muted">אין אירועים קרובים ביומן</div>
-      {% endif %}
+        {% if d.more %}<div class="evmore">+{{ d.more }}</div>{% endif %}
+      </div>
     </div>
+    {% endfor %}
   </div>
 </body>
 </html>

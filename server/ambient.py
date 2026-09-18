@@ -153,9 +153,40 @@ def parse_ics(data, days_ahead: int = 21, limit: int = 12) -> list[dict]:
             continue
         seen.add(key)
         out.append({k: e[k] for k in ("title", "time", "day")}
-                   | {"date": e["start"].strftime("%d/%m")})
+                   | {"date": e["start"].strftime("%d/%m"),
+                      "date_iso": e["start"].date().isoformat()})
         if len(out) >= limit:
             break
+    return out
+
+
+def get_days(days: int = 4, per_day: int = 5, events=None) -> list[dict]:
+    """Events bucketed into consecutive day columns, Google-Calendar style.
+
+    Empty days are included deliberately: a column per day keeps the grid
+    aligned and makes "nothing on Friday" readable at a glance, which a list
+    grouped only by days-that-have-events cannot do.
+    """
+    tz = ZoneInfo(TIMEZONE)
+    today = datetime.now(tz).date()
+    evs = get_events(days_ahead=days + 1, limit=200) if events is None else events
+
+    buckets = {}
+    for e in evs:
+        buckets.setdefault(e.get("date_iso"), []).append(e)
+
+    out = []
+    for i in range(days):
+        d = today + timedelta(days=i)
+        key = d.isoformat()
+        items = sorted(buckets.get(key, []), key=lambda e: e.get("time") or "")
+        out.append({
+            "label": "היום" if i == 0 else ("מחר" if i == 1 else _DAYS[d.weekday()]),
+            "date": d.strftime("%d/%m"),
+            "is_today": i == 0,
+            "events": items[:per_day],
+            "more": max(0, len(items) - per_day),
+        })
     return out
 
 
