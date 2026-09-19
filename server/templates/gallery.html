@@ -95,6 +95,19 @@
       <a class="btn secondary" href="/settings/calendars"
          style="display:block; text-align:center">📅 ניהול היומנים</a>
     </div>
+    {# The panel sleeps within about two seconds of a timer wake now, which
+       makes it almost impossible to catch with a firmware update. This asks it
+       to stay awake for a while so an update can reach it. #}
+    <form method="post" action="/settings/ota{% if ota_armed %}/cancel{% endif %}"
+          style="margin-top:10px">
+      <button type="submit" class="secondary">
+        {% if ota_armed %}✋ ביטול חלון עדכון הקושחה{% else %}🔄 אפשר עדכון קושחה{% endif %}
+      </button>
+      <div class="small" style="margin-top:8px">
+        {% if ota_armed %}המסך נשאר ער כרגע ומאפשר עדכון. החלון נסגר מעצמו.
+        {% else %}משאיר את המסך ער כשעה וחצי כדי שאפשר יהיה לעדכן את הקושחה מרחוק.{% endif %}
+      </div>
+    </form>
     {% if cache and cache.recipes %}
     <div class="small" style="margin-top:14px; border-top:1px solid var(--line); padding-top:14px">
       ⚡ {{ cache.recipes }} מתכונים מוכנים להצגה מיידית

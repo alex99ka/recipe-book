@@ -11,7 +11,7 @@ Run with: uvicorn app:app --host 0.0.0.0 --port 8000
 import json
 import os
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 from typing import Optional
@@ -423,6 +423,7 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = "",
          # Shown in the display panel so "why was that one slow?" has an answer
          # on screen rather than needing the server logs.
          "cache": pagecache.stats(),
+         "ota_armed": _ota_armed(),
          "font_now": _style()["font"], "scale_now": _style()["scale"],
          "owner": owner, "tag": tag,
          "all_owners": sorted(all_owners),
@@ -1150,8 +1151,49 @@ def _idle_due() -> bool:
     return state["showing"] != "idle"
 
 
+OTA_WINDOW_MINUTES = 90
+
+
+def _ota_armed() -> bool:
+    """Whether a firmware update is waiting, so the device should stay awake.
+
+    Making the panel efficient made it almost impossible to flash. A timer wake
+    with nothing to show is now about two seconds from boot to deep sleep, and
+    an OTA needs the device reachable when `esphome upload` happens to knock —
+    a retry loop polling every fifty seconds ran for three hours and never once
+    overlapped that window. The only reliable opening was a button press, which
+    means asking a human to stand at the panel for every deploy.
+
+    So the server can ask the device to hold the line instead. Armed from the
+    web app, expires on its own so a forgotten flag cannot keep the panel awake
+    and flatten the battery.
+    """
+    until = db.get_state("ota_until")
+    if not until:
+        return False
+    try:
+        return datetime.now(timezone.utc) < datetime.fromisoformat(until)
+    except ValueError:
+        return False
+
+
+@app.post("/settings/ota")
+def arm_ota():
+    until = datetime.now(timezone.utc) + timedelta(minutes=OTA_WINDOW_MINUTES)
+    db.set_states({"ota_until": until.isoformat()})
+    return RedirectResponse(
+        "/?msg=" + quote(f"המסך יישאר ער ב-{OTA_WINDOW_MINUTES} הדקות הבאות "
+                         "כדי לאפשר עדכון קושחה"), status_code=303)
+
+
+@app.post("/settings/ota/cancel")
+def cancel_ota():
+    db.set_states({"ota_until": ""})
+    return RedirectResponse("/?msg=" + quote("חלון עדכון הקושחה בוטל"), status_code=303)
+
+
 @app.get("/device/wake")
-def device_wake(battery_mv: Optional[int] = None, cause: str = "load"):
+def device_wake(battery_mv: Optional[int] = None, cause: str = "load", v: int = 1):
     """First request of every wake: report the battery, get told what to draw.
 
     Answers with the filename the device should fetch next, or "none" for
@@ -1183,9 +1225,18 @@ def device_wake(battery_mv: Optional[int] = None, cause: str = "load"):
         # the panel is still showing whatever it was; redrawing would only lose
         # the reader's place. The firmware used to report these as KEY1, which
         # jumped the panel to the selected recipe every time it rebooted.
-        if cause == "reset":
-            return PlainTextResponse("none")
-        return PlainTextResponse("idle.png" if _idle_due() else "none")
+        nothing_to_draw = cause == "reset" or not _idle_due()
+        if nothing_to_draw:
+            # "stay" means nothing to draw, but do not sleep yet. Only ever
+            # answered while a firmware update is armed — see _ota_armed — and
+            # only to firmware that asked with v>=2. Older firmware treats any
+            # reply that is not "none" as a filename to fetch, so answering it
+            # "stay" would send it after /device/stay, get a 404, and draw the
+            # failure screen. The version marker keeps a new server safe for an
+            # old device, which matters because the device can only be updated
+            # from the old firmware in the first place.
+            return PlainTextResponse("stay" if (v >= 2 and _ota_armed()) else "none")
+        return PlainTextResponse("idle.png")
     # A button press always draws something — an error screen if need be. The
     # alternative, answering "nothing", is the failure mode that had us chasing
     # four unrelated faults that all presented as "I pressed it and nothing

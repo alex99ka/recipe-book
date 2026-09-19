@@ -159,7 +159,12 @@ wifi:
               ESP_LOGI("wake", "ext1 mask=0x%llx", (unsigned long long) mask);
             }
             ESP_LOGI("wake", "cause=%s (wakeup_cause=%d)", cause.c_str(), (int) wake);
-            return std::string("http://${server_host}:${server_port}/device/wake?cause=")
+            // v=2 says this build understands the "stay" reply. A server that
+            // answered "stay" to v=1 firmware would send it after an image
+            // called /device/stay, which 404s and draws a failure screen — and
+            // v=1 firmware is exactly what is running when you are trying to
+            // replace it. Bump this whenever the reply vocabulary grows.
+            return std::string("http://${server_host}:${server_port}/device/wake?v=2&cause=")
                    + cause + "&battery_mv="
                    + std::to_string(int(id(battery_voltage).state * 1000));
           capture_response: true
@@ -175,19 +180,34 @@ wifi:
                   ESP_LOGI("wake", "server says: %s", page.c_str());
               - if:
                   condition:
-                    lambda: 'return !id(next_page).empty() && id(next_page) != "none";'
+                    lambda: 'return id(next_page) == "stay";'
                   then:
-                    - online_image.set_url:
-                        id: recipe_image
-                        url: !lambda |-
-                          return std::string("http://${server_host}:${server_port}/device/")
-                                 + id(next_page);
+                    # A firmware update is armed in the web app. Nothing to
+                    # draw, but hold the connection open so `esphome upload`
+                    # can reach us. Without this the panel is effectively
+                    # unflashable: a timer wake with nothing to show is about
+                    # two seconds from boot to deep sleep, and a retry loop
+                    # polling every fifty seconds ran for three hours without
+                    # ever landing inside one. The window expires server-side,
+                    # so a forgotten flag cannot keep the panel awake.
+                    - logger.log: "firmware update armed — staying awake"
+                    - script.execute: sleep_soon
                   else:
-                    # Nothing to redraw. Sleep now rather than burning the
-                    # stay-awake window: nobody is standing at the panel on a
-                    # timer wake, and a press wakes it again in a second.
-                    - logger.log: "nothing to redraw — straight back to sleep"
-                    - deep_sleep.enter: deep_sleep_1
+                    - if:
+                        condition:
+                          lambda: 'return !id(next_page).empty() && id(next_page) != "none";'
+                        then:
+                          - online_image.set_url:
+                              id: recipe_image
+                              url: !lambda |-
+                                return std::string("http://${server_host}:${server_port}/device/")
+                                       + id(next_page);
+                        else:
+                          # Nothing to redraw. Sleep now rather than burning the
+                          # stay-awake window: nobody is standing at the panel on
+                          # a timer wake, and a press wakes it again in a second.
+                          - logger.log: "nothing to redraw — straight back to sleep"
+                          - deep_sleep.enter: deep_sleep_1
           on_error:
             then:
               # Leave the panel alone. See the note above the display block:
