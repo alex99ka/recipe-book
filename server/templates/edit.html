@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#f9f7f3">
+<meta name="theme-color" content="#faf6f1">
 <title>עריכת מתכון</title>
 <link rel="stylesheet" href="/static/css/app.css">
 </head>
@@ -11,7 +11,24 @@
   <a class="back" href="/">← חזרה לספר המתכונים</a>
   <h1 style="margin:12px 0 22px">עריכת מתכון</h1>
 
+  {% if msg %}<div class="banner ok">{{ msg }}</div>{% endif %}
   {% if error %}<div class="banner bad">{{ error }}</div>{% endif %}
+
+  <div class="panel">
+    <label>תמונה</label>
+    {% if image %}
+    <img src="{{ image }}" alt="" style="width:100%; max-height:280px; object-fit:contain;
+         border-radius:var(--radius-img); background:var(--accent-soft); margin-bottom:12px">
+    {% else %}
+    <div class="hint">אין עדיין תמונה למתכון הזה.</div>
+    {% endif %}
+    <form method="post" action="/edit/{{ slug }}/photo" enctype="multipart/form-data">
+      <input type="file" name="photo" accept="image/*" required style="font-size:15px">
+      <button type="submit" class="secondary" style="margin-top:10px">
+        {% if image %}החלפת התמונה{% else %}העלאת תמונה{% endif %}
+      </button>
+    </form>
+  </div>
 
   <form method="post" action="/edit/{{ slug }}">
     <div class="panel">

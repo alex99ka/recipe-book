@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
 
-import anthropic
 import requests
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import (HTMLResponse, PlainTextResponse, RedirectResponse,
@@ -33,6 +32,7 @@ import fonts
 import mealie_client
 import pagecache
 import render
+import stock_photos
 import video
 
 BASE_DIR = Path(__file__).parent
@@ -403,10 +403,31 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = "",
             "tags": tags[:4],
             "categories": cats[:2],
         })
+
+    # The spotlight always reflects what is actually on the panel, independent
+    # of any active search/filter — otherwise filtering the grid could hide the
+    # one recipe the page most wants to show.
+    spotlight = None
+    if selected:
+        for r in items:
+            if r["slug"] != selected:
+                continue
+            cached = translations.get(r["slug"])
+            r_owner, _ = mealie_client.split_owner(mealie_client.names_of(r, "tags"))
+            spotlight = {
+                "slug": r["slug"],
+                "name": r["name"],
+                "title_he": cached["title_he"] if cached else None,
+                "image": mealie_client.image_url(r),
+                "owner": r_owner,
+                "categories": mealie_client.names_of(r, "recipeCategory")[:2],
+            }
+            break
+
     return templates.TemplateResponse(
         "gallery.html",
         {"request": request, "recipes": recipes, "error": error, "msg": msg or None,
-         "q": q, "mealie_url": mealie_client.MEALIE_URL,
+         "q": q, "spotlight": spotlight,
          "pending": _panel_pending() and (not selected or _is_ready(selected)),
          "preparing": bool(selected) and not _is_ready(selected),
          # Distinguishes the two waits, which take very different times and
@@ -416,15 +437,6 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = "",
          # simply wrong — translations are cached permanently.
          "translating": bool(selected) and not _has_translation(selected),
          "battery": battery_percent(db.get_state("last_battery_mv")),
-         "recipe_scale": _recipe_scale(),
-         "idle_queued": db.get_state("force_idle") == "1",
-         "last_seen": db.get_state("last_seen_at"),
-         "fonts": fonts.FONTS, "scales": fonts.SCALES,
-         # Shown in the display panel so "why was that one slow?" has an answer
-         # on screen rather than needing the server logs.
-         "cache": pagecache.stats(),
-         "ota_armed": _ota_armed(),
-         "font_now": _style()["font"], "scale_now": _style()["scale"],
          "owner": owner, "tag": tag,
          "all_owners": sorted(all_owners),
          # `trmnl` is a leftover from when the display required a tag; it means
@@ -433,6 +445,28 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = "",
                             if t != mealie_client.DISPLAY_TAG),
          "tag_groups": _tag_groups(all_tags, all_cats, all_books),
          "total": len(items)},
+    )
+
+
+@app.get("/settings", response_class=HTMLResponse)
+def settings_page(request: Request, msg: str = "", err: str = ""):
+    """Device management: display style, idle screen, calendars, OTA window.
+
+    Split out of the gallery so the home page stays a pure recipe browser —
+    these controls are about the physical panel, not about finding something
+    to cook.
+    """
+    return templates.TemplateResponse(
+        "settings.html",
+        {"request": request, "msg": msg or None, "error": err or None,
+         "battery": battery_percent(db.get_state("last_battery_mv")),
+         "idle_queued": db.get_state("force_idle") == "1",
+         "fonts": fonts.FONTS, "scales": fonts.SCALES,
+         # Shown in the settings page so "why was that one slow?" has an answer
+         # on screen rather than needing the server logs.
+         "cache": pagecache.stats(),
+         "ota_armed": _ota_armed(),
+         "font_now": _style()["font"], "scale_now": _style()["scale"]},
     )
 
 
@@ -536,6 +570,7 @@ async def add_recipe(
     text: str = Form(""),
     owner_choice: str = Form(""),
     pdf: Optional[UploadFile] = File(None),
+    photo: Optional[UploadFile] = File(None),
 ):
     """One entry point for all three input styles: a link, pasted text, or a PDF.
 
@@ -597,6 +632,16 @@ async def add_recipe(
     except requests.RequestException as e:
         return RedirectResponse(f"/add?err={quote(f'שגיאה בשמירת המתכון: {e}')}", status_code=303)
 
+    # A manually-attached photo wins outright — it is a deliberate choice, so
+    # the automatic Pexels search never gets a chance to run over it.
+    if photo is not None and photo.filename:
+        try:
+            mealie_client.set_recipe_image(slug, await photo.read(), photo.filename)
+        except requests.RequestException:
+            pass  # the recipe itself is already saved; a failed photo isn't worth failing the add over
+    else:
+        threading.Thread(target=_ensure_photo, args=(slug,), daemon=True).start()
+
     # Suggest a category and tags in the background: it costs an API call and a
     # few seconds, and the user should not wait on labels they can edit anyway.
     threading.Thread(target=_autotag, args=(slug, owner_choice), daemon=True).start()
@@ -619,7 +664,7 @@ def show_idle():
     db.set_states({"force_idle": "1"})
     threading.Thread(target=_idle_png, daemon=True).start()  # pre-render it
     return RedirectResponse(
-        f"/?msg={quote('מסך המנוחה יוצג בלחיצה הבאה על הכפתור')}", status_code=303)
+        f"/settings?msg={quote('מסך המנוחה יוצג בלחיצה הבאה על הכפתור')}", status_code=303)
 
 
 def _calendars() -> list[dict]:
@@ -746,7 +791,7 @@ def set_style(font: str = Form(""), scale: str = Form("")):
             t = threading.Thread(target=_warm, args=(slug,), daemon=True)
             t.start()
             t.join(timeout=25)
-    return RedirectResponse(f"/?msg={quote('התצוגה עודכנה — לחצי על הכפתור במסך')}",
+    return RedirectResponse(f"/settings?msg={quote('התצוגה עודכנה — לחצי על הכפתור במסך')}",
                             status_code=303)
 
 
@@ -771,6 +816,8 @@ def recipe_detail(request: Request, slug: str):
     # now rather than when the button is pressed.
     if not _cached(slug, False):
         threading.Thread(target=_warm, args=(slug,), daemon=True).start()
+    if not r.get("image"):
+        threading.Thread(target=_ensure_photo, args=(slug,), daemon=True).start()
 
     tr = db.get_translation(slug)
     owner, tags = mealie_client.split_owner(mealie_client.names_of(r, "tags"))
@@ -824,7 +871,7 @@ def panel_preview():
 
 
 @app.get("/edit/{slug}", response_class=HTMLResponse)
-def edit_form(request: Request, slug: str, err: str = ""):
+def edit_form(request: Request, slug: str, err: str = "", msg: str = ""):
     try:
         recipe = mealie_client.get_recipe(slug)
     except requests.RequestException as e:
@@ -834,6 +881,7 @@ def edit_form(request: Request, slug: str, err: str = ""):
         "request": request,
         "slug": slug,
         "name": recipe.get("name", ""),
+        "image": mealie_client.image_url(recipe),
         "owner": owner,
         "owners": mealie_client.OWNERS,
         "tags": ", ".join(tags),
@@ -845,6 +893,7 @@ def edit_form(request: Request, slug: str, err: str = ""):
                      and t["name"] != mealie_client.DISPLAY_TAG],
         "all_categories": [c["name"] for c in _safe_organizers("categories")],
         "error": err or None,
+        "msg": msg or None,
     })
 
 
@@ -889,6 +938,25 @@ def edit_save(slug: str, name: str = Form(""), owner: str = Form(""),
     return RedirectResponse(f"/?msg={quote('המתכון עודכן')}", status_code=303)
 
 
+@app.post("/edit/{slug}/photo")
+async def edit_photo(slug: str, photo: UploadFile = File(...)):
+    """Attach or replace this recipe's photo by hand.
+
+    A separate route rather than a field on the main edit form: that form
+    posts as plain urlencoded today, and a file input needs multipart — easier
+    to keep as its own small form than to change the encoding (and payload
+    size) of every edit save.
+    """
+    if not photo.filename:
+        return RedirectResponse(f"/edit/{slug}?err={quote('לא נבחרה תמונה')}", status_code=303)
+    try:
+        mealie_client.set_recipe_image(slug, await photo.read(), photo.filename)
+    except requests.RequestException as e:
+        return RedirectResponse(f"/edit/{slug}?err={quote(f'שגיאה בהעלאת התמונה: {e}')}",
+                                status_code=303)
+    return RedirectResponse(f"/edit/{slug}?msg={quote('התמונה עודכנה')}", status_code=303)
+
+
 @app.post("/delete/{slug}")
 def delete_recipe(slug: str):
     try:
@@ -917,6 +985,36 @@ def recipe_image(recipe_id: str):
         return Response(status_code=404)
     return Response(content=data, media_type=content_type,
                     headers={"Cache-Control": "public, max-age=86400"})
+
+
+_photo_searching: set[str] = set()
+_photo_lock = threading.Lock()
+
+
+def _ensure_photo(slug: str):
+    """Find and attach a stock photo, if this recipe has none yet.
+
+    Best-effort and silent: a recipe with no photo is the status quo this
+    falls back to, not a failure worth surfacing. A no-op if PEXELS_API_KEY
+    isn't configured, or Mealie already has an image on file.
+    """
+    with _photo_lock:
+        if slug in _photo_searching:
+            return
+        _photo_searching.add(slug)
+    try:
+        recipe = mealie_client.get_recipe(slug)
+        if recipe.get("image"):
+            return
+        found = stock_photos.find_photo(recipe.get("name", ""))
+        if found:
+            data, filename = found
+            mealie_client.set_recipe_image(slug, data, filename)
+    except Exception:
+        pass
+    finally:
+        with _photo_lock:
+            _photo_searching.discard(slug)
 
 
 def _autotag(slug: str, owner: str = ""):
@@ -960,67 +1058,6 @@ def _pdf_text(data: bytes) -> str:
     from pypdf import PdfReader
     reader = PdfReader(BytesIO(data))
     return "\n".join((p.extract_text() or "") for p in reader.pages)
-
-
-@app.get("/status", response_class=HTMLResponse)
-def status_page(request: Request):
-    error = None
-    rows = []
-    try:
-        tagged = mealie_client.list_display_recipes()
-    except requests.RequestException as e:
-        tagged = []
-        error = f"Couldn't reach Mealie at {mealie_client.MEALIE_URL}: {e}"
-    else:
-        translations = {t["mealie_slug"]: t for t in db.list_translations()}
-        for recipe in tagged:
-            slug = recipe["slug"]
-            cached = translations.get(slug)
-            updated_at = recipe.get("updatedAt") or recipe.get("dateUpdated")
-            if not cached:
-                sync_status = "pending"
-            elif cached["source_updated_at"] != updated_at:
-                sync_status = "stale"
-            else:
-                sync_status = "translated"
-            rows.append({
-                "slug": slug,
-                "name": recipe["name"],
-                "title_he": cached["title_he"] if cached else None,
-                "status": sync_status,
-                "translated_at": cached["translated_at"] if cached else None,
-            })
-    return templates.TemplateResponse(
-        "status.html",
-        {
-            "request": request,
-            "rows": rows,
-            "error": error,
-            "mealie_url": mealie_client.MEALIE_URL,
-            "display_tag": mealie_client.DISPLAY_TAG,
-        },
-    )
-
-
-@app.post("/status/{slug}/retranslate")
-def retranslate(slug: str):
-    cached = db.get_translation(slug)
-    if cached:
-        # Force a re-translate even if Mealie's content didn't change.
-        with db.get_conn() as conn:
-            conn.execute("DELETE FROM translations WHERE mealie_slug = %s", (slug,))
-    try:
-        _ensure_translated(slug)
-    except anthropic.AuthenticationError:
-        pass  # surfaced on the status page's own next load via the "pending" state
-    return RedirectResponse("/status", status_code=303)
-
-
-@app.get("/status/{slug}/preview")
-def preview(slug: str):
-    translation = _ensure_translated(slug)
-    png_bytes = render.render_recipe_png(translation)
-    return Response(content=png_bytes, media_type="image/png")
 
 
 # ---------- Device-facing API ----------
@@ -1182,14 +1219,14 @@ def arm_ota():
     until = datetime.now(timezone.utc) + timedelta(minutes=OTA_WINDOW_MINUTES)
     db.set_states({"ota_until": until.isoformat()})
     return RedirectResponse(
-        "/?msg=" + quote(f"המסך יישאר ער ב-{OTA_WINDOW_MINUTES} הדקות הבאות "
+        "/settings?msg=" + quote(f"המסך יישאר ער ב-{OTA_WINDOW_MINUTES} הדקות הבאות "
                          "כדי לאפשר עדכון קושחה"), status_code=303)
 
 
 @app.post("/settings/ota/cancel")
 def cancel_ota():
     db.set_states({"ota_until": ""})
-    return RedirectResponse("/?msg=" + quote("חלון עדכון הקושחה בוטל"), status_code=303)
+    return RedirectResponse("/settings?msg=" + quote("חלון עדכון הקושחה בוטל"), status_code=303)
 
 
 @app.get("/device/wake")

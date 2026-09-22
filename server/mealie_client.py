@@ -29,22 +29,6 @@ _session = requests.Session()
 _session.headers.update({"Authorization": f"Bearer {MEALIE_API_TOKEN}"})
 
 
-def list_display_recipes() -> list[dict]:
-    """Recipe summaries tagged for the e-ink display, oldest first (a stable cycle order)."""
-    resp = _session.get(
-        f"{MEALIE_URL}/api/recipes",
-        params={
-            "tags": [DISPLAY_TAG],
-            "perPage": 200,
-            "orderBy": "createdAt",
-            "orderDirection": "asc",
-        },
-        timeout=10,
-    )
-    resp.raise_for_status()
-    return resp.json()["items"]
-
-
 def list_all_recipes(search: str = "") -> list[dict]:
     """Every recipe, newest first — what the picker UI shows.
 
@@ -137,6 +121,23 @@ def fetch_image(recipe_id: str) -> tuple[bytes, str]:
     )
     resp.raise_for_status()
     return resp.content, resp.headers.get("Content-Type", "image/webp")
+
+
+def set_recipe_image(slug: str, data: bytes, filename: str) -> None:
+    """Upload a photo for a recipe, replacing whatever Mealie has on file.
+
+    Mealie needs the file extension as a query param (not just the multipart
+    filename) to know what to convert/store — confirmed against its OpenAPI
+    schema, same as the other endpoints in this file.
+    """
+    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else "jpg"
+    resp = _session.put(
+        f"{MEALIE_URL}/api/recipes/{slug}/image",
+        params={"extension": ext},
+        files={"image": (filename, data)},
+        timeout=30,
+    )
+    resp.raise_for_status()
 
 
 def get_recipe(slug: str) -> dict:

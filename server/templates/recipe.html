@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#f9f7f3">
+<meta name="theme-color" content="#faf6f1">
 <title>{{ title }}</title>
 <link rel="stylesheet" href="/static/css/app.css">
 <style>
@@ -14,15 +14,23 @@
      max-height keeps a very tall photo from pushing the recipe off the screen. */
   .hero {
     width: 100%; overflow: hidden; text-align: center;
-    border-radius: var(--radius-img); background: var(--gold-soft); margin-bottom: 20px;
+    border-radius: var(--radius-img); background: var(--accent-soft); margin-bottom: 20px;
   }
   .hero img {
     max-width: 100%; max-height: 62vh; width: auto; height: auto;
     object-fit: contain; display: inline-block; vertical-align: middle;
   }
-  .meta { display: flex; flex-wrap: wrap; gap: 8px 18px; color: var(--muted);
-          font-size: 15px; margin: 6px 0 16px; }
-  .meta b { color: var(--ink); font-weight: 600; }
+  /* The boxed info strip food-media sites use for prep time / servings at a
+     glance, in place of a plain inline meta line. */
+  .infobar {
+    display: flex; border: 1px solid var(--line); border-radius: var(--radius);
+    overflow: hidden; margin: 14px 0 10px; background: var(--surface);
+  }
+  .infobar-item { flex: 1; padding: 14px 10px; text-align: center; }
+  .infobar-item + .infobar-item { border-inline-start: 1px solid var(--line); }
+  .infobar-label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .infobar-value { display: block; font-family: 'AppHeading', sans-serif; font-weight: 700; font-size: 17px; }
+  .untranslated-note { color: var(--muted); font-size: 13.5px; margin-bottom: 18px; }
   .cols { display: flex; gap: 34px; align-items: flex-start; }
   .col-ing { flex: 0 0 320px; }
   .col-steps { flex: 1; min-width: 0; }
@@ -39,7 +47,7 @@
   ol.steps li::before {
     content: counter(s); position: absolute; inset-inline-start: 0; top: 1px;
     width: 30px; height: 30px; border-radius: 999px;
-    background: var(--gold-soft); color: var(--gold);
+    background: var(--accent-soft); color: var(--accent);
     font-family: 'AppHeading', sans-serif; font-weight: 700; font-size: 15px;
     display: flex; align-items: center; justify-content: center;
   }
@@ -49,13 +57,13 @@
     width: auto; padding: 7px 14px; font-size: 15px; border-radius: 999px;
     background: var(--surface); color: var(--ink); border: 1px solid var(--line);
   }
-  .scalebtn.on { background: var(--gold); color: #fff; border-color: var(--gold); }
+  .scalebtn.on { background: var(--accent); color: #fff; border-color: var(--accent); }
   #scaleCustom {
     width: 68px; padding: 7px 10px; font-size: 15px; text-align: center;
     border-radius: 999px; margin-inline-start: 4px;
   }
   .scalenote {
-    font-size: 13px; color: var(--gold); background: var(--gold-soft);
+    font-size: 13px; color: var(--accent); background: var(--accent-soft);
     border-radius: 12px; padding: 8px 12px; margin-bottom: 12px; line-height: 1.45;
   }
   ul.ing li.scaled { font-weight: 600; }
@@ -73,11 +81,17 @@
   <h1 style="margin-top:{% if image %}0{% else %}14px{% endif %}">{{ title }}</h1>
   {% if original and original != title %}<div class="muted" style="font-size:15px">{{ original }}</div>{% endif %}
 
-  <div class="meta">
-    {% if servings %}<span>מנות: <b>{{ servings }}</b></span>{% endif %}
-    {% if total_time %}<span>זמן הכנה: <b>{{ total_time }}</b></span>{% endif %}
-    {% if not translated %}<span>· טרם תורגם לעברית</span>{% endif %}
+  {% if servings or total_time %}
+  <div class="infobar">
+    {% if servings %}
+    <div class="infobar-item"><span class="infobar-label">מנות</span><span class="infobar-value">{{ servings }}</span></div>
+    {% endif %}
+    {% if total_time %}
+    <div class="infobar-item"><span class="infobar-label">זמן הכנה</span><span class="infobar-value">{{ total_time }}</span></div>
+    {% endif %}
   </div>
+  {% endif %}
+  {% if not translated %}<div class="untranslated-note">טרם תורגם לעברית</div>{% endif %}
 
   {% if owner or categories or tags %}
   <div class="chips" style="margin-bottom:22px">

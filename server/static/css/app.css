@@ -1,12 +1,13 @@
 /* Shared stylesheet for the recipe web app.
  *
- * Design language borrowed from joshuaweissman.com: warm cream ground, dark
- * slate text, a single gold accent, generously rounded image tops, flat cards
- * with no shadows, and a lot of whitespace. Adapted rather than copied — the
- * layout is RTL, and their Poppins/Inter pairing carries no Hebrew glyphs, so
- * Heebo (geometric, similar spirit to Poppins) and Assistant (clean and neutral
- * like Inter) stand in. Both ship with the project already, since the e-ink
- * renderer uses them too.
+ * Editorial food-media language: a clean, airy grid (Serious Eats) carrying a
+ * warm terracotta accent (Minimalist Baker) and a serif headline moment for
+ * titles (NYT Cooking / Bon Appétit) instead of an all-sans UI. Heebo (the
+ * former single heading font) is now the UI voice — nav, buttons, card
+ * titles, labels — while Frank Ruhl Libre, a Hebrew editorial serif, carries
+ * page titles and the homepage spotlight. Assistant stays as running body
+ * text. All three ship with the project already, since the e-ink renderer
+ * offers them too.
  */
 
 @font-face {
@@ -21,14 +22,20 @@
   font-weight: 100 900;
   font-display: swap;
 }
+@font-face {
+  font-family: 'AppSerif';
+  src: url('/static/fonts/FrankRuhlLibre.ttf') format('truetype');
+  font-weight: 100 900;
+  font-display: swap;
+}
 
 :root {
-  --bg: #f9f7f3;          /* warm cream, not white */
+  --bg: #faf6f1;          /* warm cream, not white */
   --surface: #ffffff;
   --ink: #1b2629;         /* dark slate */
-  --muted: #757a7a;
-  --gold: #9c702a;        /* the single accent */
-  --gold-soft: #f0e7d8;
+  --muted: #7a746c;
+  --accent: #bd5b2e;      /* terracotta — the single accent */
+  --accent-soft: #f5e3d3;
   --line: #e7e2d9;
   --radius: 22px;
   --radius-img: 28px;
@@ -42,25 +49,55 @@ body {
   line-height: 1.55;
   background: var(--bg);
   color: var(--ink);
-  padding: 22px 16px 110px;
+  padding: 18px 16px 110px;
   max-width: 1080px;
   margin: 0 auto;
 }
 
-h1, h2, h3, .heading {
+/* h1 is the one editorial moment on every page — a page title or the
+   spotlight headline — so it alone carries the serif. Everything else
+   (h2/h3, nav, buttons, card titles) stays on the sans UI voice. */
+h1 { font-family: 'AppSerif', 'AppHeading', serif; font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; font-size: 32px; }
+h2, h3, .heading {
   font-family: 'AppHeading', 'Segoe UI', Tahoma, Arial, sans-serif;
   font-weight: 600;
   letter-spacing: -0.01em;
   line-height: 1.25;
 }
-h1 { font-size: 34px; }
-h2 { font-size: 21px; }
+h2 { font-size: 20px; }
 
-a { color: var(--gold); text-decoration: none; }
+a { color: var(--accent); text-decoration: none; }
 .muted { color: var(--muted); }
 .small { font-size: 13.5px; color: var(--muted); }
 
-/* ---- top bar ---- */
+/* ---- eyebrow ----
+ * A small labeled tag above a title — the category/owner context a reader
+ * scans before deciding to read on. Hebrew has no letter-case, so weight and
+ * color carry the "eyebrow" effect instead of small-caps.
+ */
+.eyebrow {
+  font-family: 'AppHeading', sans-serif; font-weight: 700; font-size: 12.5px;
+  color: var(--accent); letter-spacing: .01em; margin-bottom: 4px;
+}
+
+/* ---- nav ---- */
+.nav {
+  display: flex; align-items: center; gap: 18px;
+  padding-bottom: 16px; margin-bottom: 22px;
+  border-bottom: 1px solid var(--line);
+}
+.nav .wordmark {
+  font-family: 'AppSerif', serif; font-weight: 600; font-size: 22px;
+  color: var(--ink);
+}
+.nav .navlinks { display: flex; gap: 4px; }
+.nav .navlinks a {
+  font-family: 'AppHeading', sans-serif; font-weight: 600; font-size: 14.5px;
+  color: var(--muted); padding: 8px 13px; border-radius: 999px;
+}
+.nav .navlinks a.on { color: var(--ink); background: var(--accent-soft); color: var(--accent); }
+
+/* ---- top bar (sub-pages: add/edit/recipe/calendars) ---- */
 .topbar {
   display: flex; align-items: center; gap: 14px;
   padding-bottom: 18px; margin-bottom: 20px;
@@ -87,6 +124,47 @@ a { color: var(--gold); text-decoration: none; }
 .wait { border-color: #e3cfa4; background: #fdf7ea; }
 .prep { border-color: #c3d4e6; background: #eff4fa; }
 
+/* ---- spotlight ----
+ * The homepage's magazine hero: whatever is currently on the kitchen panel,
+ * shown large. A status pill (translating / waiting for a press / live)
+ * replaces the old top-of-page banner for exactly this information, since it
+ * is specifically about the recipe pictured here.
+ */
+.spotlight {
+  display: flex; gap: 30px; align-items: flex-start;
+  margin-bottom: 10px;
+}
+.spotlight .media {
+  flex: 0 0 auto; width: 320px; aspect-ratio: 4 / 3;
+  border-radius: var(--radius-img); overflow: hidden; background: var(--accent-soft);
+  display: block;
+}
+.spotlight .media img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.spotlight .media .noimg { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 56px; opacity: .45; }
+.spotlight .body { flex: 1; min-width: 0; padding-top: 4px; }
+.spotlight .status {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-family: 'AppHeading', sans-serif; font-weight: 600; font-size: 13.5px;
+  padding: 6px 13px; border-radius: 999px; margin-bottom: 12px;
+  border: 1px solid var(--line); background: var(--surface);
+}
+.spotlight .status.ok   { border-color: #b9d8c2; background: #eef7f0; color: #2e6b40; }
+.spotlight .status.prep { border-color: #c3d4e6; background: #eff4fa; color: #2f5580; }
+.spotlight .status.wait { border-color: #e3cfa4; background: #fdf7ea; color: #8a6a1e; }
+.spotlight .title {
+  display: block; font-family: 'AppSerif', serif; font-weight: 600;
+  font-size: 30px; line-height: 1.2; color: var(--ink); margin-bottom: 4px;
+}
+.spotlight .title:hover { color: var(--accent); }
+.spotlight .he { font-size: 15px; color: var(--muted); margin-bottom: 10px; }
+.spotlight .actions { margin-top: 16px; max-width: 260px; }
+.spotlight-note { color: var(--muted); font-size: 13.5px; margin: -2px 0 20px; }
+@media (max-width: 640px) {
+  .spotlight { display: block; }
+  .spotlight .media { width: 100%; margin-bottom: 16px; }
+  .spotlight .actions { max-width: none; }
+}
+
 /* ---- search + filters ---- */
 form.search { margin-bottom: 14px; }
 input[type=search], input[type=text], input[type=url], textarea, select {
@@ -95,7 +173,7 @@ input[type=search], input[type=text], input[type=url], textarea, select {
   background: var(--surface); color: var(--ink);
 }
 input:focus, textarea:focus, select:focus {
-  outline: none; border-color: var(--gold);
+  outline: none; border-color: var(--accent);
 }
 textarea { min-height: 190px; resize: vertical; line-height: 1.6; }
 
@@ -110,8 +188,8 @@ a.fchip, .tagform select {
   border: 1px solid var(--line); border-radius: 999px; padding: 9px 16px;
   width: auto;
 }
-a.fchip.on { background: var(--gold); color: #fff; border-color: var(--gold); font-weight: 600; }
-a.fchip.owner { border-color: var(--gold); color: var(--gold); }
+a.fchip.on { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+a.fchip.owner { border-color: var(--accent); color: var(--accent); }
 a.fchip.owner.on { color: #fff; }
 a.fchip.clear { border-color: #e8b4ae; color: #b3261e; }
 .tagform { flex: 0 0 auto; margin: 0; }
@@ -119,13 +197,13 @@ a.fchip.clear { border-color: #e8b4ae; color: #b3261e; }
 
 /* ---- recipe grid ----
  * Images with a heavily rounded top and square bottom, sitting flush against
- * the text below — the signature of the reference design. No shadows;
- * separation comes from whitespace and the cream ground instead.
+ * the text below. No shadows; separation comes from whitespace and the cream
+ * ground instead.
  *
- * 4:3 rather than the reference design's 16:9. Every card keeps the same box so
- * the grid rows stay aligned, but the photographs here are cookbook scans and
- * phone shots, many of them portrait, and a wide box letterboxes those into a
- * thin strip with broad empty margins.
+ * 4:3 rather than a wide 16:9. Every card keeps the same box so the grid rows
+ * stay aligned, but the photographs here are cookbook scans and phone shots,
+ * many of them portrait, and a wide box letterboxes those into a thin strip
+ * with broad empty margins.
  */
 .grid {
   display: grid; gap: 30px 22px;
@@ -135,7 +213,7 @@ a.fchip.clear { border-color: #e8b4ae; color: #b3261e; }
 .card .media {
   position: relative; width: 100%; aspect-ratio: 4 / 3;
   border-radius: var(--radius-img) var(--radius-img) 0 0;
-  overflow: hidden; background: var(--gold-soft);
+  overflow: hidden; background: var(--accent-soft);
 }
 /* `contain`, not `cover`: these photographs come from cookbook scans and phone
    shots in every aspect ratio there is, and cropping to a 16:9 box was cutting
@@ -144,18 +222,18 @@ a.fchip.clear { border-color: #e8b4ae; color: #b3261e; }
    picture. */
 .card .media img {
   width: 100%; height: 100%; object-fit: contain; display: block;
-  background: var(--gold-soft);
+  background: var(--accent-soft);
 }
 .card .noimg {
   width: 100%; height: 100%; display: flex; align-items: center;
   justify-content: center; font-size: 44px; opacity: .45;
 }
-/* The selected card is marked with a gold bar above the image rather than a
-   ring around it: the media is rounded on its top corners only, so a full
+/* The selected card is marked with an accent bar above the image rather than
+   a ring around it: the media is rounded on its top corners only, so a full
    border traced a shape that did not match the image beneath it. */
 .card.selected .media::after {
   content: ""; position: absolute; inset-inline: 0; top: 0; height: 6px;
-  background: var(--gold);
+  background: var(--accent);
 }
 
 .card .body { padding: 14px 4px 0; display: flex; flex-direction: column; flex: 1; gap: 10px; }
@@ -169,9 +247,9 @@ a.fchip.clear { border-color: #e8b4ae; color: #b3261e; }
   border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px;
   white-space: nowrap; background: var(--surface);
 }
-.chip.owner { border-color: var(--gold); color: var(--gold); }
-.chip.cat { background: var(--gold-soft); border-color: var(--gold-soft); color: var(--gold); }
-.badge { font-size: 13.5px; color: var(--gold); font-weight: 700; }
+.chip.owner { border-color: var(--accent); color: var(--accent); }
+.chip.cat { background: var(--accent-soft); border-color: var(--accent-soft); color: var(--accent); }
+.badge { font-size: 13.5px; color: var(--accent); font-weight: 700; }
 
 /* ---- buttons ---- */
 .actions { display: flex; gap: 10px; align-items: stretch; }
@@ -180,10 +258,11 @@ button, .btn {
   font-family: 'AppHeading', sans-serif; font-weight: 600; cursor: pointer;
   border: 0; border-radius: 999px; padding: 14px 18px; font-size: 16px;
   background: var(--ink); color: #fff; width: 100%;
+  display: block; text-align: center;
 }
 button.show { background: var(--ink); }
-.card.selected button.show { background: var(--gold-soft); color: var(--gold); }
-button.secondary { background: var(--surface); color: var(--ink); border: 1px solid var(--line); }
+.card.selected button.show { background: var(--accent-soft); color: var(--accent); }
+button.secondary, .btn.secondary { background: var(--surface); color: var(--ink); border: 1px solid var(--line); }
 a.edit {
   display: flex; align-items: center; justify-content: center; width: 52px;
   border: 1px solid var(--line); border-radius: 999px; background: var(--surface);
@@ -205,14 +284,14 @@ button.del { background: var(--surface); color: #b3261e; border: 1px solid #e8b4
   border: 1px solid var(--line); border-radius: 999px; padding: 10px 15px; cursor: pointer;
 }
 .opts .opt input { display: none; }
-.opts .opt:has(input:checked) { background: var(--gold); border-color: var(--gold); color: #fff; font-weight: 700; }
+.opts .opt:has(input:checked) { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
 .owners { display: flex; gap: 10px; }
 .owners label {
   flex: 1; text-align: center; padding: 14px; border: 1px solid var(--line);
   border-radius: var(--radius); background: var(--surface); cursor: pointer; font-size: 16px;
 }
 .owners input { display: none; }
-.owners label:has(input:checked) { border-color: var(--gold); background: var(--gold-soft); color: var(--gold); font-weight: 700; }
+.owners label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 700; }
 
 .empty {
   background: var(--surface); border: 1px solid var(--line);
@@ -223,17 +302,17 @@ button.del { background: var(--surface); color: #b3261e; border: 1px solid #e8b4
 /* Primary action, thumb-reachable and always visible. */
 a.add {
   position: fixed; inset-inline-end: 20px; bottom: 20px; z-index: 5;
-  background: var(--gold); color: #fff; text-decoration: none;
+  background: var(--accent); color: #fff; text-decoration: none;
   font-family: 'AppHeading', sans-serif; font-weight: 600;
   padding: 16px 26px; border-radius: 999px; font-size: 17px;
-  box-shadow: 0 6px 20px rgba(156, 112, 42, .32);
+  box-shadow: 0 6px 20px rgba(189, 91, 46, .32);
 }
-a.back { color: var(--gold); font-size: 15px; font-weight: 600; }
+a.back { color: var(--accent); font-size: 15px; font-weight: 600; }
 
 /* ---- recipe card links ---- */
 a.media { display: block; text-decoration: none; }
 a.name { display: block; color: var(--ink); text-decoration: none; }
-a.name:hover { color: var(--gold); }
+a.name:hover { color: var(--accent); }
 
 /* ---- panel preview ----
  * The e-ink render is pure black and white, so it is shown on a dark mat with a
@@ -259,7 +338,7 @@ button[disabled] { opacity: .75; cursor: progress; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .busy-note {
   margin-top: 14px; padding: 14px 16px; border-radius: var(--radius);
-  background: var(--gold-soft); color: var(--gold); font-size: 15px; line-height: 1.5;
+  background: var(--accent-soft); color: var(--accent); font-size: 15px; line-height: 1.5;
 }
 
 /* ---- calendar shades ----

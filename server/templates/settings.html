@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#faf6f1">
+<title>הגדרות — ספר המתכונים</title>
+<link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+  <nav class="nav">
+    <a class="wordmark" href="/">ספר המתכונים</a>
+    <div class="navlinks">
+      <a href="/">מתכונים</a>
+      <a href="/settings" class="on">הגדרות</a>
+    </div>
+    {% if battery is not none %}
+    <div class="battery {% if battery <= 20 %}low{% endif %}" title="מצב הסוללה של המסך">
+      <span class="pct">{{ battery }}%</span><span>🔋</span>
+    </div>
+    {% endif %}
+  </nav>
+
+  {% if msg %}<div class="banner ok">{{ msg }}</div>{% endif %}
+  {% if error %}<div class="banner bad">{{ error }}</div>{% endif %}
+
+  <div class="panel">
+    <h2>⚙️ תצוגה — גופן, גודל ומסך מנוחה</h2>
+    <form method="post" action="/settings/style">
+      <label>גודל הטקסט</label>
+      <div class="opts">
+        {% for key, label in scales.items() %}
+        <label class="opt">
+          <input type="radio" name="scale" value="{{ key }}" {% if scale_now == key %}checked{% endif %}>
+          <span>{{ label }}</span>
+        </label>
+        {% endfor %}
+      </div>
+      <label>הגופן</label>
+      <select name="font">
+        {% for key, f in fonts.items() %}
+        <option value="{{ key }}" {% if font_now == key %}selected{% endif %}>{{ f[0] }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" style="margin-top:14px">עדכון התצוגה</button>
+      <div class="small" style="margin-top:8px">השינוי יופיע במסך בלחיצה הבאה על הכפתור.</div>
+    </form>
+    <form method="post" action="/settings/idle" style="margin-top:18px; border-top:1px solid var(--line); padding-top:18px">
+      <button type="submit" class="secondary">🌤️ הצג מסך מנוחה (מזג אוויר ויומן)</button>
+      <div class="small" style="margin-top:8px">
+        {% if idle_queued %}ממתין ללחיצה על הכפתור במסך.
+        {% else %}יוצג בלחיצה הבאה על הכפתור; הלחיצה שאחריה תחזיר את המתכון.{% endif %}
+      </div>
+    </form>
+  </div>
+
+  <div class="panel">
+    <h2>📅 יומנים</h2>
+    <div class="hint">היומנים שמופיעים במסך המנוחה.</div>
+    <a class="btn secondary" href="/settings/calendars" style="display:block; text-align:center; margin-top:12px">
+      ניהול היומנים
+    </a>
+  </div>
+
+  <div class="panel">
+    <h2>🔄 עדכון קושחה</h2>
+    {# The panel sleeps within about two seconds of a timer wake now, which
+       makes it almost impossible to catch with a firmware update. This asks it
+       to stay awake for a while so an update can reach it. #}
+    <form method="post" action="/settings/ota{% if ota_armed %}/cancel{% endif %}">
+      <button type="submit" class="secondary">
+        {% if ota_armed %}✋ ביטול חלון עדכון הקושחה{% else %}🔄 אפשר עדכון קושחה{% endif %}
+      </button>
+      <div class="small" style="margin-top:8px">
+        {% if ota_armed %}המסך נשאר ער כרגע ומאפשר עדכון. החלון נסגר מעצמו.
+        {% else %}משאיר את המסך ער כשעה וחצי כדי שאפשר יהיה לעדכן את הקושחה מרחוק.{% endif %}
+      </div>
+    </form>
+    {% if cache and cache.recipes %}
+    <div class="small" style="margin-top:14px; border-top:1px solid var(--line); padding-top:14px">
+      ⚡ {{ cache.recipes }} מתכונים מוכנים להצגה מיידית
+      ({{ cache.pages }} עמודים, {{ cache.megabytes }} מ"ב).
+      התמונות נשמרות בדיסק של ה-Pi, כך שהמסך לא מחכה לעיבוד מחדש.
+    </div>
+    {% endif %}
+  </div>
+</body>
+</html>

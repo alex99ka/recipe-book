@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#f9f7f3">
+<meta name="theme-color" content="#faf6f1">
 <title>ספר המתכונים</title>
 {% if preparing %}
 <!-- Poll while a recipe is being prepared so the user sees it become ready
@@ -13,36 +13,64 @@
 <link rel="stylesheet" href="/static/css/app.css">
 </head>
 <body>
-  <div class="topbar">
-    <div>
-      <h1>ספר המתכונים</h1>
-      <div class="sub">בחרי מתכון כדי להציג אותו על המסך במטבח</div>
+  <nav class="nav">
+    <a class="wordmark" href="/">ספר המתכונים</a>
+    <div class="navlinks">
+      <a href="/" class="on">מתכונים</a>
+      <a href="/settings">הגדרות</a>
     </div>
     {% if battery is not none %}
     <div class="battery {% if battery <= 20 %}low{% endif %}" title="מצב הסוללה של המסך">
       <span class="pct">{{ battery }}%</span><span>🔋</span>
     </div>
     {% endif %}
-  </div>
+  </nav>
 
   {% if msg %}<div class="banner ok">{{ msg }}</div>{% endif %}
   {% if error %}<div class="banner bad">{{ error }}</div>{% endif %}
+
+  {% if spotlight %}
+  <section class="spotlight">
+    <a class="media" href="/recipe/{{ spotlight.slug }}">
+      {% if spotlight.image %}
+        <img src="{{ spotlight.image }}" alt=""
+             onerror="this.parentNode.innerHTML='&lt;div class=\'noimg\'&gt;🍲&lt;/div&gt;'">
+      {% else %}
+        <div class="noimg">🍲</div>
+      {% endif %}
+    </a>
+    <div class="body">
+      {% if preparing %}
+        <span class="status prep">
+          {% if translating %}⏳ מתרגמת לעברית...{% else %}⏳ מכינה תצוגה...{% endif %}
+        </span>
+      {% elif pending %}
+        <span class="status wait">👉 ממתינה ללחיצה על הכפתור</span>
+      {% else %}
+        <span class="status ok">✓ מוצג כעת על המסך</span>
+      {% endif %}
+      <a class="title" href="/recipe/{{ spotlight.slug }}">{{ spotlight.title_he or spotlight.name }}</a>
+      {% if spotlight.title_he and spotlight.name != spotlight.title_he %}
+        <div class="he">{{ spotlight.name }}</div>
+      {% endif %}
+      {% if spotlight.owner or spotlight.categories %}
+      <div class="chips">
+        {% if spotlight.owner %}<span class="chip owner">{{ spotlight.owner }}</span>{% endif %}
+        {% for c in spotlight.categories %}<span class="chip cat">{{ c }}</span>{% endfor %}
+      </div>
+      {% endif %}
+      <div class="actions">
+        <a class="btn grow" href="/recipe/{{ spotlight.slug }}">לצפייה במתכון</a>
+      </div>
+    </div>
+  </section>
   {% if preparing %}
-  <div class="banner prep">
-    {% if translating %}
-      <strong>⏳ מתרגמת את המתכון לעברית...</strong><br>
-      זה קורה פעם אחת בלבד לכל מתכון, ולוקח כדקה. הדף יתרענן לבד.
-    {% else %}
-      <strong>⏳ מכינה את התצוגה...</strong><br>
-      המתכון כבר מתורגם ושמור — רק מסדרת אותו מחדש למסך. עוד כמה שניות.
-    {% endif %}
-    <br><span class="small">אפשר ללחוץ על הכפתור במסך אחרי שההודעה הזו תיעלם.</span>
+  <div class="spotlight-note">
+    אפשר ללחוץ על הכפתור במסך אחרי שההודעה הזו תיעלם.
+    {% if translating %}התרגום קורה פעם אחת בלבד לכל מתכון, ולוקח כדקה. הדף יתרענן לבד.{% endif %}
   </div>
   {% elif pending %}
-  <div class="banner wait">
-    <strong>✓ המתכון מוכן — לחצי על הכפתור במסך</strong><br>
-    המסך במטבח ישן כדי לחסוך בסוללה, ולכן הוא מתעדכן רק בלחיצה על הכפתור.
-  </div>
+  <div class="spotlight-note">המסך במטבח ישן כדי לחסוך בסוללה, ולכן הוא מתעדכן רק בלחיצה על הכפתור.</div>
   {% endif %}
 
   <details class="panel panel-preview">
@@ -62,60 +90,7 @@
       זו התמונה שהמסך מציג כרגע. היא מתעדכנת רק בלחיצה על הכפתור שבמסך.
     </div>
   </details>
-
-  <details class="panel">
-    <summary>⚙️ תצוגה — גופן, גודל ומסך מנוחה</summary>
-    <form method="post" action="/settings/style">
-      <label>גודל הטקסט</label>
-      <div class="opts">
-        {% for key, label in scales.items() %}
-        <label class="opt">
-          <input type="radio" name="scale" value="{{ key }}" {% if scale_now == key %}checked{% endif %}>
-          <span>{{ label }}</span>
-        </label>
-        {% endfor %}
-      </div>
-      <label>הגופן</label>
-      <select name="font">
-        {% for key, f in fonts.items() %}
-        <option value="{{ key }}" {% if font_now == key %}selected{% endif %}>{{ f[0] }}</option>
-        {% endfor %}
-      </select>
-      <button type="submit" style="margin-top:14px">עדכון התצוגה</button>
-      <div class="small" style="margin-top:8px">השינוי יופיע במסך בלחיצה הבאה על הכפתור.</div>
-    </form>
-    <form method="post" action="/settings/idle" style="margin-top:18px; border-top:1px solid var(--line); padding-top:18px">
-      <button type="submit" class="secondary">🌤️ הצג מסך מנוחה (מזג אוויר ויומן)</button>
-      <div class="small" style="margin-top:8px">
-        {% if idle_queued %}ממתין ללחיצה על הכפתור במסך.
-        {% else %}יוצג בלחיצה הבאה על הכפתור; הלחיצה שאחריה תחזיר את המתכון.{% endif %}
-      </div>
-    </form>
-    <div style="margin-top:14px">
-      <a class="btn secondary" href="/settings/calendars"
-         style="display:block; text-align:center">📅 ניהול היומנים</a>
-    </div>
-    {# The panel sleeps within about two seconds of a timer wake now, which
-       makes it almost impossible to catch with a firmware update. This asks it
-       to stay awake for a while so an update can reach it. #}
-    <form method="post" action="/settings/ota{% if ota_armed %}/cancel{% endif %}"
-          style="margin-top:10px">
-      <button type="submit" class="secondary">
-        {% if ota_armed %}✋ ביטול חלון עדכון הקושחה{% else %}🔄 אפשר עדכון קושחה{% endif %}
-      </button>
-      <div class="small" style="margin-top:8px">
-        {% if ota_armed %}המסך נשאר ער כרגע ומאפשר עדכון. החלון נסגר מעצמו.
-        {% else %}משאיר את המסך ער כשעה וחצי כדי שאפשר יהיה לעדכן את הקושחה מרחוק.{% endif %}
-      </div>
-    </form>
-    {% if cache and cache.recipes %}
-    <div class="small" style="margin-top:14px; border-top:1px solid var(--line); padding-top:14px">
-      ⚡ {{ cache.recipes }} מתכונים מוכנים להצגה מיידית
-      ({{ cache.pages }} עמודים, {{ cache.megabytes }} מ"ב).
-      התמונות נשמרות בדיסק של ה-Pi, כך שהמסך לא מחכה לעיבוד מחדש.
-    </div>
-    {% endif %}
-  </details>
+  {% endif %}
 
   <form class="search" method="get" action="/">
     <input type="search" name="q" value="{{ q }}" placeholder="חיפוש לפי שם, תגית או מרכיב...">
@@ -155,6 +130,7 @@
   {% if recipes %}
   <div class="grid">
     {% for r in recipes %}
+    {% set eyebrow = r.categories[0] if r.categories else r.owner %}
     <div class="card {% if r.is_selected %}selected{% endif %}">
       <a class="media" href="/recipe/{{ r.slug }}">
         {% if r.image %}
@@ -167,6 +143,7 @@
         {% endif %}
       </a>
       <div class="body">
+        {% if eyebrow %}<div class="eyebrow">{{ eyebrow }}</div>{% endif %}
         <a class="name" href="/recipe/{{ r.slug }}">{{ r.title_he or r.name }}</a>
         {% if r.title_he and r.name != r.title_he %}<div class="he">{{ r.name }}</div>{% endif %}
         {% if r.owner or r.categories or r.tags %}
