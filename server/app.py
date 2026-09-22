@@ -43,6 +43,14 @@ templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 # are used for rendering the panel, so there is one copy, not two.
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 
+# The stylesheet URL never changes between deploys, so a browser that already
+# has it cached can go on showing an old layout indefinitely after a redeploy
+# — which looks exactly like "the design is broken in this browser" when it is
+# really just stale. `?v=<mtime>` changes whenever app.css does, forcing a
+# fresh fetch without needing every visitor to hard-refresh by hand.
+_APP_CSS_PATH = BASE_DIR / "static" / "css" / "app.css"
+templates.env.globals["css_version"] = lambda: int(_APP_CSS_PATH.stat().st_mtime)
+
 # Rendered pages, in memory in front of pagecache's copy on disk. Both are keyed
 # by everything that changes the pixels, and both are cleared per-slug whenever
 # that recipe gets a fresh translation — see _clear_cache.

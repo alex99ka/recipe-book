@@ -126,14 +126,16 @@ def fetch_image(recipe_id: str) -> tuple[bytes, str]:
 def set_recipe_image(slug: str, data: bytes, filename: str) -> None:
     """Upload a photo for a recipe, replacing whatever Mealie has on file.
 
-    Mealie needs the file extension as a query param (not just the multipart
-    filename) to know what to convert/store — confirmed against its OpenAPI
-    schema, same as the other endpoints in this file.
+    `extension` is a required multipart *form field* on this endpoint, not a
+    query param — confirmed against a live instance's /openapi.json after the
+    query-param version 422'd on every recipe. The first version of this
+    function was written without live access and got it wrong; verify any
+    future addition to this file against a live schema before trusting it.
     """
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else "jpg"
     resp = _session.put(
         f"{MEALIE_URL}/api/recipes/{slug}/image",
-        params={"extension": ext},
+        data={"extension": ext},
         files={"image": (filename, data)},
         timeout=30,
     )

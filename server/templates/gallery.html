@@ -10,7 +10,7 @@
      rather than guessing when to press the button. -->
 <meta http-equiv="refresh" content="8">
 {% endif %}
-<link rel="stylesheet" href="/static/css/app.css">
+<link rel="stylesheet" href="/static/css/app.css?v={{ css_version() }}">
 </head>
 <body>
 {% import "_icons.html" as icons %}
@@ -31,8 +31,8 @@
   {% if error %}<div class="banner bad">{{ error }}</div>{% endif %}
 
   {% if spotlight %}
-  <section class="spotlight">
-    <a class="media" href="/recipe/{{ spotlight.slug }}">
+  <section class="spotlight bleed">
+    <div class="media">
       {% if spotlight.image %}
         <img src="{{ spotlight.image }}" alt=""
              onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
@@ -40,8 +40,7 @@
       {% else %}
         <div class="noimg">{{ icons.bowl() }}</div>
       {% endif %}
-    </a>
-    <div class="body">
+      <div class="scrim"></div>
       {% if preparing %}
         <span class="status prep">
           {% if translating %}מתרגמת לעברית...{% else %}מכינה תצוגה...{% endif %}
@@ -51,18 +50,18 @@
       {% else %}
         <span class="status ok">✓ מוצג כעת על המסך</span>
       {% endif %}
-      <a class="title" href="/recipe/{{ spotlight.slug }}">{{ spotlight.title_he or spotlight.name }}</a>
-      {% if spotlight.title_he and spotlight.name != spotlight.title_he %}
-        <div class="he">{{ spotlight.name }}</div>
-      {% endif %}
-      {% if spotlight.owner or spotlight.categories %}
-      <div class="chips">
-        {% if spotlight.owner %}<span class="chip owner">{{ spotlight.owner }}</span>{% endif %}
-        {% for c in spotlight.categories %}<span class="chip cat">{{ c }}</span>{% endfor %}
-      </div>
-      {% endif %}
-      <div class="actions">
-        <a class="btn grow" href="/recipe/{{ spotlight.slug }}">לצפייה במתכון</a>
+      <div class="overlay">
+        <div class="overlay-inner">
+          {% set eyebrow = spotlight.categories[0] if spotlight.categories else spotlight.owner %}
+          {% if eyebrow %}<div class="eyebrow">{{ eyebrow }}</div>{% endif %}
+          <a class="title" href="/recipe/{{ spotlight.slug }}">{{ spotlight.title_he or spotlight.name }}</a>
+          {% if spotlight.title_he and spotlight.name != spotlight.title_he %}
+            <div class="he">{{ spotlight.name }}</div>
+          {% endif %}
+          <div class="actions">
+            <a class="btn grow" href="/recipe/{{ spotlight.slug }}">לצפייה במתכון</a>
+          </div>
+        </div>
       </div>
     </div>
   </section>
