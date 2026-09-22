@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="/static/css/app.css">
 </head>
 <body>
+{% import "_icons.html" as icons %}
   <nav class="nav">
     <a class="wordmark" href="/">ספר המתכונים</a>
     <div class="navlinks">
@@ -21,7 +22,7 @@
     </div>
     {% if battery is not none %}
     <div class="battery {% if battery <= 20 %}low{% endif %}" title="מצב הסוללה של המסך">
-      <span class="pct">{{ battery }}%</span><span>🔋</span>
+      <span class="pct">{{ battery }}%</span>{{ icons.battery() }}
     </div>
     {% endif %}
   </nav>
@@ -34,18 +35,19 @@
     <a class="media" href="/recipe/{{ spotlight.slug }}">
       {% if spotlight.image %}
         <img src="{{ spotlight.image }}" alt=""
-             onerror="this.parentNode.innerHTML='&lt;div class=\'noimg\'&gt;🍲&lt;/div&gt;'">
+             onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+        <div class="noimg" style="display:none">{{ icons.bowl() }}</div>
       {% else %}
-        <div class="noimg">🍲</div>
+        <div class="noimg">{{ icons.bowl() }}</div>
       {% endif %}
     </a>
     <div class="body">
       {% if preparing %}
         <span class="status prep">
-          {% if translating %}⏳ מתרגמת לעברית...{% else %}⏳ מכינה תצוגה...{% endif %}
+          {% if translating %}מתרגמת לעברית...{% else %}מכינה תצוגה...{% endif %}
         </span>
       {% elif pending %}
-        <span class="status wait">👉 ממתינה ללחיצה על הכפתור</span>
+        <span class="status wait">ממתינה ללחיצה על הכפתור</span>
       {% else %}
         <span class="status ok">✓ מוצג כעת על המסך</span>
       {% endif %}
@@ -74,7 +76,7 @@
   {% endif %}
 
   <details class="panel panel-preview">
-    <summary>📺 מה מוצג כרגע על המסך</summary>
+    <summary>{{ icons.monitor() }}מה מוצג כרגע על המסך</summary>
     {# Loaded lazily inside a <details> so the gallery does not pay for a
        480px PNG on every page view. Reads the same cache the device is served
        from and never advances the page, so opening this cannot change the wall. #}
@@ -137,9 +139,10 @@
           {# Mealie can report an image that isn't on disk; fall back rather than
              leaving a broken-image icon on the card. #}
           <img src="{{ r.image }}" alt=""
-               onerror="this.parentNode.innerHTML='&lt;div class=\'noimg\'&gt;🍲&lt;/div&gt;'">
+               onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+          <div class="noimg" style="display:none">{{ icons.bowl() }}</div>
         {% else %}
-          <div class="noimg">🍲</div>
+          <div class="noimg">{{ icons.bowl() }}</div>
         {% endif %}
       </a>
       <div class="body">
@@ -161,7 +164,7 @@
               {% if r.is_selected %}הצג מחדש{% else %}הצג על המסך{% endif %}
             </button>
           </form>
-          <a class="edit" href="/edit/{{ r.slug }}" title="עריכה">✏️</a>
+          <a class="edit" href="/edit/{{ r.slug }}" title="עריכה">{{ icons.pencil() }}</a>
         </div>
       </div>
     </div>
@@ -177,6 +180,6 @@
   </div>
   {% endif %}
 
-  <a class="add" href="/add">➕ הוספת מתכון</a>
+  <a class="add" href="/add">{{ icons.plus() }}הוספת מתכון</a>
 </body>
 </html>

@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="/static/css/app.css">
 </head>
 <body>
+{% import "_icons.html" as icons %}
   <nav class="nav">
     <a class="wordmark" href="/">ספר המתכונים</a>
     <div class="navlinks">
@@ -16,7 +17,7 @@
     </div>
     {% if battery is not none %}
     <div class="battery {% if battery <= 20 %}low{% endif %}" title="מצב הסוללה של המסך">
-      <span class="pct">{{ battery }}%</span><span>🔋</span>
+      <span class="pct">{{ battery }}%</span>{{ icons.battery() }}
     </div>
     {% endif %}
   </nav>
@@ -25,7 +26,7 @@
   {% if error %}<div class="banner bad">{{ error }}</div>{% endif %}
 
   <div class="panel">
-    <h2>⚙️ תצוגה — גופן, גודל ומסך מנוחה</h2>
+    <h2>{{ icons.gear() }}תצוגה — גופן, גודל ומסך מנוחה</h2>
     <form method="post" action="/settings/style">
       <label>גודל הטקסט</label>
       <div class="opts">
@@ -46,7 +47,7 @@
       <div class="small" style="margin-top:8px">השינוי יופיע במסך בלחיצה הבאה על הכפתור.</div>
     </form>
     <form method="post" action="/settings/idle" style="margin-top:18px; border-top:1px solid var(--line); padding-top:18px">
-      <button type="submit" class="secondary">🌤️ הצג מסך מנוחה (מזג אוויר ויומן)</button>
+      <button type="submit" class="secondary">הצגת מסך מנוחה (מזג אוויר ויומן)</button>
       <div class="small" style="margin-top:8px">
         {% if idle_queued %}ממתין ללחיצה על הכפתור במסך.
         {% else %}יוצג בלחיצה הבאה על הכפתור; הלחיצה שאחריה תחזיר את המתכון.{% endif %}
@@ -55,7 +56,7 @@
   </div>
 
   <div class="panel">
-    <h2>📅 יומנים</h2>
+    <h2>{{ icons.calendar() }}יומנים</h2>
     <div class="hint">היומנים שמופיעים במסך המנוחה.</div>
     <a class="btn secondary" href="/settings/calendars" style="display:block; text-align:center; margin-top:12px">
       ניהול היומנים
@@ -63,13 +64,13 @@
   </div>
 
   <div class="panel">
-    <h2>🔄 עדכון קושחה</h2>
+    <h2>{{ icons.refresh() }}עדכון קושחה</h2>
     {# The panel sleeps within about two seconds of a timer wake now, which
        makes it almost impossible to catch with a firmware update. This asks it
        to stay awake for a while so an update can reach it. #}
     <form method="post" action="/settings/ota{% if ota_armed %}/cancel{% endif %}">
       <button type="submit" class="secondary">
-        {% if ota_armed %}✋ ביטול חלון עדכון הקושחה{% else %}🔄 אפשר עדכון קושחה{% endif %}
+        {% if ota_armed %}ביטול חלון עדכון הקושחה{% else %}אפשר עדכון קושחה{% endif %}
       </button>
       <div class="small" style="margin-top:8px">
         {% if ota_armed %}המסך נשאר ער כרגע ומאפשר עדכון. החלון נסגר מעצמו.
@@ -78,7 +79,7 @@
     </form>
     {% if cache and cache.recipes %}
     <div class="small" style="margin-top:14px; border-top:1px solid var(--line); padding-top:14px">
-      ⚡ {{ cache.recipes }} מתכונים מוכנים להצגה מיידית
+      {{ cache.recipes }} מתכונים מוכנים להצגה מיידית
       ({{ cache.pages }} עמודים, {{ cache.megabytes }} מ"ב).
       התמונות נשמרות בדיסק של ה-Pi, כך שהמסך לא מחכה לעיבוד מחדש.
     </div>

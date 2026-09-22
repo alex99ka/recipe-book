@@ -30,15 +30,18 @@
 }
 
 :root {
-  --bg: #faf6f1;          /* warm cream, not white */
+  --bg: #fdfbf8;          /* barely-warm, close to white — closer to Serious Eats'
+                              crisp ground than the old design's heavier cream */
   --surface: #ffffff;
-  --ink: #1b2629;         /* dark slate */
+  --ink: #1a1512;         /* near-black, not slate — more editorial contrast */
   --muted: #7a746c;
-  --accent: #bd5b2e;      /* terracotta — the single accent */
-  --accent-soft: #f5e3d3;
-  --line: #e7e2d9;
-  --radius: 22px;
-  --radius-img: 28px;
+  --accent: #c1531f;      /* terracotta, more saturated than the first pass */
+  --accent-soft: #f6e2d2;
+  --line: #ece6dd;
+  --radius: 18px;
+  --radius-img: 20px;     /* less rounded than the first pass: confident
+                              rectangular imagery reads more "editorial",
+                              less "friendly app" */
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
@@ -57,7 +60,7 @@ body {
 /* h1 is the one editorial moment on every page — a page title or the
    spotlight headline — so it alone carries the serif. Everything else
    (h2/h3, nav, buttons, card titles) stays on the sans UI voice. */
-h1 { font-family: 'AppSerif', 'AppHeading', serif; font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; font-size: 32px; }
+h1 { font-family: 'AppSerif', 'AppHeading', serif; font-weight: 600; letter-spacing: -0.01em; line-height: 1.15; font-size: 36px; }
 h2, h3, .heading {
   font-family: 'AppHeading', 'Segoe UI', Tahoma, Arial, sans-serif;
   font-weight: 600;
@@ -69,6 +72,16 @@ h2 { font-size: 20px; }
 a { color: var(--accent); text-decoration: none; }
 .muted { color: var(--muted); }
 .small { font-size: 13.5px; color: var(--muted); }
+
+/* ---- icons ----
+ * Inline SVG throughout (see templates/_icons.html), not emoji: emoji reads
+ * as a generic app, and none of the four reference sites use it anywhere in
+ * their UI chrome.
+ */
+.icon { width: 18px; height: 18px; vertical-align: -4px; flex: 0 0 auto; }
+.icon-lg { width: 44px; height: 44px; }
+h2 .icon, summary .icon { margin-inline-end: 8px; }
+button .icon, .btn .icon { margin-inline-end: 7px; }
 
 /* ---- eyebrow ----
  * A small labeled tag above a title — the category/owner context a reader
@@ -131,17 +144,23 @@ a { color: var(--accent); text-decoration: none; }
  * is specifically about the recipe pictured here.
  */
 .spotlight {
-  display: flex; gap: 30px; align-items: flex-start;
+  display: flex; gap: 34px; align-items: stretch;
   margin-bottom: 10px;
 }
 .spotlight .media {
-  flex: 0 0 auto; width: 320px; aspect-ratio: 4 / 3;
+  flex: 1 1 46%; min-width: 0; aspect-ratio: 5 / 4;
   border-radius: var(--radius-img); overflow: hidden; background: var(--accent-soft);
   display: block;
 }
-.spotlight .media img { width: 100%; height: 100%; object-fit: contain; display: block; }
-.spotlight .media .noimg { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 56px; opacity: .45; }
-.spotlight .body { flex: 1; min-width: 0; padding-top: 4px; }
+/* `cover`, deliberately, unlike the grid's `contain`: this is the one bold
+   photographic statement on the page, the spot the four reference sites
+   spend their most confident crop on — a small letterboxed thumbnail here
+   reads as broken, not careful. The grid below stays `contain` since dozens
+   of small cards need every one legible, not just this one. */
+.spotlight .media img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.spotlight .media .noimg { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; opacity: .4; }
+.spotlight .media .noimg .icon-lg { width: 72px; height: 72px; }
+.spotlight .body { flex: 1 1 54%; min-width: 0; padding-top: 4px; display: flex; flex-direction: column; justify-content: center; }
 .spotlight .status {
   display: inline-flex; align-items: center; gap: 6px;
   font-family: 'AppHeading', sans-serif; font-weight: 600; font-size: 13.5px;
@@ -153,7 +172,7 @@ a { color: var(--accent); text-decoration: none; }
 .spotlight .status.wait { border-color: #e3cfa4; background: #fdf7ea; color: #8a6a1e; }
 .spotlight .title {
   display: block; font-family: 'AppSerif', serif; font-weight: 600;
-  font-size: 30px; line-height: 1.2; color: var(--ink); margin-bottom: 4px;
+  font-size: 38px; line-height: 1.12; color: var(--ink); margin-bottom: 6px;
 }
 .spotlight .title:hover { color: var(--accent); }
 .spotlight .he { font-size: 15px; color: var(--muted); margin-bottom: 10px; }

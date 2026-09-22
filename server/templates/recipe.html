@@ -74,6 +74,7 @@
 </style>
 </head>
 <body>
+{% import "_icons.html" as icons %}
   <a class="back" href="/">← חזרה לספר המתכונים</a>
 
   {% if image %}<div class="hero" style="margin-top:14px"><img src="{{ image }}" alt=""></div>{% endif %}
@@ -143,7 +144,7 @@
           <span id="showLabel">{% if is_selected %}הצג מחדש על המסך{% else %}הצג על המסך{% endif %}</span>
         </button>
       </form>
-      <a class="edit" href="/edit/{{ slug }}" title="עריכה">✏️</a>
+      <a class="edit" href="/edit/{{ slug }}" title="עריכה">{{ icons.pencil() }}</a>
     </div>
   </div>
 <script src="/static/js/scale.js"></script>

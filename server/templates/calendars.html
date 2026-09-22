@@ -31,6 +31,7 @@
 </style>
 </head>
 <body>
+{% import "_icons.html" as icons %}
   <a class="back" href="/settings">← חזרה להגדרות</a>
   <h1 style="margin:12px 0 4px">יומנים</h1>
   <div class="sub muted" style="margin-bottom:22px">
@@ -41,7 +42,7 @@
   {% if error %}<div class="banner bad">{{ error }}</div>{% endif %}
 
   <div class="panel">
-    <h2>📅 היומנים שלי</h2>
+    <h2>{{ icons.calendar() }}היומנים שלי</h2>
     {% if calendars %}
       {% for c in calendars %}
       <div class="cal-row">
@@ -84,7 +85,7 @@
   </div>
 
   <div class="panel">
-    <h2>➕ הוספת יומן</h2>
+    <h2>{{ icons.plus() }}הוספת יומן</h2>
     <div class="hint">
       ב-Google Calendar: הגדרות היומן ← "כתובת סודית בפורמט iCal" ← העתקה.<br>
       הכתובת היא <b>ליומן אחד בלבד</b>, לא לחשבון כולו — כדי להוסיף עוד יומן צריך להעתיק
@@ -104,7 +105,7 @@
   </div>
 
   <div class="panel">
-    <h2>🎨 הגוונים</h2>
+    <h2>הגוונים</h2>
     <div class="hint">כך ייראו הסימונים על המסך, מהכהה לבהיר:</div>
     <div style="display:flex; gap:16px; flex-wrap:wrap; margin-top:10px">
       {% for i in range(max_shades) %}

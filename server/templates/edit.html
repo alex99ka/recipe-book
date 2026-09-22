@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="/static/css/app.css">
 </head>
 <body>
+{% import "_icons.html" as icons %}
   <a class="back" href="/">← חזרה לספר המתכונים</a>
   <h1 style="margin:12px 0 22px">עריכת מתכון</h1>
 
@@ -81,7 +82,7 @@
 
   <form method="post" action="/delete/{{ slug }}"
         onsubmit="return confirm('למחוק את המתכון «{{ name }}»? אי אפשר לבטל.')">
-    <button class="del" type="submit">🗑 מחיקת המתכון</button>
+    <button class="del" type="submit">{{ icons.trash() }}מחיקת המתכון</button>
   </form>
 
 <script>
