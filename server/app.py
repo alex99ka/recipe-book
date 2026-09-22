@@ -1126,8 +1126,42 @@ def _serve_page(battery_mv: Optional[int], step: int, reset: bool) -> Response:
 
 @app.get("/device/load.png")
 def device_load(battery_mv: Optional[int] = None):
-    """KEY1 — load the recipe chosen in the app, from its first page."""
-    return _serve_page(battery_mv, step=0, reset=True)
+    """KEY1 — the recipe chosen in the app if it hasn't been shown yet,
+    otherwise the screensaver.
+
+    Used to be unconditional: every press (re)drew the selected recipe, so
+    pressing it while already reading that exact recipe did nothing useful,
+    and there was no one-press way to get to the screensaver. Now KEY1 is a
+    single button that surfaces new content when the web app has queued any,
+    and otherwise goes to the screensaver — "new recipe waiting" beats
+    "nothing new", the same priority order the explicit idle-screen button
+    already had over an ordinary load.
+    """
+    if db.get_state("force_idle") != "1":
+        selected_at = db.get_state("selected_at")
+        last_loaded_at = db.get_state("last_loaded_at")
+        # Never loaded before -> fresh regardless (first ever press should
+        # show the recipe, not a blank idle screen). Otherwise fresh only if
+        # the recipe was chosen after the last time KEY1 actually loaded one.
+        fresh = not last_loaded_at or (selected_at is not None and last_loaded_at < selected_at)
+        if not fresh:
+            png = _idle_png(battery_mv)
+            if png:
+                db.set_states({"showing": "idle",
+                               "last_press_at": datetime.now(timezone.utc).isoformat()})
+                return Response(content=png, media_type="image/png")
+            # No idle screen available (e.g. weather unreachable and no prior
+            # one cached) -- fall through and show the recipe rather than
+            # leaving the panel with nothing.
+    resp = _serve_page(battery_mv, step=0, reset=True)
+    # `showing` is only ever set to "recipe" on _serve_page's real-pages
+    # branch, never on its preparing/error branches -- so this only marks the
+    # load "consumed" once a recipe actually made it to the panel, and a
+    # repeated press during translation/preparation keeps retrying instead of
+    # silently falling back to the screensaver mid-preparation.
+    if db.get_state("showing") == "recipe":
+        db.set_state("last_loaded_at", datetime.now(timezone.utc).isoformat())
+    return resp
 
 
 @app.get("/device/prev.png")
