@@ -297,6 +297,7 @@ a.fchip.clear { border-color: #e8b4ae; color: #b3261e; }
 }
 .chip.owner { border-color: var(--accent); color: var(--accent); }
 .chip.cat { background: var(--accent-soft); border-color: var(--accent-soft); color: var(--accent); }
+.chip.book { font-style: italic; }
 .badge { font-size: 13.5px; color: var(--accent); font-weight: 700; }
 
 /* ---- buttons ---- */

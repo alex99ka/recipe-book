@@ -401,6 +401,9 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = "",
             ).lower()
             if q.strip().lower() not in haystack:
                 continue
+        # Split off the source-book tag so it renders as its own chip rather
+        # than sitting indistinguishable among arbitrary tags on the card.
+        r_book, plain_tags = mealie_client.split_source_book(tags, SOURCE_BOOKS)
         recipes.append({
             "slug": r["slug"],
             "name": r["name"],
@@ -408,7 +411,8 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = "",
             "image": mealie_client.image_url(r),
             "is_selected": r["slug"] == selected,
             "owner": r_owner,
-            "tags": tags[:4],
+            "source_book": r_book,
+            "tags": plain_tags[:4],
             "categories": cats[:2],
         })
 
@@ -829,6 +833,9 @@ def recipe_detail(request: Request, slug: str):
 
     tr = db.get_translation(slug)
     owner, tags = mealie_client.split_owner(mealie_client.names_of(r, "tags"))
+    # Split off the source-book tag so the page can show "מתוך הספר: X"
+    # distinctly instead of it sitting unremarkably among ordinary tags.
+    source_book, tags = mealie_client.split_source_book(tags, SOURCE_BOOKS)
     if tr:
         title = tr["title_he"]
         ingredients = [x for x in (tr["ingredients_he"] or "").splitlines() if x.strip()]
@@ -849,6 +856,7 @@ def recipe_detail(request: Request, slug: str):
         "servings": servings, "total_time": total_time,
         "owner": owner, "tags": tags,
         "categories": mealie_client.names_of(r, "recipeCategory"),
+        "source_book": source_book,
         "source_url": r.get("orgURL") or "",
         "is_selected": db.get_state("selected_slug") == slug,
     })

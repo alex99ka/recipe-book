@@ -40,6 +40,10 @@ SOURCE_NAMES = {
     "ויאטנם סדנת בישול": "סדנת ויאטנם",
     "Vegan Ramen recipe": "ראמן טבעוני",
     "meat Ramen recipe": "ראמן בשרי",
+    # Imported by hand in-chat (server/do_import.py, not this script), so the
+    # key here is just the PDF's own filename stem for consistency — only the
+    # value matters, since that's what _source_books() reads.
+    "טבעונות בקלות- 100 המתכונים המנצחים של קוקי כיף": "טבעונות בקלות",
 }
 
 

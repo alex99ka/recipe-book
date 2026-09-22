@@ -237,6 +237,14 @@ def split_owner(tags: list[str]) -> tuple[Optional[str], list[str]]:
     return owner, [t for t in tags if t not in OWNERS]
 
 
+def split_source_book(tags: list[str], books: set) -> tuple[Optional[str], list[str]]:
+    """Separate a cookbook-source tag (e.g. "טבעוני וטעים") from ordinary tags,
+    mirroring split_owner, so the source can be shown/filtered distinctly
+    instead of sitting mixed into the generic tag list."""
+    book = next((t for t in tags if t in books), None)
+    return book, [t for t in tags if t not in books]
+
+
 def ingredient_lines(recipe: dict) -> list[str]:
     """Flatten Mealie's structured ingredients to plain display lines."""
     return [ing["display"] for ing in recipe.get("recipeIngredient", []) if ing.get("display")]

@@ -148,9 +148,10 @@
         {% if eyebrow %}<div class="eyebrow">{{ eyebrow }}</div>{% endif %}
         <a class="name" href="/recipe/{{ r.slug }}">{{ r.title_he or r.name }}</a>
         {% if r.title_he and r.name != r.title_he %}<div class="he">{{ r.name }}</div>{% endif %}
-        {% if r.owner or r.categories or r.tags %}
+        {% if r.owner or r.source_book or r.categories or r.tags %}
         <div class="chips">
           {% if r.owner %}<span class="chip owner">{{ r.owner }}</span>{% endif %}
+          {% if r.source_book %}<span class="chip book">{{ r.source_book }}</span>{% endif %}
           {% for c in r.categories %}<span class="chip cat">{{ c }}</span>{% endfor %}
           {% for t in r.tags %}<span class="chip">{{ t }}</span>{% endfor %}
         </div>

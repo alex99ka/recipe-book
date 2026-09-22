@@ -128,9 +128,10 @@
     </div>
   </div>
 
-  {% if source_url %}
+  {% if source_book or source_url %}
   <div class="small" style="margin-top:26px">
-    מקור: <a href="{{ source_url }}" dir="ltr" target="_blank" rel="noopener">{{ source_url }}</a>
+    {% if source_book %}מקור: מתוך הספר <strong>{{ source_book }}</strong>{% if source_url %} · {% endif %}{% endif %}
+    {% if source_url %}{% if not source_book %}מקור: {% endif %}<a href="{{ source_url }}" dir="ltr" target="_blank" rel="noopener">{{ source_url }}</a>{% endif %}
   </div>
   {% endif %}
 
