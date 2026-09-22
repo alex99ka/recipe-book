@@ -1083,6 +1083,7 @@ def _serve_page(battery_mv: Optional[int], step: int, reset: bool) -> Response:
         png = _idle_png(battery_mv)
         if png:
             db.set_states({"force_idle": "", "showing": "idle",
+                           "idle_shown_date": render._local_now().date().isoformat(),
                            "last_press_at": datetime.now(timezone.utc).isoformat()})
             return Response(content=png, media_type="image/png")
 
@@ -1148,6 +1149,7 @@ def device_load(battery_mv: Optional[int] = None):
             png = _idle_png(battery_mv)
             if png:
                 db.set_states({"showing": "idle",
+                               "idle_shown_date": render._local_now().date().isoformat(),
                                "last_press_at": datetime.now(timezone.utc).isoformat()})
                 return Response(content=png, media_type="image/png")
             # No idle screen available (e.g. weather unreachable and no prior
@@ -1212,13 +1214,17 @@ def _idle_png(battery_mv=None) -> Optional[bytes]:
 
 
 def _idle_due() -> bool:
-    """Whether a timer wake should replace what's on the panel with the idle screen.
+    """Whether a timer wake should (re)draw the idle screen.
 
     False means "leave the panel alone": either someone was using it recently,
-    or it is already showing the idle screen and redrawing would cost a refresh
-    to produce the same picture.
+    or it is already showing the idle screen *for today* and redrawing would
+    cost a refresh to produce the same picture. Once the date has actually
+    rolled over, though, the "already idle" screen is now showing a stale
+    day/date — that must still count as due, or a panel nobody touches
+    overnight (idle since before midnight) never gets told to redraw and sits
+    on yesterday until the next button press, possibly days later.
     """
-    state = db.get_states(["last_press_at", "showing"])
+    state = db.get_states(["last_press_at", "showing", "idle_shown_date"])
     last = state["last_press_at"]
     if last:
         try:
@@ -1227,7 +1233,9 @@ def _idle_due() -> bool:
                 return False
         except ValueError:
             pass
-    return state["showing"] != "idle"
+    if state["showing"] != "idle":
+        return True
+    return state["idle_shown_date"] != render._local_now().date().isoformat()
 
 
 OTA_WINDOW_MINUTES = 90
@@ -1338,7 +1346,7 @@ def device_idle(battery_mv: Optional[int] = None):
     png = _idle_png(battery_mv)
     if not png:
         return Response(status_code=204)
-    db.set_states({"showing": "idle"})
+    db.set_states({"showing": "idle", "idle_shown_date": render._local_now().date().isoformat()})
     return Response(content=png, media_type="image/png")
 
 
