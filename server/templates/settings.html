@@ -9,7 +9,9 @@
 </head>
 <body>
 {% import "_icons.html" as icons %}
+{% include "_sidebar.html" %}
   <nav class="nav">
+    <button class="menu-btn" type="button" onclick="openSidebar()" aria-label="ספרי מתכונים">{{ icons.menu() }}</button>
     <a class="wordmark" href="/">ספר המתכונים</a>
     <div class="navlinks">
       <a href="/">מתכונים</a>

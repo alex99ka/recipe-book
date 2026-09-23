@@ -27,6 +27,7 @@ from playwright.sync_api import Error as PlaywrightError
 
 import ai
 import ambient
+import cookbooks
 import db
 import fonts
 import mealie_client
@@ -50,6 +51,10 @@ app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="stat
 # fresh fetch without needing every visitor to hard-refresh by hand.
 _APP_CSS_PATH = BASE_DIR / "static" / "css" / "app.css"
 templates.env.globals["css_version"] = lambda: int(_APP_CSS_PATH.stat().st_mtime)
+# The cookbook list is fixed at deploy time (a new book needs a cover image
+# added by hand anyway), so the sidebar reads it as a template global rather
+# than every route threading it through its own context dict.
+templates.env.globals["COOKBOOKS"] = cookbooks.COOKBOOKS
 
 # Rendered pages, in memory in front of pagecache's copy on disk. Both are keyed
 # by everything that changes the pixels, and both are cleared per-slug whenever
@@ -460,6 +465,77 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = "",
     )
 
 
+@app.get("/cookbook/{slug}", response_class=HTMLResponse)
+def cookbook_detail(request: Request, slug: str):
+    """A single cookbook, cover to table of contents: every recipe it
+    contributed, grouped by category and kept in the book's own order.
+
+    Anything not tagged with a known cookbook (a video import, a URL scrape,
+    a hand-typed recipe) belongs to the virtual "מתכונים מהאינטרנט" book
+    instead of being left off the shelf entirely.
+    """
+    book = cookbooks.BY_SLUG.get(slug)
+    if not book:
+        return RedirectResponse("/", status_code=303)
+    try:
+        items = mealie_client.list_all_recipes()
+    except requests.RequestException as e:
+        return templates.TemplateResponse("cookbook.html", {
+            "request": request, "book": book, "sections": [], "total": 0,
+            "error": f"לא ניתן להתחבר ל-Mealie: {e}",
+        })
+
+    selected = _selected_slug()
+    translations = {t["mealie_slug"]: t for t in db.list_translations()}
+
+    matched = []
+    for r in items:
+        r_owner, tags = mealie_client.split_owner(mealie_client.names_of(r, "tags"))
+        r_book, plain_tags = mealie_client.split_source_book(tags, cookbooks.TAGS)
+        belongs = (r_book == book["tag"]) if book["tag"] else (r_book is None)
+        if belongs:
+            matched.append((r, r_owner, plain_tags))
+
+    # createdAt ascending approximates the book's own page order: every
+    # import path (do_import.py, import_cookbooks.py) creates recipes in the
+    # order it reads them from the PDF, so insertion order tracks page order
+    # even though Mealie has no page-number field of its own to sort by.
+    matched.sort(key=lambda t: t[0].get("createdAt") or "")
+
+    # Grouped by first category, preserving each category's first-appearance
+    # position — which, given the sort above, reconstructs the book's own
+    # section order (breakfasts before mains before desserts, ...) for free.
+    sections: list[dict] = []
+    by_name: dict[str, dict] = {}
+    for r, r_owner, plain_tags in matched:
+        cached = translations.get(r["slug"])
+        cats = mealie_client.names_of(r, "recipeCategory")
+        cat_name = cats[0] if cats else "ללא קטגוריה"
+        section = by_name.get(cat_name)
+        if section is None:
+            section = {"name": cat_name, "anchor": f"cat-{len(sections)}", "recipes": []}
+            by_name[cat_name] = section
+            sections.append(section)
+        section["recipes"].append({
+            "slug": r["slug"],
+            "name": r["name"],
+            "title_he": cached["title_he"] if cached else None,
+            "image": mealie_client.image_url(r),
+            "is_selected": r["slug"] == selected,
+            "owner": r_owner,
+            # Every card on this page already belongs to `book` — repeating
+            # it as a chip on all of them would just be noise.
+            "source_book": None,
+            "tags": plain_tags[:4],
+            "categories": cats[:2],
+        })
+
+    return templates.TemplateResponse("cookbook.html", {
+        "request": request, "book": book, "sections": sections,
+        "total": len(matched), "error": None,
+    })
+
+
 @app.get("/settings", response_class=HTMLResponse)
 def settings_page(request: Request, msg: str = "", err: str = ""):
     """Device management: display style, idle screen, calendars, OTA window.
@@ -482,18 +558,9 @@ def settings_page(request: Request, msg: str = "", err: str = ""):
     )
 
 
-# Source-book tags, so the dropdown can group them apart from ordinary tags.
-# Mirrors import_cookbooks.SOURCE_NAMES; imported lazily so the web app does
-# not pull pypdf into its import path.
-def _source_books() -> set:
-    try:
-        from import_cookbooks import SOURCE_NAMES
-        return set(SOURCE_NAMES.values())
-    except Exception:
-        return set()
-
-
-SOURCE_BOOKS = _source_books()
+# Source-book tags, so the dropdown (and the /cookbook pages) can group them
+# apart from ordinary tags. cookbooks.py is the canonical registry now.
+SOURCE_BOOKS = cookbooks.TAGS
 
 
 def _tag_groups(tags: set, cats: set, books: set) -> list:
