@@ -260,26 +260,27 @@ button .icon, .btn .icon { margin-inline-end: 7px; }
 }
 
 /* ---- cookbook cover hero ----
- * Same full-bleed photo-with-scrim language as the homepage spotlight, but
- * simpler: no status badge or "show on screen" action, since this page is a
- * table of contents, not a single recipe.
+ * Unlike the homepage spotlight (one known photo, cropped to fill a fixed
+ * frame), cover art here comes from whatever a cookbook's own title page
+ * happened to contain — square logos, tall portrait shots, wide food
+ * photography, all mixed. Cropping any of those to fill the banner cut off
+ * the actual subject, so the full image is shown uncropped (object-fit:
+ * contain) against a gradient backdrop that fills the rest of the frame —
+ * the same gradient a cover-less book already used, so a letterboxed photo
+ * and a missing photo read as one consistent look, not two.
+ *
+ * The title sits below the image rather than overlaid on it: a square logo
+ * or a tall portrait photo can fill the whole frame with real content right
+ * where overlaid white text would sit, so there is no crop-independent spot
+ * left to put it that would not risk colliding with the picture itself.
  */
-.book-hero { position: relative; margin-bottom: 24px; height: 34vh; min-height: 220px; }
-.book-hero img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.book-hero .scrim {
-  position: absolute; inset: 0;
-  background: linear-gradient(to top, rgba(20, 15, 12, .78) 0%, rgba(20, 15, 12, .15) 55%, transparent 100%);
-}
-.book-hero.no-cover {
+.book-hero {
+  margin-bottom: 20px; height: 34vh; min-height: 220px;
   background: linear-gradient(155deg, var(--accent) 0%, #8a3d16 100%);
 }
-.book-hero .overlay {
-  position: absolute; inset-inline: 0; bottom: 0; padding: 26px 16px;
-  color: #fff; text-align: center;
-}
-.book-hero .overlay .eyebrow { color: #f0d9c4; }
-.book-hero h1 { color: #fff; font-size: clamp(28px, 4.5vw, 44px); }
-.book-hero .count { color: #f0e3d6; font-size: 14.5px; margin-top: 6px; }
+.book-hero img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.book-hero-title { text-align: center; margin-bottom: 24px; }
+.book-hero-title .count { color: var(--muted); font-size: 14.5px; margin-top: 6px; }
 @media (min-width: 700px) { .book-hero { height: 42vh; } }
 
 /* ---- table of contents ---- */

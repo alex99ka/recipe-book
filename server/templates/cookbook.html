@@ -22,14 +22,13 @@
 
   {% if error %}<div class="banner bad">{{ error }}</div>{% endif %}
 
-  <section class="book-hero bleed {% if not book.cover %}no-cover{% endif %}">
+  <section class="book-hero bleed">
     {% if book.cover %}<img src="{{ book.cover }}" alt="">{% endif %}
-    <div class="scrim"></div>
-    <div class="overlay">
-      <h1>{{ book.title }}</h1>
-      <div class="count">{{ total }} מתכונים</div>
-    </div>
   </section>
+  <div class="book-hero-title">
+    <h1>{{ book.title }}</h1>
+    <div class="count">{{ total }} מתכונים</div>
+  </div>
 
   {% if sections %}
   <div class="panel">
