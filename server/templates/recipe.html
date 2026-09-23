@@ -131,7 +131,14 @@
   {% if source_book or source_url %}
   <div class="small" style="margin-top:26px">
     {% if source_book %}מקור: מתוך הספר <strong>{{ source_book }}</strong>{% if source_url %} · {% endif %}{% endif %}
-    {% if source_url %}{% if not source_book %}מקור: {% endif %}<a href="{{ source_url }}" dir="ltr" target="_blank" rel="noopener">{{ source_url }}</a>{% endif %}
+    {% if source_url %}
+      {% if not source_book %}מקור: {% endif %}
+      {% if source_url.startswith('http://') or source_url.startswith('https://') %}
+      <a href="{{ source_url }}" dir="ltr" target="_blank" rel="noopener">{{ source_url }}</a>
+      {% else %}
+      <span dir="auto">{{ source_url }}</span>
+      {% endif %}
+    {% endif %}
   </div>
   {% endif %}
 

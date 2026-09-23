@@ -77,6 +77,20 @@
       {% endif %}
     </div>
 
+    <div class="panel">
+      <label for="source">מקור</label>
+      <div class="hint">שם ספר, קישור, או כל דבר אחר שמזכיר מאיפה המתכון הגיע</div>
+      <input type="text" id="source" name="source" value="{{ source }}" dir="auto">
+      {% if all_sources %}
+      <div class="chips" style="margin-top:12px">
+        {% for s in all_sources[:16] %}
+        <button type="button" class="chip" style="width:auto;padding:5px 12px;background:var(--surface)"
+                onclick="setValue('source','{{ s }}')">{{ s }}</button>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+
     <button type="submit">שמירה</button>
   </form>
 
@@ -93,6 +107,11 @@
     const parts = el.value.split(',').map(s => s.trim()).filter(Boolean);
     if (!parts.includes(value)) parts.push(value);
     el.value = parts.join(', ');
+  }
+
+  // Source is a single value, not a list — a suggestion replaces it outright.
+  function setValue(id, value) {
+    document.getElementById(id).value = value;
   }
 </script>
 </body>

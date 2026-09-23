@@ -908,9 +908,28 @@ def edit_form(request: Request, slug: str, err: str = "", msg: str = ""):
                      if t["name"] not in mealie_client.OWNERS
                      and t["name"] != mealie_client.DISPLAY_TAG],
         "all_categories": [c["name"] for c in _safe_organizers("categories")],
+        "source": recipe.get("orgURL") or "",
+        "all_sources": _known_sources(),
         "error": err or None,
         "msg": msg or None,
     })
+
+
+def _known_sources() -> list[str]:
+    """Sources already in use across every recipe — the cookbook-name tags
+    (still the source for anything imported in bulk) plus any free-text/URL
+    value someone has already typed into a recipe's source field — so the
+    edit form can suggest picking an existing one instead of retyping it
+    (and, incidentally, so two spellings of the same book don't drift apart).
+    Never fatal: an empty suggestion list just means no suggestions offered.
+    """
+    try:
+        items = mealie_client.list_all_recipes()
+    except requests.RequestException:
+        return sorted(SOURCE_BOOKS)
+    used = {(r.get("orgURL") or "").strip() for r in items}
+    used.discard("")
+    return sorted(SOURCE_BOOKS | used)
 
 
 def _safe_organizers(kind: str) -> list[dict]:
@@ -925,7 +944,7 @@ def _safe_organizers(kind: str) -> list[dict]:
 
 @app.post("/edit/{slug}")
 def edit_save(slug: str, name: str = Form(""), owner: str = Form(""),
-              tags: str = Form(""), categories: str = Form("")):
+              tags: str = Form(""), categories: str = Form(""), source: str = Form("")):
     def split(value: str) -> list[str]:
         # Accept commas or newlines; people type both.
         return [p.strip() for p in value.replace("\n", ",").split(",") if p.strip()]
@@ -938,6 +957,9 @@ def edit_save(slug: str, name: str = Form(""), owner: str = Form(""),
         if owner.strip():
             tag_names.append(owner.strip())
         mealie_client.set_organizers(new_slug, tag_names, split(categories))
+        # A blank value clears it deliberately — same field doubles as "unset
+        # the source" when someone empties it out.
+        mealie_client.set_source_url(new_slug, source.strip())
     except requests.RequestException as e:
         return RedirectResponse(f"/edit/{slug}?err={quote(f'שגיאה בשמירה: {e}')}",
                                 status_code=303)
