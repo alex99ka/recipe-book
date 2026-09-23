@@ -51,7 +51,17 @@ SYSTEM_PROMPT = (
     "just the count — Mealie sends '4.0', so return '4' (or a range like "
     "'4-6'), never '4.0' and never '4 מנות'. For the time return a phrase like "
     "'שעה ו-5 דקות' or '35 דקות'. If either value is missing or empty, return "
-    "an empty string for it rather than inventing a value."
+    "an empty string for it rather than inventing a value.\n\n"
+    "When an ingredient line calls for garlic clove(s) that are crushed, "
+    "minced, chopped, or grated — 'a clove of crushed garlic', 'שן שום "
+    "כתושה', or any paraphrase of that — append a teaspoon equivalent in "
+    "parentheses at the end of the line, at 0.5 teaspoon per clove: 'שן שום "
+    "כתושה (0.5 כפיות שום כתוש)' for one clove, 'שיני שום כתושות (1 כפית שום "
+    "כתוש)' for two. Use the singular 'כפית' only when the amount is exactly "
+    "1; use the plural 'כפיות' for every other amount, including fractions "
+    "like 0.5. Leave a garlic line as-is — no parenthetical — when it names "
+    "garlic powder, a jarred garlic paste, a whole head of garlic, or a "
+    "clove with no stated preparation (just 'a clove of garlic')."
 )
 
 
