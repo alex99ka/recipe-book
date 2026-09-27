@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#faf6f1">
+<title>חיובים</title>
+<link rel="stylesheet" href="/static/css/app.css?v={{ css_version() }}">
+</head>
+<body>
+{% import "_icons.html" as icons %}
+{% include "_sidebar.html" %}
+{% include "_receipt_nav.html" %}
+
+  {% if msg %}<div class="banner ok">{{ msg }}</div>{% endif %}
+  {% if error %}<div class="banner bad">{{ error }}</div>{% endif %}
+
+  <header class="page-head">
+    <h1>חיובים</h1>
+    <a class="btn secondary" href="/receipts/month">סיכום חודשי</a>
+  </header>
+
+  {% if preview %}
+  {# The column guess failed, so the user maps them once against the real grid.
+     The file is uploaded again with the mapping rather than being held in
+     memory between the two requests — a statement is a small file, and a
+     half-finished import parked server-side is the worse trade. #}
+  <div class="panel">
+    <h2>איזו עמודה היא מה?</h2>
+    <p class="small muted">
+      לא זיהיתי את הכותרות בקובץ <strong>{{ preview.filename }}</strong>.
+      אלה 12 השורות הראשונות — בחרי את מספרי העמודות ואת השורה שבה מתחילות
+      הכותרות, וצרפי את אותו קובץ שוב.
+    </p>
+    <div class="gridscroll">
+      <table class="ledger grid-preview">
+        <thead>
+          <tr><th>#</th>{% for i in range(preview.width) %}<th>עמודה {{ i }}</th>{% endfor %}</tr>
+        </thead>
+        <tbody>
+          {% for row in preview.rows %}
+          <tr>
+            <td class="num muted">{{ loop.index0 }}</td>
+            {% for i in range(preview.width) %}
+            <td class="small">{{ row[i] if i < row|length else '' }}</td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <form method="post" action="/receipts/statements/upload/mapped" enctype="multipart/form-data">
+      <div class="field-row">
+        <div>
+          <label>שורת הכותרות (מהטבלה למעלה)</label>
+          <input type="number" name="header_row" value="0" min="0">
+        </div>
+        <div>
+          <label>עמודת תאריך</label>
+          <input type="number" name="date_col" value="0" min="0">
+        </div>
+      </div>
+      <div class="field-row">
+        <div>
+          <label>עמודת סכום</label>
+          <input type="number" name="amount_col" value="2" min="0">
+        </div>
+        <div>
+          <label>עמודת תיאור</label>
+          <input type="number" name="desc_col" value="1" min="0">
+        </div>
+      </div>
+      <label>עמודת זכות / החזר (אם יש — אחרת השאירי -1)</label>
+      <input type="number" name="credit_col" value="-1" min="-1">
+      <label>שם לייבוא</label>
+      <input type="text" name="label" value="{{ preview.label or preview.filename }}">
+      <label>הקובץ, שוב</label>
+      <input type="file" name="file" accept=".csv,.xlsx,.xlsm,.txt" required>
+      <button class="btn" type="submit">ייבוא לפי הבחירה</button>
+    </form>
+  </div>
+  {% endif %}
+
+  <div class="panel">
+    <h2>ייבוא דוח חיובים</h2>
+    <p class="small muted">
+      קובץ CSV או Excel מהבנק או מחברת האשראי. אנסה לזהות את העמודות לבד; אם לא
+      אצליח, אבקש שתבחרי אותן. ייבוא של אותו חודש פעמיים לא יוצר כפילויות — כל
+      חיוב מזוהה לפי תאריך, סכום ותיאור.
+    </p>
+    <form method="post" action="/receipts/statements/upload" enctype="multipart/form-data">
+      <label>הקובץ</label>
+      <input type="file" name="file" accept=".csv,.xlsx,.xlsm,.txt" required>
+      <label>שם לייבוא (אופציונלי)</label>
+      <input type="text" name="label" placeholder="למשל: ויזה ספטמבר">
+      <button class="btn" type="submit">ייבוא</button>
+    </form>
+  </div>
+
+  <div class="panel">
+    <h2>ייבואים קודמים</h2>
+    {% if statements %}
+    <table class="ledger">
+      <thead><tr><th>שם</th><th>קובץ</th><th>חיובים</th><th>יובא</th><th></th></tr></thead>
+      <tbody>
+        {% for s in statements %}
+        <tr>
+          <td>{{ s.label or '—' }}</td>
+          <td class="small muted">{{ s.filename or '—' }}</td>
+          <td class="num">{{ s.line_count }}</td>
+          <td class="num small">{{ s.imported_at.strftime('%Y-%m-%d %H:%M') }}</td>
+          <td>
+            <form method="post" action="/receipts/statements/{{ s.id }}/delete"
+                  onsubmit="return confirm('למחוק את הייבוא הזה? קבלות שמשויכות לחיובים שלו יישארו, בלי שיוך.')">
+              <button class="btn del small" type="submit">מחיקה</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="empty">עוד לא יובאו חיובים. השיוך של קבלה לחיוב הוא אופציונלי — הקבלות עובדות גם בלעדיו.</p>
+    {% endif %}
+  </div>
+</body>
+</html>

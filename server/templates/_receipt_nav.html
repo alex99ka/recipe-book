@@ -1,0 +1,21 @@
+{# The receipts section's nav. Its own partial rather than a copy per page:
+   the recipe templates each carry their own inline nav and the links have
+   drifted between them before, which is exactly what this avoids. #}
+{% import "_icons.html" as icons %}
+<nav class="nav">
+  <button class="menu-btn" type="button" onclick="openSidebar()" aria-label="ספרי מתכונים">{{ icons.menu() }}</button>
+  <a class="wordmark" href="/">ספר המתכונים</a>
+  <div class="navlinks">
+    <a href="/">מתכונים</a>
+    <a href="/receipts" {% if request.url.path == '/receipts' %}class="on"{% endif %}>קבלות</a>
+    <a href="/receipts/month" {% if request.url.path.startswith('/receipts/month') %}class="on"{% endif %}>חודשי</a>
+    <a href="/receipts/warranties" {% if request.url.path == '/receipts/warranties' %}class="on"{% endif %}>אחריות</a>
+    <a href="/receipts/statements/list" {% if request.url.path.startswith('/receipts/statements') %}class="on"{% endif %}>חיובים</a>
+    <a href="/settings">הגדרות</a>
+  </div>
+  {% if battery is not none %}
+  <div class="battery {% if battery <= 20 %}low{% endif %}" title="מצב הסוללה של המסך">
+    <span class="pct">{{ battery }}%</span>{{ icons.battery() }}
+  </div>
+  {% endif %}
+</nav>

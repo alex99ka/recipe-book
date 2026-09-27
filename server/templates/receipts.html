@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#faf6f1">
+<title>קבלות</title>
+<link rel="stylesheet" href="/static/css/app.css?v={{ css_version() }}">
+</head>
+<body>
+{% import "_icons.html" as icons %}
+{% include "_sidebar.html" %}
+{% include "_receipt_nav.html" %}
+
+  {% if msg %}<div class="banner ok">{{ msg }}</div>{% endif %}
+  {% if error %}<div class="banner bad">{{ error }}</div>{% endif %}
+
+  {% if expiring %}
+  <div class="banner wait">
+    <strong>אחריות שמסתיימת:</strong>
+    {% for w in expiring[:4] %}
+      <a href="/receipts/{{ w.id }}">{{ w.vendor or 'ללא ספק' }}</a>
+      {%- if w.days_left is not none %}
+        {%- if w.days_left < 0 %} (הסתיימה){% else %} (עוד {{ w.days_left }} ימים){% endif %}
+      {%- endif %}{% if not loop.last %} · {% endif %}
+    {% endfor %}
+    {% if expiring|length > 4 %} · <a href="/receipts/warranties">ועוד {{ expiring|length - 4 }}</a>{% endif %}
+  </div>
+  {% endif %}
+
+  <header class="page-head">
+    <h1>קבלות</h1>
+    <a class="btn" href="/receipts/new">{{ icons.plus() }}קבלה חדשה</a>
+  </header>
+
+  <form class="filters" method="get" action="/receipts">
+    <input type="search" name="q" value="{{ q }}" placeholder="חיפוש בקבלות — ספק, פריט, כל טקסט בקבלה">
+    <select name="category">
+      <option value="">כל הקטגוריות</option>
+      {% for c in categories %}
+      <option value="{{ c.name }}" {% if category == c.name %}selected{% endif %}>{{ c.name }}</option>
+      {% endfor %}
+    </select>
+    <select name="month">
+      <option value="">כל החודשים</option>
+      {% for m in months %}
+      <option value="{{ m }}" {% if month == m %}selected{% endif %}>{{ m }}</option>
+      {% endfor %}
+    </select>
+    <label class="opt"><input type="checkbox" name="warranty" value="1" {% if warranty %}checked{% endif %}><span>אחריות בלבד</span></label>
+    <label class="opt"><input type="checkbox" name="unpaired" value="1" {% if unpaired %}checked{% endif %}><span>ללא שיוך לחיוב</span></label>
+    <button class="btn" type="submit">סינון</button>
+    {% if q or category or month or warranty or unpaired %}
+    <a class="btn secondary" href="/receipts">ניקוי</a>
+    {% endif %}
+  </form>
+
+  <div class="count">
+    {{ receipts|length }} מתוך {{ all_count }} קבלות
+    {% if total %} · סה"כ <strong>{{ '%.2f'|format(total) }} ₪</strong>{% endif %}
+  </div>
+
+  {% if receipts %}
+  <table class="ledger">
+    <thead>
+      <tr><th>תאריך</th><th>ספק</th><th>קטגוריה</th><th>סכום</th><th>אחריות</th><th>חיוב</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for r in receipts %}
+      <tr>
+        <td class="num">{{ r.purchased_on or '—' }}</td>
+        <td><a href="/receipts/{{ r.id }}">{{ r.vendor or 'ללא ספק' }}</a>
+          {% if r.file_count %}<span class="filecount" title="{{ r.file_count }} קבצים">{{ r.file_count }}×</span>{% endif %}
+        </td>
+        <td>{% if r.category %}<span class="chip cat">{{ r.category }}</span>{% endif %}</td>
+        <td class="num">{% if r.amount is not none %}{{ '%.2f'|format(r.amount) }} ₪{% endif %}</td>
+        <td>
+          {% if r.is_warranty %}
+            <span class="chip warranty">עד {{ r.warranty_until or '—' }}</span>
+          {% endif %}
+        </td>
+        <td class="small muted">{{ r.line_description or '' }}</td>
+        <td><a class="btn secondary small" href="/receipts/{{ r.id }}">פתיחה</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">
+    {% if q or category or month or warranty or unpaired %}
+      לא נמצאו קבלות בסינון הזה.
+    {% else %}
+      עוד אין קבלות. <a href="/receipts/new">להעלות את הראשונה</a> — צילום, PDF או Word.
+    {% endif %}
+  </p>
+  {% endif %}
+</body>
+</html>

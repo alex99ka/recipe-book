@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#faf6f1">
+<title>{{ r.vendor or 'קבלה' }}</title>
+<link rel="stylesheet" href="/static/css/app.css?v={{ css_version() }}">
+</head>
+<body>
+{% import "_icons.html" as icons %}
+{% include "_sidebar.html" %}
+{% include "_receipt_nav.html" %}
+
+  {% if msg %}<div class="banner ok">{{ msg }}</div>{% endif %}
+  {% if error %}<div class="banner bad">{{ error }}</div>{% endif %}
+
+  {% if duplicates %}
+  <div class="banner wait">
+    <strong>ייתכן שהקבלה הזו כבר קיימת:</strong>
+    {% for d in duplicates %}
+      <a href="/receipts/{{ d.id }}">{{ d.vendor or 'ללא ספק' }}
+        {%- if d.amount is not none %} · {{ '%.2f'|format(d.amount) }} ₪{% endif %}
+        {%- if d.purchased_on %} · {{ d.purchased_on }}{% endif %}</a>
+      <span class="small muted">({{ d.reason }})</span>{% if not loop.last %} · {% endif %}
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if r.is_warranty and r.warranty_until %}
+  <div class="banner {% if r.warranty_until < today %}bad{% else %}ok{% endif %}">
+    {% if r.warranty_until < today %}
+      האחריות הסתיימה ב־{{ r.warranty_until }}.
+    {% else %}
+      באחריות עד <strong>{{ r.warranty_until }}</strong>.
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <header class="page-head">
+    <h1>{{ r.vendor or 'קבלה ללא ספק' }}</h1>
+    <a class="btn secondary" href="/receipts">חזרה לקבלות</a>
+  </header>
+
+  <div class="receipt-layout">
+    <div class="panel">
+      <h2>{{ icons.pencil() }}פרטים</h2>
+      <form method="post" action="/receipts/{{ r.id }}">
+        <div class="field-row">
+          <div>
+            <label>ספק / חנות</label>
+            <input type="text" name="vendor" value="{{ r.vendor or '' }}">
+            {% if r.vendor_aliases %}
+            <p class="small muted">נמצא בחיפוש גם כ: {{ r.vendor_aliases.splitlines()|join(', ') }}</p>
+            {% endif %}
+          </div>
+          <div>
+            <label>סכום (₪)</label>
+            <input type="text" name="amount" inputmode="decimal"
+                   value="{{ '%.2f'|format(r.amount) if r.amount is not none else '' }}">
+          </div>
+        </div>
+        <div class="field-row">
+          <div>
+            <label>תאריך הקנייה</label>
+            <input type="date" name="purchased_on" value="{{ r.purchased_on or '' }}">
+          </div>
+          <div>
+            <label>קטגוריה</label>
+            <select name="category">
+              <option value="">ללא קטגוריה</option>
+              {% for c in categories %}
+              <option value="{{ c.name }}" {% if r.category == c.name %}selected{% endif %}>{{ c.name }}</option>
+              {% endfor %}
+              {# A category can be deleted from the list while receipts still
+                 carry it; keep showing it so saving doesn't silently clear it. #}
+              {% if r.category and r.category not in categories|map(attribute='name')|list %}
+              <option value="{{ r.category }}" selected>{{ r.category }} (הוסרה מהרשימה)</option>
+              {% endif %}
+            </select>
+          </div>
+        </div>
+
+        <label class="opt check">
+          <input type="checkbox" name="is_warranty" value="1" id="warrantyBox"
+                 {% if r.is_warranty %}checked{% endif %}
+                 onchange="document.getElementById('warrantyWrap').hidden = !this.checked">
+          <span>יש אחריות על הפריט</span>
+        </label>
+        <div id="warrantyWrap" {% if not r.is_warranty %}hidden{% endif %}>
+          <label>בתוקף עד</label>
+          <input type="date" name="warranty_until" value="{{ r.warranty_until or '' }}">
+          <p class="small muted">ריק = {{ default_months }} חודשים מתאריך הקנייה.</p>
+        </div>
+
+        <label>הערות</label>
+        <textarea name="notes" rows="3">{{ r.notes or '' }}</textarea>
+
+        <div class="actions">
+          <button class="btn" type="submit">שמירה</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="panel">
+      <h2>קבצים</h2>
+      {% if r.files %}
+      <div class="filelist">
+        {% for f in r.files %}
+        <div class="fileitem">
+          {% if f.media_type.startswith('image/') %}
+          <a href="/receipts/file/{{ f.id }}" target="_blank">
+            <img class="thumb" src="/receipts/file/{{ f.id }}" alt="{{ f.filename }}">
+          </a>
+          {% else %}
+          <a class="thumb thumb-doc" href="/receipts/file/{{ f.id }}" target="_blank">
+            {{ f.filename.rsplit('.', 1)[-1]|upper }}
+          </a>
+          {% endif %}
+          <div class="filemeta">
+            <a href="/receipts/file/{{ f.id }}" target="_blank">{{ f.filename }}</a>
+            <span class="small muted">{{ (f.size_bytes / 1024)|round|int }} KB</span>
+            <div class="filebtns">
+              <a class="btn secondary small" href="/receipts/file/{{ f.id }}?download=1">הורדה</a>
+              <form method="post" action="/receipts/files/{{ f.id }}/delete"
+                    onsubmit="return confirm('למחוק את הקובץ הזה?')">
+                <input type="hidden" name="receipt_id" value="{{ r.id }}">
+                <button class="btn del small" type="submit">מחיקה</button>
+              </form>
+            </div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="empty">אין קבצים מצורפים.</p>
+      {% endif %}
+
+      <form method="post" action="/receipts/{{ r.id }}/files" enctype="multipart/form-data">
+        <label>הוספת קובץ</label>
+        <input type="file" name="files" multiple accept=".pdf,.docx,image/*">
+        <button class="btn" type="submit">צירוף</button>
+      </form>
+
+      {% if r.files %}
+      <form method="post" action="/receipts/{{ r.id }}/reread" class="reread">
+        <button class="btn secondary" type="submit">{{ icons.refresh() }}קריאה מחדש של הקבצים</button>
+        <span class="small muted">ימלא מחדש את כל השדות לפי מה שכתוב בקבצים.</span>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>שיוך לחיוב בכרטיס / בבנק</h2>
+    {% if r.statement_line_id %}
+    <p>
+      משויך ל: <strong>{{ r.line_description or 'חיוב' }}</strong>
+      {% if r.line_charged_on %} · {{ r.line_charged_on }}{% endif %}
+      {% if r.line_amount is not none %} · {{ '%.2f'|format(r.line_amount) }} ₪{% endif %}
+    </p>
+    <form method="post" action="/receipts/{{ r.id }}/pair">
+      <input type="hidden" name="statement_line_id" value="">
+      <button class="btn secondary" type="submit">ביטול השיוך</button>
+    </form>
+    {% elif suggestions %}
+    <p class="small muted">
+      השיוך אופציונלי. ההצעות מסודרות לפי קרבה בסכום ובתאריך — שם בית העסק בחיוב
+      הוא שם החיוב של העסק ולא תמיד דומה לשם על הקבלה, לכן ההחלטה שלך.
+    </p>
+    <form method="post" action="/receipts/{{ r.id }}/pair">
+      <div class="matchlist">
+        {% for s in suggestions %}
+        <label class="matchopt">
+          <input type="radio" name="statement_line_id" value="{{ s.id }}">
+          <span>
+            <strong>{{ '%.2f'|format(s.amount) if s.amount is not none else '—' }} ₪</strong>
+            · {{ s.charged_on or '—' }} · {{ s.description or 'ללא תיאור' }}
+            {% if s.amount_gap is not none and s.amount_gap == 0 %}
+            <span class="chip">סכום זהה</span>
+            {% endif %}
+          </span>
+        </label>
+        {% endfor %}
+      </div>
+      <button class="btn" type="submit">שיוך</button>
+    </form>
+    {% else %}
+    <p class="empty">
+      אין חיובים מיובאים להתאמה.
+      <a href="/receipts/statements/list">לייבא דוח חיובים</a> כדי לשייך קבלות לחיובים.
+    </p>
+    {% endif %}
+  </div>
+
+  {% if r.extracted_text %}
+  <details class="panel">
+    <summary>הטקסט שנקרא מהקבלה ({{ r.extracted_text|length }} תווים) — עליו מתבצע החיפוש</summary>
+    <pre class="rawtext">{{ r.extracted_text }}</pre>
+  </details>
+  {% endif %}
+
+  <form method="post" action="/receipts/{{ r.id }}/delete" class="danger-zone"
+        onsubmit="return confirm('למחוק את הקבלה וכל הקבצים שלה? אין דרך לשחזר.')">
+    <button class="btn del" type="submit">{{ icons.trash() }}מחיקת הקבלה</button>
+  </form>
+</body>
+</html>

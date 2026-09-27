@@ -491,3 +491,140 @@ button[disabled] { opacity: .75; cursor: progress; }
 .swatch.s2 { background: #8f8f8f; }
 .swatch.s3 { background: #d2d2d2; }
 .swatch.s4 { background: #fff; box-shadow: inset 0 0 0 2px #000; }
+
+/* ---- receipts (קבלות) ----
+ * A separate section of the app that reuses the recipe styling rather than
+ * bringing its own: same ground, same accent, same pill controls. Only the
+ * genuinely new shapes are defined here — a ledger table, a file strip and the
+ * pairing rows — plus the form controls the recipe pages never needed
+ * (date, file and number inputs).
+ */
+.page-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 14px; margin: 26px 0 16px; flex-wrap: wrap;
+}
+.page-head h1 { margin: 0; }
+/* Buttons are full-width by default, which is right inside a form and wrong
+   next to a heading or in a table cell. */
+.page-head .btn, .filebtns .btn, .filebtns button, .ledger .btn,
+.ledger button, .pairrow button, .reread button, .btn.small, button.small {
+  width: auto; display: inline-flex; align-items: center; justify-content: center;
+}
+.btn.small, button.small { font-size: 14px; padding: 9px 14px; }
+
+/* Date, file and number inputs were never used by the recipe pages, so they
+   would otherwise render as unstyled browser defaults beside styled ones. */
+input[type=date], input[type=file], input[type=number] {
+  width: 100%; padding: 12px 16px; font-size: 16px; font-family: inherit;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); color: var(--ink);
+}
+input[type=file] { padding: 11px 14px; }
+/* The global textarea floor of 190px is meant for recipe steps; a two-line
+   notes field should not be a wall. */
+textarea[rows="2"], textarea[rows="3"] { min-height: 0; }
+
+.field-row { display: grid; grid-template-columns: 1fr; gap: 0 16px; }
+@media (min-width: 620px) { .field-row { grid-template-columns: 1fr 1fr; } }
+
+.opt.check { display: flex; align-items: center; gap: 9px; margin: 16px 0 6px; }
+.opt.check input { width: auto; }
+
+/* ---- ledger tables ---- */
+.ledger {
+  width: 100%; border-collapse: collapse; font-size: 15px; margin-top: 6px;
+}
+.ledger th, .ledger td {
+  text-align: right; padding: 11px 10px; border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+.ledger thead th {
+  font-family: 'AppHeading', sans-serif; font-weight: 600; font-size: 13.5px;
+  color: var(--muted); border-bottom-width: 2px; white-space: nowrap;
+}
+.ledger tfoot th {
+  font-family: 'AppHeading', sans-serif; border-top: 2px solid var(--line);
+  border-bottom: 0; font-size: 15px;
+}
+.ledger tbody tr:hover { background: #fbf8f4; }
+.ledger tr.expired td { opacity: .62; }
+.ledger .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ledger a { text-decoration: none; font-weight: 600; }
+/* A wide table on a phone scrolls rather than crushing its columns. */
+@media (max-width: 720px) {
+  .ledger { display: block; overflow-x: auto; white-space: nowrap; }
+}
+
+.filecount {
+  font-size: 12px; color: var(--muted); margin-inline-start: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.chip.warranty { border-color: #c3d4e6; background: #eff4fa; color: #2c4a68; }
+
+/* A share-of-month bar. Inline-block with a width set per row, so it needs no
+   wrapper element and no JavaScript. */
+.bar {
+  display: inline-block; height: 8px; border-radius: 999px;
+  background: var(--accent-soft); min-width: 2px;
+  vertical-align: middle; margin-inline-end: 8px;
+}
+
+/* ---- the receipt page ---- */
+.receipt-layout { display: grid; grid-template-columns: 1fr; gap: 18px; }
+@media (min-width: 900px) {
+  .receipt-layout { grid-template-columns: 3fr 2fr; align-items: start; }
+}
+
+.filelist { display: flex; flex-direction: column; gap: 14px; margin-bottom: 18px; }
+.fileitem { display: flex; gap: 14px; align-items: flex-start; }
+.thumb {
+  width: 92px; height: 92px; object-fit: cover; flex: 0 0 auto;
+  border: 1px solid var(--line); background: var(--surface);
+  border-radius: var(--radius-img);
+}
+.thumb-doc {
+  display: flex; align-items: center; justify-content: center;
+  font-family: 'AppHeading', sans-serif; font-weight: 700; font-size: 15px;
+  color: var(--muted); text-decoration: none; letter-spacing: .04em;
+}
+.filemeta { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.filemeta > a { word-break: break-all; }
+.filebtns { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.filebtns form { margin: 0; }
+.reread {
+  display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+  margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line);
+}
+
+.matchlist { display: flex; flex-direction: column; gap: 10px; margin: 14px 0; }
+.matchopt {
+  display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); cursor: pointer; font-size: 15px;
+}
+.matchopt:hover { border-color: var(--accent); }
+.matchopt input { width: auto; margin-top: 3px; flex: 0 0 auto; }
+
+.pairlist { display: flex; flex-direction: column; gap: 12px; margin: 12px 0 22px; }
+.pairrow {
+  display: grid; gap: 10px; align-items: center; padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); margin: 0;
+}
+@media (min-width: 760px) {
+  .pairrow { grid-template-columns: minmax(180px, 1fr) 2fr auto; }
+}
+.pairwho { display: flex; flex-direction: column; gap: 3px; }
+.pairwho a { text-decoration: none; }
+
+.rawtext {
+  white-space: pre-wrap; word-break: break-word; font-size: 13px;
+  line-height: 1.55; max-height: 380px; overflow-y: auto; margin: 12px 0 0;
+  color: var(--muted); font-family: ui-monospace, monospace;
+}
+.danger-zone { margin-top: 26px; }
+
+/* The column-mapping grid can be arbitrarily wide; let it scroll on its own
+   rather than stretching the page. */
+.gridscroll { overflow-x: auto; margin-bottom: 18px; }
+.grid-preview td, .grid-preview th { white-space: nowrap; max-width: 220px; overflow: hidden; }

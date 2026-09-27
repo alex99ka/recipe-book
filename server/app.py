@@ -32,7 +32,10 @@ import db
 import fonts
 import mealie_client
 import pagecache
+import receipt_text
+import receipts
 import render
+import statements
 import stock_photos
 import video
 
@@ -76,6 +79,10 @@ def _clear_cache(slug: str):
 @app.on_event("startup")
 def startup():
     db.init_db()
+    # Idempotent, and cheap enough to do on every boot: it means a fresh
+    # database comes up with the receipt categories already populated instead
+    # of an empty dropdown on the first upload.
+    receipts.seed_categories()
     threading.Thread(target=_prerender_all, daemon=True).start()
 
 
@@ -649,13 +656,15 @@ async def add_recipe(
     text: str = Form(""),
     owner_choice: str = Form(""),
     pdf: Optional[UploadFile] = File(None),
+    source_photo: Optional[UploadFile] = File(None),
     photo: Optional[UploadFile] = File(None),
 ):
-    """One entry point for all three input styles: a link, pasted text, or a PDF.
+    """One entry point for all input styles: a link, pasted text, a PDF, or a
+    photo of a recipe (handwritten or printed).
 
     A URL goes through Mealie's own scraper (it handles the common recipe sites
-    well). Text and PDFs go through Claude to become structured recipes, since
-    neither has any reliable structure to parse mechanically.
+    well). Everything else goes through Claude to become a structured recipe,
+    since none of it has reliable structure to parse mechanically.
     """
     raw = text
     try:
@@ -692,13 +701,19 @@ async def add_recipe(
                     return RedirectResponse(
                         f"/add?err={quote('לא הצלחתי לקרוא מתכון מהקישור הזה. נסי להעתיק את הטקסט של המתכון ולהדביק אותו בשדה הטקסט.')}",
                         status_code=303)
+        elif source_photo is not None and source_photo.filename:
+            slug = _create_from_image(await source_photo.read(),
+                                      source_photo.content_type or "image/jpeg")
+            if not slug:
+                return RedirectResponse(
+                    f"/add?err={quote('לא הצלחתי לזהות מתכון בתמונה')}", status_code=303)
         else:
             if pdf is not None and pdf.filename:
                 data = await pdf.read()
                 raw = _pdf_text(data)
             if not raw.strip():
                 return RedirectResponse(
-                    f"/add?err={quote('לא הוזן מתכון. הדביקי טקסט, קישור או קובץ PDF')}",
+                    f"/add?err={quote('לא הוזן מתכון. הדביקי טקסט, קישור, קובץ PDF או תמונה')}",
                     status_code=303)
             slug = _create_from_text(raw)
             if not slug:
@@ -1164,7 +1179,15 @@ def _autotag(slug: str, owner: str = ""):
 
 def _create_from_text(raw: str) -> Optional[str]:
     """Parse free text into a recipe and store it in Mealie. None if it isn't one."""
-    parsed = ai.parse_recipe(raw)
+    return _store_parsed(ai.parse_recipe(raw))
+
+
+def _create_from_image(data: bytes, content_type: str) -> Optional[str]:
+    """Parse a photo (handwritten or printed) into a recipe and store it in Mealie."""
+    return _store_parsed(ai.parse_recipe_image(data, content_type))
+
+
+def _store_parsed(parsed) -> Optional[str]:
     if not parsed.title or not parsed.ingredients:
         return None
     slug = mealie_client.create_recipe(parsed.title)
@@ -1516,3 +1539,502 @@ def device_battery(battery_mv: int):
         "last_seen_at": datetime.now(timezone.utc).isoformat(),
     })
     return Response(status_code=204)
+
+
+# ---------- Receipts (קבלות) — household expenses, warranties, statement pairing ----------
+#
+# A sibling of the recipe app rather than part of it: it shares this container,
+# this database and the stylesheet, and nothing else. Kept in app.py with the
+# rest of the routes so there is still one place to read the URL map, with the
+# actual work in receipts.py / statements.py / receipt_text.py.
+
+# A phone photo of a receipt is 2-6MB; 20 leaves room for a multi-page PDF scan
+# without letting a stray video become a database row.
+RECEIPT_MAX_BYTES = 20 * 1024 * 1024
+
+
+def _receipt_ctx(request: Request, **extra) -> dict:
+    return {"request": request,
+            "battery": battery_percent(db.get_state("last_battery_mv")),
+            "categories": receipts.list_categories(),
+            # The container runs UTC, so "today" has to come from the same
+            # single answer the panel renderer uses, or a warranty looks expired
+            # for the last two hours of every Israeli day.
+            "today": render._local_now().date(), **extra}
+
+
+def _fill_from_file(receipt_id: int, blobs: list[tuple], typed: dict) -> str:
+    """Read the uploaded files and fill in whatever the user left blank.
+
+    Returns a short Hebrew note for the banner. Never raises: the file is the
+    irreplaceable part of a receipt and it is already saved by the time this
+    runs, so a model failure downgrades to "fill it in yourself" rather than
+    losing the upload.
+    """
+    texts, updates = [], {}
+    category_names = [c["name"] for c in receipts.list_categories()]
+    read_by_model = False
+    for filename, media_type, data in blobs:
+        try:
+            text, image = receipt_text.extract(filename, media_type, data)
+        except Exception:
+            continue
+        if text.strip():
+            texts.append(text)
+        if not image:
+            continue
+        try:
+            parsed = ai.parse_receipt(text=text, image=image,
+                                      categories=category_names)
+        except Exception:
+            continue
+        read_by_model = True
+        texts.append(parsed.text)
+        updates.setdefault("vendor_aliases", "\n".join(parsed.vendor_aliases))
+        updates.setdefault("vendor", parsed.vendor)
+        updates.setdefault("amount", parsed.amount)
+        updates.setdefault("purchased_on", parsed.purchased_on)
+        updates.setdefault("category", parsed.category)
+        if parsed.is_warranty:
+            updates.setdefault("is_warranty", True)
+            updates.setdefault("warranty_months", parsed.warranty_months)
+    # A PDF or DOCX that carried its own text still needs the fields read out of
+    # it — cheaper than the image path, because the model gets text, not pixels.
+    if texts and not read_by_model:
+        try:
+            parsed = ai.parse_receipt(text="\n".join(texts),
+                                      categories=category_names)
+            updates.setdefault("vendor_aliases", "\n".join(parsed.vendor_aliases))
+            updates.setdefault("vendor", parsed.vendor)
+            updates.setdefault("amount", parsed.amount)
+            updates.setdefault("purchased_on", parsed.purchased_on)
+            updates.setdefault("category", parsed.category)
+            if parsed.is_warranty:
+                updates.setdefault("is_warranty", True)
+                updates.setdefault("warranty_months", parsed.warranty_months)
+        except Exception:
+            pass
+
+    # Only ever fill a blank. Something the user typed themselves outranks
+    # anything read off the paper.
+    fields = {}
+    for key in ("vendor", "amount", "purchased_on", "category"):
+        if not str(typed.get(key) or "").strip() and str(updates.get(key) or "").strip():
+            fields[key] = updates[key]
+    if not typed.get("is_warranty") and updates.get("is_warranty"):
+        fields["is_warranty"] = True
+    # Only when the vendor came from the model too — aliases for a name the
+    # user did not keep would be aliases of the wrong shop. A hand-typed
+    # vendor gets its aliases from _ensure_vendor_aliases instead.
+    if "vendor" in fields and updates.get("vendor_aliases"):
+        fields["vendor_aliases"] = updates["vendor_aliases"]
+    if texts:
+        fields["extracted_text"] = "\n".join(t for t in texts if t.strip())[:200_000]
+
+    # The warranty clock runs from the purchase, so this has to happen after the
+    # date is known — whether it was typed or just read off the receipt.
+    warranty = typed.get("is_warranty") or fields.get("is_warranty")
+    if warranty and not str(typed.get("warranty_until") or "").strip():
+        bought = receipts.parse_date(fields.get("purchased_on")
+                                     or typed.get("purchased_on"))
+        months = updates.get("warranty_months") or receipts.DEFAULT_WARRANTY_MONTHS
+        until = receipts.default_warranty_until(bought, int(months) or 12)
+        if until:
+            fields["warranty_until"] = until
+
+    if fields:
+        receipts.update_receipt(receipt_id, **fields)
+    if not blobs:
+        return ""
+    if fields:
+        return "קראתי את הקובץ ומילאתי את מה שהיה חסר — כדאי לבדוק שהסכום והתאריך נכונים."
+    return "הקובץ נשמר, אבל לא הצלחתי לקרוא ממנו פרטים — אפשר למלא ידנית."
+
+
+_alias_working: set[int] = set()
+_alias_lock = threading.Lock()
+
+
+def _ensure_vendor_aliases(receipt_id: int):
+    """Fill in the vendor's other-language name, if it has none yet.
+
+    Search is literal, so a receipt printed "IKEA" is invisible to someone
+    typing "איקאה" — and the charge on the statement says "איקאה נתניה". The
+    aliases usually arrive with the rest of the parse; this covers the vendor
+    typed by hand and the vendor renamed afterwards. Silent and best-effort:
+    no alias just means search keeps working the way it did.
+    """
+    with _alias_lock:
+        if receipt_id in _alias_working:
+            return
+        _alias_working.add(receipt_id)
+    try:
+        row = receipts.get_receipt(receipt_id)
+        if not row or not (row.get("vendor") or "").strip():
+            return
+        if (row.get("vendor_aliases") or "").strip():
+            return
+        found = ai.vendor_aliases(row["vendor"])
+        if found:
+            receipts.update_receipt(receipt_id, vendor_aliases="\n".join(found))
+    except Exception:
+        pass
+    finally:
+        with _alias_lock:
+            _alias_working.discard(receipt_id)
+
+
+@app.get("/receipts", response_class=HTMLResponse)
+def receipts_index(request: Request, q: str = "", category: str = "",
+                   month: str = "", warranty: str = "", unpaired: str = "",
+                   msg: str = "", err: str = ""):
+    """The receipt list: search, filter, and a link into each one."""
+    rows = receipts.search_receipts(q=q, category=category, month=month,
+                                    warranty_only=bool(warranty),
+                                    unpaired_only=bool(unpaired))
+    total = sum(r["amount"] or 0 for r in rows)
+    return templates.TemplateResponse("receipts.html", _receipt_ctx(
+        request, receipts=rows, q=q, category=category, month=month,
+        warranty=warranty, unpaired=unpaired, total=total,
+        months=receipts.months_with_receipts(), all_count=receipts.count_receipts(),
+        expiring=receipts.warranty_expiring(60), msg=msg or None, error=err or None))
+
+
+@app.get("/receipts/new", response_class=HTMLResponse)
+def receipt_new(request: Request, msg: str = "", err: str = ""):
+    return templates.TemplateResponse("receipt_new.html", _receipt_ctx(
+        request, today=render._local_now().date().isoformat(),
+        msg=msg or None, error=err or None))
+
+
+@app.post("/receipts/new")
+async def receipt_create(
+    files: list[UploadFile] = File(default=[]),
+    vendor: str = Form(""), category: str = Form(""), amount: str = Form(""),
+    purchased_on: str = Form(""), is_warranty: str = Form(""),
+    warranty_until: str = Form(""), notes: str = Form(""),
+):
+    """Save an upload, then read it.
+
+    The receipt row and its files are written first and the reading happens
+    after, deliberately: if Claude or the extraction fails, the household still
+    has the document, which is the part that cannot be recreated.
+    """
+    blobs = []
+    for upload in files or []:
+        if not upload or not upload.filename:
+            continue
+        data = await upload.read()
+        if not data:
+            continue
+        if len(data) > RECEIPT_MAX_BYTES:
+            return RedirectResponse(
+                f"/receipts/new?err={quote(f'הקובץ {upload.filename} גדול מדי (מעל 20MB)')}",
+                status_code=303)
+        blobs.append((upload.filename,
+                      receipt_text.media_type_for(upload.filename, upload.content_type),
+                      data))
+
+    typed = {"vendor": vendor, "category": category, "amount": amount,
+             "purchased_on": purchased_on, "is_warranty": bool(is_warranty),
+             "warranty_until": warranty_until}
+    if not blobs and not vendor.strip() and not amount.strip():
+        return RedirectResponse(
+            f"/receipts/new?err={quote('צריך לצרף קובץ, או למלא לפחות ספק וסכום')}",
+            status_code=303)
+
+    receipt_id = receipts.create_receipt(
+        vendor=vendor, category=category, amount=amount,
+        purchased_on=purchased_on, is_warranty=bool(is_warranty),
+        warranty_until=warranty_until, notes=notes)
+    for filename, media_type, data in blobs:
+        receipts.add_file(receipt_id, filename, media_type, data)
+
+    note = _fill_from_file(receipt_id, blobs, typed)
+    # In the background: the page should not wait on a search convenience, and
+    # this is a no-op whenever the parse already supplied aliases.
+    threading.Thread(target=_ensure_vendor_aliases, args=(receipt_id,),
+                     daemon=True).start()
+    return RedirectResponse(f"/receipts/{receipt_id}?msg={quote(note or 'הקבלה נשמרה')}",
+                            status_code=303)
+
+
+@app.get("/receipts/month", response_class=HTMLResponse)
+def receipts_month(request: Request, m: str = "", msg: str = "", err: str = ""):
+    """The once-a-month pass: totals per category, and the pairing work.
+
+    Both directions are shown, because they are different problems. A receipt
+    with no charge behind it is usually one you paid in cash; a charge with no
+    receipt is either a receipt not yet uploaded or a line worth questioning.
+    """
+    months = receipts.months_with_receipts()
+    month = m or (months[0] if months else render._local_now().strftime("%Y-%m"))
+    unpaired = receipts.search_receipts(month=month, unpaired_only=True)
+    return templates.TemplateResponse("receipts_month.html", _receipt_ctx(
+        request, month=month, months=months,
+        totals=receipts.monthly_totals(month),
+        summary=statements.month_summary(month),
+        unpaired_receipts=[{**r, "suggestions": receipts.suggest_matches(r)}
+                           for r in unpaired],
+        unpaired_lines=receipts.unpaired_lines(month),
+        msg=msg or None, error=err or None))
+
+
+@app.get("/receipts/month/export.csv")
+def receipts_export(m: str = ""):
+    """The month as a CSV, for anything this app is the wrong tool for.
+
+    Written with a BOM: without one, Excel opens a UTF-8 CSV as Windows-1252
+    and every Hebrew vendor name becomes mojibake.
+    """
+    month = m or render._local_now().strftime("%Y-%m")
+    rows = receipts.search_receipts(month=month)
+    out = ["﻿תאריך,ספק,קטגוריה,סכום,אחריות,בתוקף עד,חיוב מותאם,הערות"]
+    for r in rows:
+        cells = [
+            r["purchased_on"].isoformat() if r["purchased_on"] else "",
+            r["vendor"] or "", r["category"] or "",
+            str(r["amount"] if r["amount"] is not None else ""),
+            "כן" if r["is_warranty"] else "",
+            r["warranty_until"].isoformat() if r["warranty_until"] else "",
+            r["line_description"] or "", (r["notes"] or "").replace("\n", " "),
+        ]
+        out.append(",".join('"' + c.replace('"', '""') + '"' for c in cells))
+    return Response("\n".join(out), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition":
+                             f'attachment; filename="receipts-{month}.csv"'})
+
+
+@app.get("/receipts/warranties", response_class=HTMLResponse)
+def receipts_warranties(request: Request, msg: str = "", err: str = ""):
+    """Everything still under warranty — the list you want when something breaks."""
+    return templates.TemplateResponse("receipts_warranties.html", _receipt_ctx(
+        request, active=receipts.warranty_active(),
+        expiring=receipts.warranty_expiring(60), msg=msg or None, error=err or None))
+
+
+@app.get("/receipts/file/{file_id}")
+def receipt_file(file_id: int, download: str = ""):
+    """Serve a stored file. Inline by default so a photo or PDF opens in the
+    browser instead of landing in the downloads folder."""
+    row = receipts.get_file(file_id)
+    if not row:
+        return Response(status_code=404)
+    disposition = "attachment" if download else "inline"
+    return Response(bytes(row["data"]), media_type=row["media_type"] or "application/octet-stream",
+                    headers={"Content-Disposition":
+                             f'{disposition}; filename="{row["filename"] or file_id}"',
+                             "Cache-Control": "private, max-age=86400"})
+
+
+@app.get("/receipts/{receipt_id}", response_class=HTMLResponse)
+def receipt_detail(request: Request, receipt_id: int, msg: str = "", err: str = ""):
+    row = receipts.get_receipt(receipt_id)
+    if not row:
+        return RedirectResponse(f"/receipts?err={quote('הקבלה לא נמצאה')}", status_code=303)
+    dupes = receipts.find_duplicates(vendor=row["vendor"] or "", amount=row["amount"],
+                                     purchased_on=row["purchased_on"],
+                                     exclude_id=receipt_id)
+    return templates.TemplateResponse("receipt.html", _receipt_ctx(
+        request, r=row, duplicates=dupes,
+        suggestions=receipts.suggest_matches(row) if not row["statement_line_id"] else [],
+        default_months=receipts.DEFAULT_WARRANTY_MONTHS,
+        msg=msg or None, error=err or None))
+
+
+@app.post("/receipts/{receipt_id}")
+def receipt_save(receipt_id: int, vendor: str = Form(""), category: str = Form(""),
+                 amount: str = Form(""), purchased_on: str = Form(""),
+                 is_warranty: str = Form(""), warranty_until: str = Form(""),
+                 notes: str = Form("")):
+    warranty = bool(is_warranty)
+    until = warranty_until
+    # Ticking the box without giving a date fills in the default rather than
+    # leaving a warranty with no expiry, which is the one thing the field is for.
+    if warranty and not until.strip():
+        computed = receipts.default_warranty_until(receipts.parse_date(purchased_on))
+        until = computed.isoformat() if computed else ""
+    # A renamed vendor makes the stored aliases aliases of a different shop, so
+    # they are cleared and fetched again rather than left to mismatch quietly.
+    existing = receipts.get_receipt(receipt_id)
+    renamed = existing and (existing.get("vendor") or "") != vendor
+    receipts.update_receipt(receipt_id, vendor=vendor, category=category,
+                            amount=amount, purchased_on=purchased_on,
+                            is_warranty=warranty, warranty_until=until,
+                            notes=notes,
+                            **({"vendor_aliases": ""} if renamed else {}))
+    if renamed and vendor.strip():
+        threading.Thread(target=_ensure_vendor_aliases, args=(receipt_id,),
+                         daemon=True).start()
+    return RedirectResponse(f"/receipts/{receipt_id}?msg={quote('נשמר')}", status_code=303)
+
+
+@app.post("/receipts/{receipt_id}/files")
+async def receipt_add_files(receipt_id: int, files: list[UploadFile] = File(default=[])):
+    """Attach more files to an existing receipt — the invoice, the warranty card
+    and a photo of the product are one purchase, not three records."""
+    added = 0
+    for upload in files or []:
+        if not upload or not upload.filename:
+            continue
+        data = await upload.read()
+        if not data or len(data) > RECEIPT_MAX_BYTES:
+            continue
+        receipts.add_file(receipt_id, upload.filename,
+                          receipt_text.media_type_for(upload.filename, upload.content_type),
+                          data)
+        added += 1
+    return RedirectResponse(
+        f"/receipts/{receipt_id}?msg={quote(f'נוספו {added} קבצים' if added else 'לא נוסף קובץ')}",
+        status_code=303)
+
+
+@app.post("/receipts/{receipt_id}/reread")
+async def receipt_reread(receipt_id: int):
+    """Read the attached files again, on demand.
+
+    Worth having as a button: the first read happens before anyone has looked at
+    the result, and a receipt photographed badly is often worth one more try
+    after a better photo is attached.
+    """
+    row = receipts.get_receipt(receipt_id)
+    if not row:
+        return RedirectResponse(f"/receipts?err={quote('הקבלה לא נמצאה')}", status_code=303)
+    blobs = []
+    for f in row["files"]:
+        stored = receipts.get_file(f["id"])
+        if stored:
+            blobs.append((stored["filename"], stored["media_type"], bytes(stored["data"])))
+    # Everything blank, so the re-read is allowed to fill every field rather
+    # than only the ones that happen to be empty now.
+    note = _fill_from_file(receipt_id, blobs, {})
+    return RedirectResponse(f"/receipts/{receipt_id}?msg={quote(note or 'אין קבצים לקריאה')}",
+                            status_code=303)
+
+
+@app.post("/receipts/files/{file_id}/delete")
+def receipt_file_delete(file_id: int, receipt_id: int = Form(...)):
+    receipts.delete_file(file_id)
+    return RedirectResponse(f"/receipts/{receipt_id}?msg={quote('הקובץ נמחק')}",
+                            status_code=303)
+
+
+@app.post("/receipts/{receipt_id}/delete")
+def receipt_delete(receipt_id: int):
+    receipts.delete_receipt(receipt_id)
+    return RedirectResponse(f"/receipts?msg={quote('הקבלה נמחקה')}", status_code=303)
+
+
+@app.post("/receipts/{receipt_id}/pair")
+def receipt_pair(receipt_id: int, statement_line_id: str = Form("")):
+    """Attach this receipt to a statement line, or detach it when sent blank."""
+    line_id = int(statement_line_id) if statement_line_id.strip().isdigit() else None
+    receipts.pair(receipt_id, line_id)
+    return RedirectResponse(
+        f"/receipts/{receipt_id}?msg={quote('שויך לחיוב' if line_id else 'השיוך בוטל')}",
+        status_code=303)
+
+
+@app.post("/receipts/categories/add")
+def receipt_category_add(name: str = Form(""), back: str = Form("/receipts/new")):
+    ok = receipts.add_category(name)
+    key = "msg" if ok else "err"
+    text = f"הקטגוריה \"{name.strip()}\" נוספה" if ok else "הקטגוריה כבר קיימת או שהשם ריק"
+    joiner = "&" if "?" in back else "?"
+    return RedirectResponse(f"{back}{joiner}{key}={quote(text)}", status_code=303)
+
+
+@app.post("/receipts/categories/delete")
+def receipt_category_delete(name: str = Form(""), back: str = Form("/receipts")):
+    affected = receipts.delete_category(name)
+    note = f"הקטגוריה נמחקה ({affected} קבלות נשארו מסומנות בה)" if affected \
+        else "הקטגוריה נמחקה"
+    joiner = "&" if "?" in back else "?"
+    return RedirectResponse(f"{back}{joiner}msg={quote(note)}", status_code=303)
+
+
+# ---------- Statements: the transactions a receipt gets paired to ----------
+
+@app.get("/receipts/statements/list", response_class=HTMLResponse)
+def statements_index(request: Request, msg: str = "", err: str = ""):
+    return templates.TemplateResponse("receipts_statements.html", _receipt_ctx(
+        request, statements=statements.list_statements(), preview=None,
+        msg=msg or None, error=err or None))
+
+
+@app.post("/receipts/statements/upload")
+async def statements_upload(request: Request, file: UploadFile = File(...),
+                            label: str = Form("")):
+    """Read a statement export and either import it or ask which column is which.
+
+    The columns are guessed by header name, which covers the exports that have
+    a recognisable header row. When that fails the same parsed grid comes back
+    as a mapping screen rather than an error — every bank's export is different
+    and guessing silently would be worse than asking once.
+    """
+    data = await file.read()
+    if not data:
+        return RedirectResponse(
+            f"/receipts/statements/list?err={quote('הקובץ ריק')}", status_code=303)
+    try:
+        rows = statements.read_rows(file.filename or "", data)
+    except Exception as e:
+        return RedirectResponse(
+            f"/receipts/statements/list?err={quote(f'לא הצלחתי לקרוא את הקובץ: {e}')}",
+            status_code=303)
+    mapping = statements.detect_columns(rows)
+    if mapping["header_row"] < 0 or mapping["date"] is None or mapping["amount"] is None:
+        # Hand the grid back for the user to map. The file is re-uploaded with
+        # the mapping rather than held server-side — a statement is small, and a
+        # half-finished import sitting in memory is a worse trade than one
+        # extra upload.
+        return templates.TemplateResponse("receipts_statements.html", _receipt_ctx(
+            request, statements=statements.list_statements(),
+            preview={"rows": rows[:12], "width": max((len(r) for r in rows[:12]), default=0),
+                     "label": label, "filename": file.filename},
+            error="לא זיהיתי את העמודות — בחרי אותן ידנית והעלי את הקובץ שוב."))
+    result = statements.import_statement(label or file.filename or "",
+                                        file.filename or "",
+                                        statements.parse_lines(rows, mapping))
+    note = f"נוספו {result['added']} חיובים, {result['skipped']} כבר היו קיימים"
+    return RedirectResponse(f"/receipts/statements/list?msg={quote(note)}",
+                            status_code=303)
+
+
+@app.post("/receipts/statements/upload/mapped")
+async def statements_upload_mapped(file: UploadFile = File(...), label: str = Form(""),
+                                   header_row: int = Form(0), date_col: int = Form(-1),
+                                   amount_col: int = Form(-1),
+                                   desc_col: int = Form(-1), credit_col: int = Form(-1)):
+    """Import with the columns the user picked."""
+    data = await file.read()
+    try:
+        rows = statements.read_rows(file.filename or "", data)
+    except Exception as e:
+        return RedirectResponse(
+            f"/receipts/statements/list?err={quote(f'לא הצלחתי לקרוא את הקובץ: {e}')}",
+            status_code=303)
+    mapping = {"header_row": header_row,
+               "date": date_col if date_col >= 0 else None,
+               "amount": amount_col if amount_col >= 0 else None,
+               "description": desc_col if desc_col >= 0 else None,
+               "credit": credit_col if credit_col >= 0 else None}
+    if mapping["date"] is None or mapping["amount"] is None:
+        return RedirectResponse(
+            f"/receipts/statements/list?err={quote('צריך לבחור לפחות עמודת תאריך ועמודת סכום')}",
+            status_code=303)
+    lines = statements.parse_lines(rows, mapping)
+    result = statements.import_statement(label or file.filename or "",
+                                         file.filename or "", lines)
+    note = f"נוספו {result['added']} חיובים, {result['skipped']} כבר היו קיימים"
+    return RedirectResponse(f"/receipts/statements/list?msg={quote(note)}", status_code=303)
+
+
+@app.post("/receipts/statements/{statement_id}/delete")
+def statement_delete(statement_id: int):
+    """Remove an import. Receipts paired to its lines become unpaired rather
+    than being deleted along with it."""
+    statements.delete_statement(statement_id)
+    return RedirectResponse(
+        f"/receipts/statements/list?msg={quote('הייבוא נמחק; קבלות שהיו משויכות אליו נותרו ללא שיוך')}",
+        status_code=303)

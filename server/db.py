@@ -36,6 +36,89 @@ CREATE TABLE IF NOT EXISTS state (
     key TEXT PRIMARY KEY,
     value TEXT
 );
+
+-- ------------------------------------------------------------ receipts (קבלות)
+-- Household receipts: the uploaded file(s), the fields typed or read off them,
+-- and an optional link to one line of a bank/credit-card statement.
+--
+-- The files themselves live here as BYTEA rather than on a mounted volume, on
+-- purpose. The cookbook PDFs that were copied into the container were wiped by
+-- every rebuild, and a receipt is exactly the kind of thing whose absence is
+-- only discovered when a warranty claim needs it. In the database they are
+-- covered by whatever backs up Postgres and no `compose up --build` can touch
+-- them; household volumes are a few hundred KB per receipt, not a media library.
+
+CREATE TABLE IF NOT EXISTS receipt_categories (
+    name TEXT PRIMARY KEY,
+    sort_order INT NOT NULL DEFAULT 100,
+    builtin BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+CREATE TABLE IF NOT EXISTS statements (
+    id BIGSERIAL PRIMARY KEY,
+    label TEXT NOT NULL DEFAULT '',
+    filename TEXT NOT NULL DEFAULT '',
+    imported_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS statement_lines (
+    id BIGSERIAL PRIMARY KEY,
+    statement_id BIGINT REFERENCES statements(id) ON DELETE CASCADE,
+    charged_on DATE,
+    amount NUMERIC(12,2),
+    description TEXT NOT NULL DEFAULT '',
+    -- Re-importing an overlapping export is the normal case, not an error: a
+    -- card statement usually repeats the previous period's tail. Every line
+    -- carries a fingerprint of date+amount+description, so a repeat import is
+    -- a no-op instead of a pile of near-duplicates to pair against.
+    fingerprint TEXT UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS receipts (
+    id BIGSERIAL PRIMARY KEY,
+    vendor TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '',
+    amount NUMERIC(12,2),
+    purchased_on DATE,
+    is_warranty BOOLEAN NOT NULL DEFAULT FALSE,
+    warranty_until DATE,
+    notes TEXT NOT NULL DEFAULT '',
+    -- Everything readable that came out of the attached files, so a photograph
+    -- of a receipt is searchable by its contents and not only by typed fields.
+    extracted_text TEXT NOT NULL DEFAULT '',
+    -- Pairing is optional by design: a receipt with no matching statement line
+    -- is still a receipt worth keeping.
+    statement_line_id BIGINT REFERENCES statement_lines(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS receipt_files (
+    id BIGSERIAL PRIMARY KEY,
+    receipt_id BIGINT NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
+    filename TEXT NOT NULL DEFAULT '',
+    media_type TEXT NOT NULL DEFAULT '',
+    size_bytes INT NOT NULL DEFAULT 0,
+    sha256 TEXT NOT NULL,
+    data BYTEA NOT NULL,
+    uploaded_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- The vendor's name in the other language, plus common spellings: a receipt
+-- printed "IKEA" is one a person looks for as "איקאה", and the charge on the
+-- statement says "איקאה נתניה". Literal matching alone finds none of these
+-- from the other side. Added by ALTER rather than in the CREATE above so an
+-- already-deployed receipts table picks it up on the next start.
+ALTER TABLE receipts ADD COLUMN IF NOT EXISTS vendor_aliases TEXT NOT NULL DEFAULT '';
+
+CREATE INDEX IF NOT EXISTS receipts_purchased_idx ON receipts (purchased_on DESC);
+CREATE INDEX IF NOT EXISTS receipts_warranty_idx ON receipts (warranty_until)
+    WHERE is_warranty;
+CREATE INDEX IF NOT EXISTS receipt_files_receipt_idx ON receipt_files (receipt_id);
+-- Duplicate detection looks a file up by its hash before saving it.
+CREATE INDEX IF NOT EXISTS receipt_files_sha_idx ON receipt_files (sha256);
+CREATE INDEX IF NOT EXISTS statement_lines_charged_idx ON statement_lines (charged_on DESC);
 """
 
 # Opened lazily (on the FastAPI startup hook) so importing this module doesn't
