@@ -708,6 +708,13 @@ async def add_recipe(
         return RedirectResponse(
             f"/add?err={quote('לא הצלחתי לפתוח את הקישור. בדקי שהכתובת נכונה, או הדביקי את הטקסט של המתכון.')}",
             status_code=303)
+    except RuntimeError:
+        # yt-dlp failing (blocked, geo-restricted, YouTube's bot-check) is a
+        # video-fetch failure like any other — same friendly message as a
+        # video with too little text, not a 500.
+        return RedirectResponse(
+            f"/add?err={quote('לא הצלחתי לחלץ מספיק טקסט מהסרטון. נסי להעתיק את תיאור הסרטון ולהדביק אותו בשדה הטקסט.')}",
+            status_code=303)
     except requests.RequestException as e:
         return RedirectResponse(f"/add?err={quote(f'שגיאה בשמירת המתכון: {e}')}", status_code=303)
 
@@ -1111,7 +1118,14 @@ def _ensure_photo(slug: str):
         recipe = mealie_client.get_recipe(slug)
         if recipe.get("image"):
             return
-        found = stock_photos.find_photo(recipe.get("name", ""))
+        # Name the dish in English first, and keep the words that a correct
+        # photo's caption should contain. If that lookup fails we attach
+        # nothing: searching Pexels with a raw Hebrew title still returns a
+        # confident-looking wrong dish, and this whole path is silent, so a
+        # bad photo would go unnoticed on the wall.
+        pq = ai.photo_search_query(recipe.get("name", ""),
+                                   mealie_client.ingredient_lines(recipe))
+        found = stock_photos.find_photo(pq.query, pq.keywords)
         if found:
             data, filename = found
             mealie_client.set_recipe_image(slug, data, filename)
