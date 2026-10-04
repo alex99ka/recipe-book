@@ -27,11 +27,14 @@ from playwright.sync_api import Error as PlaywrightError
 
 import ai
 import ambient
+import battery
+from battery import battery_percent
 import cookbooks
 import db
 import fonts
 import mealie_client
 import pagecache
+import pricing
 import render
 import stock_photos
 import video
@@ -256,28 +259,10 @@ def _cached(slug: str, low_battery: bool) -> bool:
         slug, low_battery, style["font"], style["scale"], _recipe_scale())
 
 
-def battery_percent(mv) -> Optional[int]:
-    """Rough state of charge for a single-cell LiPo.
-
-    Voltage maps to charge non-linearly, so this uses a small piecewise curve
-    rather than a straight line between 3.3V and 4.2V — a linear reading shows
-    ~50% when the cell is closer to 80%, which makes the display look like it is
-    dying when it isn't.
-    """
-    try:
-        mv = int(mv)
-    except (TypeError, ValueError):
-        return None
-    curve = [(3300, 0), (3600, 10), (3700, 25), (3750, 40), (3850, 60),
-             (3950, 75), (4050, 88), (4150, 97), (4200, 100)]
-    if mv <= curve[0][0]:
-        return 0
-    if mv >= curve[-1][0]:
-        return 100
-    for (v1, p1), (v2, p2) in zip(curve, curve[1:]):
-        if v1 <= mv <= v2:
-            return round(p1 + (p2 - p1) * (mv - v1) / (v2 - v1))
-    return None
+def _record_battery(mv: int):
+    """Store a battery reading, noting a charge when the voltage jumped."""
+    state = db.get_states(["last_battery_mv", "charged_at", "ref_at", "ref_pct"])
+    db.set_states(battery.update(state, mv, datetime.now(timezone.utc)))
 
 
 # Error screens, cached so a failure never costs a render on the device's clock.
@@ -536,6 +521,22 @@ def cookbook_detail(request: Request, slug: str):
     })
 
 
+def _battery_view() -> dict:
+    """Battery panel for the settings page: last charge and time left, in local time."""
+    e = battery.estimate(db.get_states(
+        ["last_battery_mv", "last_seen_at", "charged_at", "ref_at", "ref_pct"]))
+    tz = render._local_now().tzinfo
+    now = datetime.now(timezone.utc)
+    for k in ("charged_at", "empty_at"):
+        if e[k]:
+            e[k] = e[k].astimezone(tz)
+    e["charged_days_ago"] = (now - e["charged_at"]).days if e["charged_at"] else None
+    if e["empty_at"]:
+        # Measured to the last reading; count down from now.
+        e["days_left"] = max(0.0, (e["empty_at"] - now).total_seconds() / 86400)
+    return e
+
+
 @app.get("/settings", response_class=HTMLResponse)
 def settings_page(request: Request, msg: str = "", err: str = ""):
     """Device management: display style, idle screen, calendars, OTA window.
@@ -548,6 +549,7 @@ def settings_page(request: Request, msg: str = "", err: str = ""):
         "settings.html",
         {"request": request, "msg": msg or None, "error": err or None,
          "battery": battery_percent(db.get_state("last_battery_mv")),
+         "batt": _battery_view(),
          "idle_queued": db.get_state("force_idle") == "1",
          "fonts": fonts.FONTS, "scales": fonts.SCALES,
          # Shown in the settings page so "why was that one slow?" has an answer
@@ -889,6 +891,14 @@ def set_style(font: str = Form(""), scale: str = Form("")):
                             status_code=303)
 
 
+def _shown_ingredients(r: dict, tr) -> list[str]:
+    """The ingredient lines the recipe page shows — the Hebrew once there is
+    one. Prices are entered against exactly these lines."""
+    if tr:
+        return [x for x in (tr["ingredients_he"] or "").splitlines() if x.strip()]
+    return mealie_client.ingredient_lines(r)
+
+
 @app.get("/recipe/{slug}", response_class=HTMLResponse)
 def recipe_detail(request: Request, slug: str):
     """Read a recipe in the app.
@@ -918,23 +928,23 @@ def recipe_detail(request: Request, slug: str):
     # Split off the source-book tag so the page can show "מתוך הספר: X"
     # distinctly instead of it sitting unremarkably among ordinary tags.
     source_book, tags = mealie_client.split_source_book(tags, SOURCE_BOOKS)
+    ingredients = _shown_ingredients(r, tr)
     if tr:
         title = tr["title_he"]
-        ingredients = [x for x in (tr["ingredients_he"] or "").splitlines() if x.strip()]
         steps = [x for x in (tr["steps_he"] or "").splitlines() if x.strip()]
         servings, total_time = tr["servings"], tr["time_minutes"]
     else:
         title = r.get("name", "")
-        ingredients = mealie_client.ingredient_lines(r)
         steps = mealie_client.instruction_lines(r)
         servings = str(r.get("recipeServings") or "")
         total_time = str(r.get("totalTime") or "")
+    prices = pricing.match(ingredients, db.get_prices(r["id"]))
 
     return templates.TemplateResponse("recipe.html", {
         "request": request, "slug": slug, "title": title,
         "original": r.get("name", ""), "translated": bool(tr),
         "image": mealie_client.image_url(r),
-        "ingredients": ingredients, "steps": steps,
+        "prices": prices, "cost": pricing.summary(prices, servings), "steps": steps,
         "servings": servings, "total_time": total_time,
         "owner": owner, "tags": tags,
         "categories": mealie_client.names_of(r, "recipeCategory"),
@@ -942,6 +952,37 @@ def recipe_detail(request: Request, slug: str):
         "source_url": r.get("orgURL") or "",
         "is_selected": db.get_state("selected_slug") == slug,
     })
+
+
+# The shopping-list web app (Firebase Hosting): https://alex-todo-shopping.web.app
+TODO_APP_URL = os.environ.get("TODO_APP_URL", "").rstrip("/")
+
+
+@app.post("/shop/{slug}")
+def send_to_shopping_list(slug: str, title: str = Form(""), lines: str = Form("[]")):
+    """Hand a recipe's ingredients to the shopping-list app.
+
+    The lines come from the page as shown, so a doubled recipe sends doubled
+    amounts. This server sorts them into aisles, then redirects the browser to
+    the app's /import page with the result in the URL fragment; the app writes
+    them as whoever is signed in there, so no Firebase credentials live here.
+    """
+    if not TODO_APP_URL:
+        return RedirectResponse(f"/?err={quote('חסר TODO_APP_URL בקובץ ה-.env')}",
+                                status_code=303)
+    try:
+        ingredients = [str(x) for x in json.loads(lines) if str(x).strip()]
+        items = ai.grocery_list(ingredients).items
+    except Exception as e:
+        return RedirectResponse(f"/?err={quote(f'שגיאה בהכנת רשימת הקניות: {e}')}",
+                                status_code=303)
+    if not items:
+        return RedirectResponse(f"/?err={quote('לא נמצאו במתכון מצרכים לקנייה')}",
+                                status_code=303)
+    payload = json.dumps({"recipe": title, "items": [i.model_dump() for i in items]},
+                         ensure_ascii=False)
+    return RedirectResponse(f"{TODO_APP_URL}/import#{quote(payload, safe='')}",
+                            status_code=303)
 
 
 @app.get("/panel.png")
@@ -992,6 +1033,8 @@ def edit_form(request: Request, slug: str, err: str = "", msg: str = ""):
         "all_categories": [c["name"] for c in _safe_organizers("categories")],
         "source": recipe.get("orgURL") or "",
         "all_sources": _known_sources(),
+        "prices": pricing.match(_shown_ingredients(recipe, db.get_translation(slug)),
+                                db.get_prices(recipe["id"])),
         "error": err or None,
         "msg": msg or None,
     })
@@ -1075,6 +1118,23 @@ async def edit_photo(slug: str, photo: UploadFile = File(...)):
         return RedirectResponse(f"/edit/{slug}?err={quote(f'שגיאה בהעלאת התמונה: {e}')}",
                                 status_code=303)
     return RedirectResponse(f"/edit/{slug}?msg={quote('התמונה עודכנה')}", status_code=303)
+
+
+@app.post("/edit/{slug}/prices")
+def edit_prices(slug: str, line: list[str] = Form([]), price: list[str] = Form([])):
+    """Save what each ingredient line costs, against the text it has now.
+
+    Its own form, like the photo: the main save talks to Mealie and may rename
+    the recipe, and prices are not Mealie's business.
+    """
+    try:
+        recipe_id = mealie_client.get_recipe(slug)["id"]
+    except requests.RequestException as e:
+        return RedirectResponse(f"/edit/{slug}?err={quote(f'שגיאה בשמירה: {e}')}",
+                                status_code=303)
+    db.set_prices(recipe_id, [{"line": l, "price": pricing.parse_price(p)}
+                              for l, p in zip(line, price)])
+    return RedirectResponse(f"/recipe/{slug}", status_code=303)
 
 
 @app.post("/delete/{slug}")
@@ -1426,10 +1486,7 @@ def device_wake(battery_mv: Optional[int] = None, cause: str = "load", v: int = 
     of them on a battery-powered panel.
     """
     if battery_mv is not None:
-        db.set_states({
-            "last_battery_mv": battery_mv,
-            "last_seen_at": datetime.now(timezone.utc).isoformat(),
-        })
+        _record_battery(battery_mv)
     if cause in ("timer", "reset"):
         # A queued screensaver should appear without waiting for a button.
         if db.get_state("force_idle") == "1":
@@ -1527,8 +1584,5 @@ def device_current(battery_mv: Optional[int] = None):
 
 @app.get("/device/battery")
 def device_battery(battery_mv: int):
-    db.set_states({
-        "last_battery_mv": battery_mv,
-        "last_seen_at": datetime.now(timezone.utc).isoformat(),
-    })
+    _record_battery(battery_mv)
     return Response(status_code=204)

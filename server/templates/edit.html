@@ -94,6 +94,26 @@
     <button type="submit">שמירה</button>
   </form>
 
+  {% if prices %}
+  <form method="post" action="/edit/{{ slug }}/prices" class="panel" id="prices" style="margin-top:16px">
+    <label>מחירים</label>
+    <div class="hint">כמה עולה הכמות שהשורה משתמשת בה, בשקלים — לא מחיר האריזה כולה. שורה בלי מחיר לא נכללת בעלות.</div>
+    {% for p in prices %}
+    <div style="display:flex; gap:10px; align-items:center; padding:8px 0; border-bottom:1px solid var(--line)">
+      <span style="flex:1">{{ p.line }}
+        {% if p.was %}<span class="small" style="display:block">השורה השתנתה. המחיר נקבע עבור «{{ p.was }}» — לבדוק ולשמור.</span>{% endif %}
+      </span>
+      <input type="hidden" name="line" value="{{ p.line }}">
+      <input type="number" name="price" min="0" step="0.01" inputmode="decimal" dir="ltr"
+             value="{{ '%g'|format(p.price) if p.price is not none else '' }}" placeholder="₪" aria-label="מחיר: {{ p.line }}"
+             style="width:96px; padding:9px 12px; font-size:16px; text-align:center;
+                    border:1px solid var(--line); border-radius:999px; background:var(--surface)">
+    </div>
+    {% endfor %}
+    <button type="submit" class="secondary" style="margin-top:14px">שמירת המחירים</button>
+  </form>
+  {% endif %}
+
   <form method="post" action="/delete/{{ slug }}"
         onsubmit="return confirm('למחוק את המתכון «{{ name }}»? אי אפשר לבטל.')">
     <button class="del" type="submit">{{ icons.trash() }}מחיקת המתכון</button>

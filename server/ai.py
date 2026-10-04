@@ -7,7 +7,7 @@ doesn't provide.
 """
 import base64
 import os
-from typing import List
+from typing import List, Literal
 
 import anthropic
 from dotenv import load_dotenv
@@ -275,5 +275,52 @@ def translate_to_hebrew(
         system=SYSTEM_PROMPT,
         messages=[{"role": "user", "content": prompt}],
         output_format=HebrewTranslation,
+    )
+    return response.parsed_output
+
+
+# The shopping-list app (separate project, Firebase) groups by exactly these
+# strings, in this order — keep them in step with CATEGORIES in its
+# src/app/models/todo-list.model.ts. It files anything else under "Other".
+GroceryCategory = Literal[
+    "Fruits & Vegetables", "Meat & Fish", "Dairy & Eggs", "Bakery", "Pantry",
+    "Spices & Sauces", "Frozen", "Drinks", "Household", "Other",
+]
+
+
+class GroceryItem(BaseModel):
+    name: str
+    quantity: str
+    category: GroceryCategory
+
+
+class GroceryList(BaseModel):
+    items: List[GroceryItem]
+
+
+GROCERY_PROMPT = (
+    "You turn a recipe's ingredient lines into a shopping list. For each "
+    "thing to buy return 'name': what you would look for in the shop, in the "
+    "same language as the line, without amounts or preparation words ('בצל' "
+    "from '2 בצלים קצוצים דק', 'flour' from '2 cups sifted flour'); "
+    "'quantity': the amount as written ('2', '500 גרם'), or an empty string "
+    "if there is none; and 'category': the supermarket section it belongs in. "
+    "Merge lines that ask for the same thing. Leave out tap water and "
+    "anything that is not bought (e.g. 'ice water', 'hot water'). A line "
+    "that starts with '×N' (the recipe was multiplied and the line has no "
+    "number of its own) means N times that line: '×2 כף מלח' is quantity "
+    "'2 כפות'."
+)
+
+
+def grocery_list(ingredients: list[str]) -> GroceryList:
+    """Ingredient lines -> categorized shopping items. Haiku: sorting
+    groceries into aisles is as simple as naming a dish."""
+    response = client.messages.parse(
+        model=PHOTO_MODEL,
+        max_tokens=8192,
+        system=GROCERY_PROMPT,
+        messages=[{"role": "user", "content": "\n".join(f"- {x}" for x in ingredients)}],
+        output_format=GroceryList,
     )
     return response.parsed_output

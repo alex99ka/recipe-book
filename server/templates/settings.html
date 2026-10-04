@@ -28,6 +28,28 @@
   {% if error %}<div class="banner bad">{{ error }}</div>{% endif %}
 
   <div class="panel">
+    <h2>{{ icons.battery() }}סוללה</h2>
+    {% if batt.pct is none %}
+    <div class="hint">המסך עוד לא דיווח על מצב הסוללה.</div>
+    {% else %}
+    <div class="infobar">
+      <div class="infobar-item"><span class="infobar-label">טעינה כרגע</span><span class="infobar-value">{{ batt.pct }}%</span></div>
+      <div class="infobar-item"><span class="infobar-label">טעינה אחרונה</span><span class="infobar-value">
+        {% if batt.charged_at %}{{ batt.charged_at.strftime('%d/%m') }}{% else %}—{% endif %}</span></div>
+      <div class="infobar-item"><span class="infobar-label">נשאר בערך</span><span class="infobar-value">
+        {% if batt.days_left is not none %}{% if batt.days_left < 1 %}פחות מיום{% else %}{{ batt.days_left|round|int }} ימים{% endif %}{% else %}—{% endif %}</span></div>
+    </div>
+    <div class="small" style="margin-top:10px">
+      {% if batt.charged_at %}נטען לאחרונה ב-{{ batt.charged_at.strftime('%d/%m/%Y') }} בשעה {{ batt.charged_at.strftime('%H:%M') }}
+        ({% if batt.charged_days_ago == 0 %}היום{% elif batt.charged_days_ago == 1 %}אתמול{% else %}לפני {{ batt.charged_days_ago }} ימים{% endif %}).
+      {% else %}עדיין לא זוהתה טעינה — המעקב יתחיל מהטעינה הבאה.{% endif %}
+      {% if batt.empty_at %}כדאי לטעון עד {{ batt.empty_at.strftime('%d/%m') }} בערך (יורד כ-{{ '%.1f'|format(batt.per_day) }}% ביום).
+      {% else %}ההערכה תופיע אחרי יום שימוש בערך, כשיש מספיק מדידות.{% endif %}
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="panel">
     <h2>{{ icons.gear() }}תצוגה — גופן, גודל ומסך מנוחה</h2>
     <form method="post" action="/settings/style">
       <label>גודל הטקסט</label>

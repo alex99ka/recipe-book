@@ -9,6 +9,7 @@ server talks to Mealie's REST API but to Supabase's Postgres protocol
 directly (Mealie's API is the product's UI/import surface; Supabase here is
 just a database, with no public consumers of its own).
 """
+import json
 import os
 from contextlib import contextmanager
 
@@ -35,6 +36,11 @@ CREATE TABLE IF NOT EXISTS translations (
 CREATE TABLE IF NOT EXISTS state (
     key TEXT PRIMARY KEY,
     value TEXT
+);
+
+CREATE TABLE IF NOT EXISTS prices (
+    recipe_id TEXT PRIMARY KEY,     -- Mealie's recipe id: unlike the slug, it survives a rename
+    lines TEXT NOT NULL             -- JSON [{"line": text when priced, "price": shekels or null}], by ingredient position
 );
 """
 
@@ -96,6 +102,26 @@ def delete_translation(slug):
     """
     with get_conn() as conn:
         conn.execute("DELETE FROM translations WHERE mealie_slug = %s", (slug,))
+
+
+def get_prices(recipe_id) -> list[dict]:
+    """Saved ingredient prices for a recipe; see pricing.py for how they are matched."""
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT lines FROM prices WHERE recipe_id = %s", (recipe_id,)
+        ).fetchone()
+    return json.loads(row["lines"]) if row else []
+
+
+# ponytail: a deleted recipe's row stays behind (a few hundred bytes); delete it
+# by id in app.delete_recipe if that ever matters.
+def set_prices(recipe_id, lines: list[dict]):
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO prices (recipe_id, lines) VALUES (%s, %s) "
+            "ON CONFLICT (recipe_id) DO UPDATE SET lines = excluded.lines",
+            (recipe_id, json.dumps(lines, ensure_ascii=False)),
+        )
 
 
 def get_state(key, default=None):

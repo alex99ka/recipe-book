@@ -97,6 +97,13 @@
       });
       if (badge) badge.hidden = factor === 1;
 
+      // The cost grows with the amounts. Cost per serving does not: the
+      // servings grow by the same factor, so only the count beside it changes.
+      const cost = document.getElementById('costTotal');
+      if (cost) cost.textContent = (Number(cost.dataset.base) * factor).toFixed(2) + ' ₪';
+      const servings = document.getElementById('costServings');
+      if (servings) servings.textContent = pretty(Number(servings.dataset.base) * factor);
+
       // The panel should show what the page shows, so the multiplier travels
       // with "show on screen" and the button says what it will do.
       const field = document.getElementById('scaleField');

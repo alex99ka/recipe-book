@@ -20,16 +20,6 @@
     max-width: 100%; max-height: 62vh; width: auto; height: auto;
     object-fit: contain; display: inline-block; vertical-align: middle;
   }
-  /* The boxed info strip food-media sites use for prep time / servings at a
-     glance, in place of a plain inline meta line. */
-  .infobar {
-    display: flex; border: 1px solid var(--line); border-radius: var(--radius);
-    overflow: hidden; margin: 14px 0 10px; background: var(--surface);
-  }
-  .infobar-item { flex: 1; padding: 14px 10px; text-align: center; }
-  .infobar-item + .infobar-item { border-inline-start: 1px solid var(--line); }
-  .infobar-label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
-  .infobar-value { display: block; font-family: 'AppHeading', sans-serif; font-weight: 700; font-size: 17px; }
   .untranslated-note { color: var(--muted); font-size: 13.5px; margin-bottom: 18px; }
   .cols { display: flex; gap: 34px; align-items: flex-start; }
   .col-ing { flex: 0 0 320px; }
@@ -67,6 +57,11 @@
     border-radius: 12px; padding: 8px 12px; margin-bottom: 12px; line-height: 1.45;
   }
   ul.ing li.scaled { font-weight: 600; }
+  ul.ing li.noprice::after, ul.ing li.stale::after {
+    font-size: 12.5px; font-weight: 400; color: var(--muted); margin-inline-start: 8px;
+  }
+  ul.ing li.noprice::after { content: 'אין מחיר'; }
+  ul.ing li.stale::after { content: 'מחיר לבדיקה'; color: var(--accent); }
   .sticky {
     position: sticky; bottom: 0; background: var(--bg);
     padding: 14px 0 6px; margin-top: 30px; border-top: 1px solid var(--line);
@@ -116,9 +111,49 @@
       <div class="scalenote" id="scaleBadge" hidden>
         הכמויות שהוכפלו מסומנות. זמני הבישול לא משתנים בהכפלה.
       </div>
+      {# The marks are classes, not text: the shopping button and scale.js both
+         read and rewrite each line's text. #}
       <ul class="ing" id="ingList">
-        {% for i in ingredients %}<li>{{ i }}</li>{% endfor %}
+        {% for p in prices %}<li{% if cost and p.was %} class="stale"{% elif cost and p.price is none %} class="noprice"{% endif %}>{{ p.line }}</li>{% endfor %}
       </ul>
+      {% if cost %}
+      <div class="infobar">
+        <div class="infobar-item"><span class="infobar-label">עלות משוערת</span>
+          <span class="infobar-value" id="costTotal" data-base="{{ cost.total }}">{{ '%.2f'|format(cost.total) }} ₪</span></div>
+        {% if cost.per_serving is not none %}
+        <div class="infobar-item"><span class="infobar-label">למנה (<span id="costServings" data-base="{{ cost.servings }}">{{ '%g'|format(cost.servings) }}</span> מנות)</span>
+          <span class="infobar-value">{{ '%.2f'|format(cost.per_serving) }} ₪</span></div>
+        {% endif %}
+      </div>
+      {% if cost.missing or cost.stale %}
+      <div class="small">
+        {% if cost.missing %}לא כולל {{ cost.missing }} מצרכים בלי מחיר.{% endif %}
+        {% if cost.stale %}מחירים לבדיקה: {{ cost.stale }} — השורה השתנתה מאז שתומחרה.{% endif %}
+        <a href="/edit/{{ slug }}#prices">עדכון מחירים</a>
+      </div>
+      {% endif %}
+      {% else %}
+      <div class="small" style="margin-top:10px"><a href="/edit/{{ slug }}#prices">הוספת מחירים</a></div>
+      {% endif %}
+      {# Sends the lines as shown, so a doubled recipe shops for double. #}
+      <form method="post" action="/shop/{{ slug }}" id="shopForm" style="margin-top:14px">
+        <input type="hidden" name="title" value="{{ title }}">
+        <input type="hidden" name="lines" id="shopLines">
+        <button type="submit" class="secondary" id="shopBtn">הוספה לרשימת הקניות</button>
+      </form>
+      <script>
+        document.getElementById('shopForm').addEventListener('submit', function () {
+          document.getElementById('shopLines').value = JSON.stringify(
+            [...document.querySelectorAll('#ingList li')].map(li => li.textContent.trim()));
+          const b = document.getElementById('shopBtn');
+          b.disabled = true; b.textContent = 'ממיינת לפי מחלקות…';
+        });
+        // Back from the shopping list restores this page from cache, button still disabled.
+        window.addEventListener('pageshow', function () {
+          const b = document.getElementById('shopBtn');
+          b.disabled = false; b.textContent = 'הוספה לרשימת הקניות';
+        });
+      </script>
     </div>
     <div class="col-steps">
       <div class="sect">אופן ההכנה</div>
