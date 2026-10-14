@@ -323,7 +323,7 @@ a.fchip.on { background: var(--accent); color: #fff; border-color: var(--accent)
 a.fchip.owner { border-color: var(--accent); color: var(--accent); }
 a.fchip.owner.on { color: #fff; }
 a.fchip.clear { border-color: #e8b4ae; color: #b3261e; }
-.tagform { flex: 0 0 auto; margin: 0; }
+.tagform { flex: 0 0 auto; margin: 0; display: flex; gap: 8px; }
 .count { color: var(--muted); font-size: 13.5px; margin-bottom: 18px; }
 
 /* ---- recipe grid ----
@@ -502,3 +502,30 @@ button[disabled] { opacity: .75; cursor: progress; }
 .infobar-item + .infobar-item { border-inline-start: 1px solid var(--line); }
 .infobar-label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 .infobar-value { display: block; font-family: 'AppHeading', sans-serif; font-weight: 700; font-size: 17px; }
+
+/* ---- star rating ----
+ * Each star is a grey glyph with a gold copy on top, clipped to --fill from the
+ * right: the inline start in this RTL app, so a half star fills its first half.
+ * clip-path is physical, hence the explicit left inset. */
+.stars { display: flex; align-items: center; gap: 2px; margin: 8px 0 14px; }
+/* touch-action: a drag across the stars rates instead of scrolling the page. */
+.star { touch-action: none; position: relative; width: 30px; height: 30px; font-size: 28px; line-height: 30px; }
+.star::before, .star::after {
+  content: '★'; position: absolute; inset-block-start: 0; inset-inline-start: 0;
+  width: 30px; text-align: center; pointer-events: none;
+}
+.star::before { color: var(--line); }
+.star::after { color: #e0a526; clip-path: inset(0 0 0 calc(100% - var(--fill))); }
+.star button {
+  position: absolute; inset-block: 0; width: 50%; padding: 0; margin: 0;
+  background: transparent; border: 0; border-radius: 4px; cursor: pointer; z-index: 1;
+}
+.star button.lo { inset-inline-start: 0; }
+.star button.hi { inset-inline-end: 0; }
+.star button:focus-visible { outline: 2px solid var(--accent); }
+.stars-num { font-size: 15px; font-weight: 600; margin-inline-start: 8px; }
+.stars .stars-clear {
+  width: auto; padding: 4px 10px; margin-inline-start: 6px; font-size: 13px;
+  background: transparent; color: var(--muted); border: 1px solid var(--line); border-radius: 999px;
+}
+.card-rating { font-size: 14px; font-weight: 600; color: #b07d10; }

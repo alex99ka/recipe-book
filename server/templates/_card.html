@@ -21,6 +21,7 @@
     {% if eyebrow %}<div class="eyebrow">{{ eyebrow }}</div>{% endif %}
     <a class="name" href="/recipe/{{ r.slug }}">{{ r.title_he or r.name }}</a>
     {% if r.title_he and r.name != r.title_he %}<div class="he">{{ r.name }}</div>{% endif %}
+    {% if r.rating %}<div class="card-rating" aria-label="{{ '%g'|format(r.rating) }} כוכבים">★ {{ '%g'|format(r.rating) }}</div>{% endif %}
     {% if r.owner or r.source_book or r.categories or r.tags %}
     <div class="chips">
       {% if r.owner %}<span class="chip owner">{{ r.owner }}</span>{% endif %}

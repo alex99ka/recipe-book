@@ -347,7 +347,7 @@ def _selected_slug() -> Optional[str]:
 
 @app.get("/", response_class=HTMLResponse)
 def gallery(request: Request, q: str = "", msg: str = "", err: str = "",
-            owner: str = "", tag: str = ""):
+            owner: str = "", tag: str = "", stars: str = ""):
     """The picker: every recipe, with one button to put it on the screen.
 
     Filtering matters once a cookbook import puts dozens of recipes in here —
@@ -368,6 +368,8 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = "",
     # actually on the panel rather than only what was explicitly picked.
     selected = _selected_slug() if items else None
     translations = {t["mealie_slug"]: t for t in db.list_translations()} if items else {}
+    ratings = db.get_ratings() if items else {}
+    min_stars = parse_stars(stars)
     all_tags, all_owners, all_cats, all_books = set(), set(), set(), set()
     for r in items:
         cached = translations.get(r["slug"])
@@ -385,6 +387,9 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = "",
             continue
         if tag and tag not in tags and tag not in cats:
             continue
+        # An unrated recipe never passes a star filter: "4 and up" means rated 4 and up.
+        if min_stars and ratings.get(r["id"], 0) < min_stars:
+            continue
         if q:
             haystack = " ".join(
                 [r["name"], cached["title_he"] if cached else ""] + tags + cats
@@ -400,6 +405,7 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = "",
             "title_he": cached["title_he"] if cached else None,
             "image": mealie_client.image_url(r),
             "is_selected": r["slug"] == selected,
+            "rating": ratings.get(r["id"]),
             "owner": r_owner,
             "source_book": r_book,
             "tags": plain_tags[:4],
@@ -439,7 +445,7 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = "",
          # simply wrong — translations are cached permanently.
          "translating": bool(selected) and not _has_translation(selected),
          "battery": battery_percent(db.get_state("last_battery_mv")),
-         "owner": owner, "tag": tag,
+         "owner": owner, "tag": tag, "stars": min_stars,
          "all_owners": sorted(all_owners),
          # `trmnl` is a leftover from when the display required a tag; it means
          # nothing now and would just take up a filter slot.
@@ -472,6 +478,7 @@ def cookbook_detail(request: Request, slug: str):
 
     selected = _selected_slug()
     translations = {t["mealie_slug"]: t for t in db.list_translations()}
+    ratings = db.get_ratings()
 
     matched = []
     for r in items:
@@ -507,6 +514,7 @@ def cookbook_detail(request: Request, slug: str):
             "title_he": cached["title_he"] if cached else None,
             "image": mealie_client.image_url(r),
             "is_selected": r["slug"] == selected,
+            "rating": ratings.get(r["id"]),
             "owner": r_owner,
             # Every card on this page already belongs to `book` — repeating
             # it as a chip on all of them would just be noise.
@@ -951,7 +959,29 @@ def recipe_detail(request: Request, slug: str):
         "source_book": source_book,
         "source_url": r.get("orgURL") or "",
         "is_selected": db.get_state("selected_slug") == slug,
+        "rating": db.get_ratings().get(r["id"]),
     })
+
+
+def parse_stars(value: str):
+    """A rating from a form or URL: 0.5 to 5 in half steps, or None for anything else."""
+    try:
+        x = float(value)
+    except ValueError:
+        return None
+    return x if 0.5 <= x <= 5 and x * 2 == int(x * 2) else None
+
+
+@app.post("/rate/{slug}")
+def rate_recipe(slug: str, stars: str = Form("")):
+    """Set this recipe's star rating; an empty value clears it back to unrated."""
+    try:
+        recipe_id = mealie_client.get_recipe(slug)["id"]
+    except requests.RequestException as e:
+        return RedirectResponse(f"/?err={quote(f'שגיאה בשמירת הדירוג: {e}')}",
+                                status_code=303)
+    db.set_rating(recipe_id, parse_stars(stars))
+    return RedirectResponse(f"/recipe/{slug}", status_code=303)
 
 
 # The shopping-list web app (Firebase Hosting): https://alex-todo-shopping.web.app

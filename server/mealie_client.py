@@ -110,7 +110,10 @@ def image_url(recipe: dict) -> str:
     rid = recipe.get("id")
     if not rid or not recipe.get("image"):
         return ""
-    return f"/recipe-image/{rid}"
+    # Mealie gives `image` a new value on every upload (its own frontend uses it
+    # the same way). Without it the URL never changes, and the day-long browser
+    # cache on /recipe-image kept showing a replaced photo.
+    return f"/recipe-image/{rid}?v={recipe['image']}"
 
 
 def fetch_image(recipe_id: str) -> tuple[bytes, str]:

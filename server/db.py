@@ -42,6 +42,11 @@ CREATE TABLE IF NOT EXISTS prices (
     recipe_id TEXT PRIMARY KEY,     -- Mealie's recipe id: unlike the slug, it survives a rename
     lines TEXT NOT NULL             -- JSON [{"line": text when priced, "price": shekels or null}], by ingredient position
 );
+
+CREATE TABLE IF NOT EXISTS ratings (
+    recipe_id TEXT PRIMARY KEY,     -- Mealie's recipe id, like prices; no row means not rated
+    stars REAL NOT NULL             -- 0.5 to 5 in half steps
+);
 """
 
 # Opened lazily (on the FastAPI startup hook) so importing this module doesn't
@@ -122,6 +127,27 @@ def set_prices(recipe_id, lines: list[dict]):
             "ON CONFLICT (recipe_id) DO UPDATE SET lines = excluded.lines",
             (recipe_id, json.dumps(lines, ensure_ascii=False)),
         )
+
+
+def get_ratings() -> dict:
+    """{recipe_id: stars} for every rated recipe."""
+    with get_conn() as conn:
+        rows = conn.execute("SELECT recipe_id, stars FROM ratings").fetchall()
+    return {r["recipe_id"]: r["stars"] for r in rows}
+
+
+# shortcut: like prices, a deleted recipe's row stays behind; harmless.
+def set_rating(recipe_id, stars):
+    """Save a rating, or clear it when `stars` is None."""
+    with get_conn() as conn:
+        if stars is None:
+            conn.execute("DELETE FROM ratings WHERE recipe_id = %s", (recipe_id,))
+        else:
+            conn.execute(
+                "INSERT INTO ratings (recipe_id, stars) VALUES (%s, %s) "
+                "ON CONFLICT (recipe_id) DO UPDATE SET stars = excluded.stars",
+                (recipe_id, stars),
+            )
 
 
 def get_state(key, default=None):

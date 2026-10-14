@@ -100,6 +100,7 @@
     <input type="search" name="q" value="{{ q }}" placeholder="חיפוש לפי שם, תגית או מרכיב...">
     {% if owner %}<input type="hidden" name="owner" value="{{ owner }}">{% endif %}
     {% if tag %}<input type="hidden" name="tag" value="{{ tag }}">{% endif %}
+    {% if stars %}<input type="hidden" name="stars" value="{{ '%g'|format(stars) }}">{% endif %}
   </form>
 
   {% if all_owners or all_tags %}
@@ -108,7 +109,7 @@
        Tags became a dropdown once a cookbook import pushed the list past forty. #}
     {% for o in all_owners %}
       <a class="fchip owner {% if owner == o %}on{% endif %}"
-         href="/?owner={% if owner == o %}{% else %}{{ o }}{% endif %}{% if tag %}&tag={{ tag }}{% endif %}{% if q %}&q={{ q }}{% endif %}">{{ o }}</a>
+         href="/?owner={% if owner == o %}{% else %}{{ o }}{% endif %}{% if tag %}&tag={{ tag }}{% endif %}{% if stars %}&stars={{ '%g'|format(stars) }}{% endif %}{% if q %}&q={{ q }}{% endif %}">{{ o }}</a>
     {% endfor %}
     <form method="get" action="/" class="tagform">
       {% if owner %}<input type="hidden" name="owner" value="{{ owner }}">{% endif %}
@@ -125,8 +126,14 @@
           {% endif %}
         {% endfor %}
       </select>
+      <select name="stars" onchange="this.form.submit()" aria-label="סינון לפי דירוג">
+        <option value="">כל הדירוגים</option>
+        {% for n in [5, 4.5, 4, 3.5, 3, 2.5, 2, 1.5, 1] %}
+        <option value="{{ n }}" {% if stars == n %}selected{% endif %}>★ {{ '%g'|format(n) }}{% if n < 5 %} ומעלה{% endif %}</option>
+        {% endfor %}
+      </select>
     </form>
-    {% if owner or tag or q %}<a class="fchip clear" href="/">✕ נקה</a>{% endif %}
+    {% if owner or tag or q or stars %}<a class="fchip clear" href="/">✕ נקה</a>{% endif %}
   </div>
   <div class="count">{{ recipes|length }} מתוך {{ total }} מתכונים</div>
   {% endif %}

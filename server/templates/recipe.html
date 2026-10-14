@@ -77,6 +77,70 @@
   <h1 style="margin-top:{% if image %}0{% else %}14px{% endif %}">{{ title }}</h1>
   {% if original and original != title %}<div class="muted" style="font-size:15px">{{ original }}</div>{% endif %}
 
+  {# Each star is two buttons, its first half and its whole, so a tap anywhere
+     sets a rating in half steps. Plain form posts: no script to fail. #}
+  <form class="stars" method="post" action="/rate/{{ slug }}">
+    {% for i in range(1, 6) %}
+    {% set fill = 100 if rating and rating >= i else (50 if rating and rating >= i - 0.5 else 0) %}
+    <span class="star" style="--fill: {{ fill }}%">
+      <button name="stars" value="{{ i - 0.5 }}" class="lo" aria-label="{{ i - 0.5 }} כוכבים"></button>
+      <button name="stars" value="{{ i }}" class="hi" aria-label="{{ i }} כוכבים"></button>
+    </span>
+    {% endfor %}
+    {% if rating %}
+    <span class="stars-num">{{ '%g'|format(rating) }}</span>
+    <button name="stars" value="" class="stars-clear">ללא דירוג</button>
+    {% else %}
+    <span class="stars-num muted">ללא דירוג</span>
+    {% endif %}
+  </form>
+  <script>
+    // Drag (or tap) across the stars to rate; the value follows the finger and
+    // is saved on release. The buttons above stay for the keyboard.
+    (function () {
+      const form = document.querySelector('form.stars');
+      const stars = [...form.querySelectorAll('.star')];
+      const num = form.querySelector('.stars-num');
+      let value = null;
+      // Stars run right to left: the last one the pointer has reached wins.
+      function valueAt(x) {
+        let v = 0.5;
+        stars.forEach(function (s, i) {
+          const r = s.getBoundingClientRect();
+          if (x < r.right) v = x < r.left + r.width / 2 ? i + 1 : i + 0.5;
+        });
+        return v;
+      }
+      function paint(v) {
+        stars.forEach(function (s, i) {
+          s.style.setProperty('--fill', v >= i + 1 ? '100%' : v >= i + 0.5 ? '50%' : '0%');
+        });
+        num.textContent = v;
+        num.classList.remove('muted');
+      }
+      form.addEventListener('pointerdown', function (e) {
+        if (!e.target.closest('.star')) return;
+        form.setPointerCapture(e.pointerId);
+        paint(value = valueAt(e.clientX));
+      });
+      form.addEventListener('pointermove', function (e) {
+        if (value !== null) paint(value = valueAt(e.clientX));
+      });
+      form.addEventListener('pointerup', function () {
+        if (value === null) return;
+        const field = document.createElement('input');
+        field.type = 'hidden'; field.name = 'stars'; field.value = value;
+        form.appendChild(field);
+        form.submit();
+      });
+      form.addEventListener('pointercancel', function () { location.reload(); });
+      // A pointer tap is handled above; only keyboard clicks (detail 0) reach the buttons.
+      form.addEventListener('click', function (e) {
+        if (e.detail && e.target.closest('.star')) e.preventDefault();
+      });
+    })();
+  </script>
+
   {% if servings or total_time %}
   <div class="infobar">
     {% if servings %}
