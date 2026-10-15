@@ -445,6 +445,22 @@ def accept_invite(token: str, uid: str) -> Optional[str]:
     return row["from_uid"]
 
 
+def invite_from(token: str) -> Optional[str]:
+    """Who made a still-usable invite, without using it up."""
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT from_uid FROM friend_invites WHERE token_hash = %s "
+                           "AND used_by IS NULL AND expires_at > now()", (_hash(token),)).fetchone()
+    return row["from_uid"] if row else None
+
+
+def household_mates(uid: str) -> set[str]:
+    """Everyone sharing a household with uid (they share its book already)."""
+    try:
+        return {m for h in households(uid) for m in h.member_uids} - {uid}
+    except HouseholdsUnavailable:
+        return set()
+
+
 def friends_of(uid: str) -> list[dict]:
     with db.get_conn() as conn:
         return conn.execute(

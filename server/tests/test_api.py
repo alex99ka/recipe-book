@@ -713,3 +713,13 @@ def test_a_firestore_outage_falls_back_to_the_last_households_seen(client, monke
     # never seen before: a clear 503, not a crash (which the app shows as "no connection")
     r = client.get("/api/v1/me", headers=auth("tok-avital"))
     assert r.status_code == 503 and r.json()["error"] == "accounts_unavailable"
+
+
+def test_household_members_are_never_friends(client):
+    client.get("/api/v1/me", headers=auth("tok-avital"))
+    r = client.post(f"/api/v1/friends/invites/{invite(client)}/accept", headers=auth("tok-avital"))
+    assert r.status_code == 422 and r.json()["error"] == "same_household"
+    # a friendship from before the rule is hidden, and nothing can be sent through it
+    with db.get_conn() as conn:
+        conn.execute("INSERT INTO friendships (uid_a, uid_b) VALUES ('alex', 'avital')")
+    assert client.get("/api/v1/friends", headers=auth("tok-alex")).json() == []

@@ -14,6 +14,7 @@ No Mealie SDK dependency — the unofficial Python client is early-beta
 documented, stable REST API is more robust for a project this size.
 """
 import os
+import threading
 from typing import Optional
 
 import requests
@@ -25,7 +26,18 @@ MEALIE_URL = os.environ["MEALIE_URL"].rstrip("/")
 MEALIE_API_TOKEN = os.environ["MEALIE_API_TOKEN"]
 DISPLAY_TAG = os.environ.get("MEALIE_DISPLAY_TAG", "trmnl")
 
-_session = requests.Session()
+class _Limited(requests.Session):
+    """At most a few requests at a time. Mealie's database pool is 15
+    connections; 195 recipe opens at once (2026-10-15) exhausted it, and Mealie
+    then hung until restarted. Extra callers wait here instead."""
+    _gate = threading.BoundedSemaphore(6)
+
+    def request(self, *args, **kwargs):
+        with self._gate:
+            return super().request(*args, **kwargs)
+
+
+_session = _Limited()
 _session.headers.update({"Authorization": f"Bearer {MEALIE_API_TOKEN}"})
 
 

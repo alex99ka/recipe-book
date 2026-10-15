@@ -787,7 +787,10 @@ def _name(u: Optional[dict]) -> str:
 
 @router.get("/friends")
 def list_friends(ctx: Ctx = Depends(current)):
-    return [{"uid": f["uid"], "name": _name(f)} for f in books.friends_of(ctx.user.uid)]
+    # Household members share the book already, so they're never listed as friends.
+    mates = books.household_mates(ctx.user.uid)
+    return [{"uid": f["uid"], "name": _name(f)} for f in books.friends_of(ctx.user.uid)
+            if f["uid"] not in mates]
 
 
 @router.post("/friends/invites", status_code=201)
@@ -803,6 +806,9 @@ def accept_invite(token: str, authorization: str = Header("")):
     user = _verified(authorization)
     _limit(user.uid, "invite")
     books.touch_user(user)
+    if books.invite_from(token[:100]) in books.household_mates(user.uid):
+        raise ApiError(422, "same_household",
+                       "אתם כבר באותו בית, אז הספר כבר משותף לכם. אין צורך בחברות.")
     inviter = books.accept_invite(token[:100], user.uid)
     if not inviter:
         raise ApiError(404, "invite_invalid",
@@ -830,7 +836,8 @@ def _note(raw: str) -> str:
 
 def _friend_book(ctx: Ctx, to_uid: str) -> str:
     """The book a friend receives into: their first, as /me defaults to."""
-    f = books.user(to_uid) if books.are_friends(ctx.user.uid, to_uid) else None
+    f = (books.user(to_uid) if books.are_friends(ctx.user.uid, to_uid)
+         and to_uid not in books.household_mates(ctx.user.uid) else None)
     if not f:
         raise ApiError(404, "not_friend", "החבר לא נמצא.")
     try:
