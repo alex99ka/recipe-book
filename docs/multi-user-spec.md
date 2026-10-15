@@ -232,3 +232,12 @@ compose in `deploy/recipe-server-friend` is then no longer needed.
    every release.
 2. The Jinja pages are retired. The PC uses the web build of the same app.
 3. The name under the icon is "ספר מתכונים".
+4. **The book's own cookbooks** (2026-10-15): people make cookbooks in the app
+   (`collections`, `collection_recipes`). They belong to the book, so the whole
+   household shares them, and a recipe can be in any number of them. A recipe
+   joins one from the recipe screen or while it is being added. The scanned
+   cookbooks (`cookbooks.py`, tag-based) stay as they are.
+5. **Sharing a cookbook** (phase 3, with friends): sends a **copy** of the
+   cookbook and all its recipes, Hebrew included, into the friend's book, the
+   same way a single recipe is sent. Later changes don't follow it.
+6. Recipes from TikTok get a button at the top of the recipe that opens the video.

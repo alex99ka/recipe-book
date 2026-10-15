@@ -42,6 +42,25 @@ CREATE INDEX IF NOT EXISTS book_recipes_book ON book_recipes (book_key);
 -- notice the deletion. Lookups by slug always confirm the id (api._get).
 CREATE INDEX IF NOT EXISTS book_recipes_slug ON book_recipes (slug);
 
+-- Cookbooks people make in the app, shared by everyone in the book. They only
+-- group the book's own recipes, and a recipe can be in any number of them.
+-- (The scanned cookbooks in cookbooks.py are tags and stay separate.)
+CREATE TABLE IF NOT EXISTS collections (
+    id         BIGSERIAL PRIMARY KEY,
+    book_key   TEXT NOT NULL REFERENCES books(book_key),
+    title      TEXT NOT NULL,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS collections_book ON collections (book_key);
+CREATE TABLE IF NOT EXISTS collection_recipes (
+    collection_id BIGINT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    -- Deleting the recipe (remove_recipe) drops it from every cookbook.
+    recipe_id     TEXT NOT NULL REFERENCES book_recipes(recipe_id) ON DELETE CASCADE,
+    added_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (collection_id, recipe_id)
+);
+
 -- Recipes created through the API, per book per month, for the cost cap.
 CREATE TABLE IF NOT EXISTS book_usage (
     book_key TEXT NOT NULL,
@@ -141,6 +160,72 @@ def set_slug(recipe_id: str, slug: str):
 def remove_recipe(recipe_id: str):
     with db.get_conn() as conn:
         conn.execute("DELETE FROM book_recipes WHERE recipe_id = %s", (recipe_id,))
+
+
+# ---------- the book's own cookbooks ----------
+
+def collections_in(book_key: str) -> list[dict]:
+    """Oldest first, each with its recipe count and the most recently added
+    recipe (its photo is the cover)."""
+    with db.get_conn() as conn:
+        return conn.execute(
+            "SELECT c.id, c.title, count(cr.recipe_id) AS count, "
+            "  (SELECT recipe_id FROM collection_recipes WHERE collection_id = c.id "
+            "   ORDER BY added_at DESC LIMIT 1) AS cover_recipe "
+            "FROM collections c LEFT JOIN collection_recipes cr ON cr.collection_id = c.id "
+            "WHERE c.book_key = %s GROUP BY c.id ORDER BY c.created_at, c.id",
+            (book_key,)).fetchall()
+
+
+def collection(collection_id: int) -> Optional[dict]:
+    with db.get_conn() as conn:
+        return conn.execute("SELECT * FROM collections WHERE id = %s",
+                            (collection_id,)).fetchone()
+
+
+def create_collection(book_key: str, title: str, uid: str) -> dict:
+    with db.get_conn() as conn:
+        return conn.execute(
+            "INSERT INTO collections (book_key, title, created_by) VALUES (%s, %s, %s) "
+            "RETURNING id, title", (book_key, title, uid)).fetchone()
+
+
+def rename_collection(collection_id: int, title: str):
+    with db.get_conn() as conn:
+        conn.execute("UPDATE collections SET title = %s WHERE id = %s", (title, collection_id))
+
+
+def delete_collection(collection_id: int):
+    """The cookbook only; its recipes stay in the book."""
+    with db.get_conn() as conn:
+        conn.execute("DELETE FROM collections WHERE id = %s", (collection_id,))
+
+
+def add_to_collection(collection_id: int, recipe_id: str):
+    with db.get_conn() as conn:
+        conn.execute("INSERT INTO collection_recipes (collection_id, recipe_id) VALUES (%s, %s) "
+                     "ON CONFLICT DO NOTHING", (collection_id, recipe_id))
+
+
+def remove_from_collection(collection_id: int, recipe_id: str):
+    with db.get_conn() as conn:
+        conn.execute("DELETE FROM collection_recipes WHERE collection_id = %s AND recipe_id = %s",
+                     (collection_id, recipe_id))
+
+
+def collection_recipe_ids(collection_id: int) -> list[str]:
+    """In the order they were added: a cookbook reads like one."""
+    with db.get_conn() as conn:
+        return [r["recipe_id"] for r in conn.execute(
+            "SELECT recipe_id FROM collection_recipes WHERE collection_id = %s "
+            "ORDER BY added_at, recipe_id", (collection_id,)).fetchall()]
+
+
+def collections_of(recipe_id: str) -> list[int]:
+    with db.get_conn() as conn:
+        return [r["collection_id"] for r in conn.execute(
+            "SELECT collection_id FROM collection_recipes WHERE recipe_id = %s "
+            "ORDER BY collection_id", (recipe_id,)).fetchall()]
 
 
 # ---------- usage cap ----------

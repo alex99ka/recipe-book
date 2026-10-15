@@ -370,3 +370,91 @@ def test_upload_photo_of_recipe_with_dish_photo(client, mealie_fake, monkeypatch
     rid = r.json()["id"]
     assert books.owner_of(rid)["book_key"] == HOME_KEY
     assert mealie_fake.images[rid] == b"DISH"
+
+
+# ---------- the book's own cookbooks ----------
+
+def new_collection(client, title, token="tok-alex"):
+    r = client.post("/api/v1/collections", json={"title": title}, headers=auth(token))
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def test_collections_group_recipes_and_a_recipe_can_be_in_several(client, mealie_fake):
+    h = auth("tok-alex")
+    soup, stew = own(mealie_fake, "Soup")["id"], own(mealie_fake, "Stew")["id"]
+    winter, quick = new_collection(client, "  חורף  "), new_collection(client, "מהיר")
+    for cid, rid in [(winter, stew), (winter, soup), (quick, soup)]:
+        assert client.put(f"/api/v1/collections/{cid}/recipes/{rid}", headers=h).status_code == 204
+    # adding twice is harmless
+    assert client.put(f"/api/v1/collections/{winter}/recipes/{soup}", headers=h).status_code == 204
+
+    listed = {c["title"]: c["count"] for c in client.get("/api/v1/collections", headers=h).json()}
+    assert listed == {"חורף": 2, "מהיר": 1}          # title trimmed
+    assert client.get(f"/api/v1/recipes/{soup}", headers=h).json()["collections"] == [winter, quick]
+    # a cookbook reads in the order recipes were added
+    assert [x["name"] for x in client.get(f"/api/v1/recipes?collection={winter}", headers=h).json()] \
+        == ["Stew", "Soup"]
+    # the household shares them
+    assert {c["id"] for c in client.get("/api/v1/collections", headers=auth("tok-avital")).json()} \
+        == {winter, quick}
+
+    assert client.delete(f"/api/v1/collections/{winter}/recipes/{stew}", headers=h).status_code == 204
+    assert client.patch(f"/api/v1/collections/{winter}", json={"title": "חורף קר"},
+                        headers=h).json()["title"] == "חורף קר"
+    assert client.delete(f"/api/v1/collections/{quick}", headers=h).status_code == 204
+    assert [c["title"] for c in client.get("/api/v1/collections", headers=h).json()] == ["חורף קר"]
+    assert client.get(f"/api/v1/recipes/{soup}", headers=h).status_code == 200   # recipe stays
+
+
+def test_other_books_collections_are_404_on_every_route(client, mealie_fake):
+    mine, theirs_recipe = own(mealie_fake, "Mine")["id"], own(mealie_fake, "Theirs", FRIENDS_KEY)["id"]
+    theirs = new_collection(client, "Theirs", "tok-friend")
+    ours = new_collection(client, "Ours")
+    h = auth("tok-alex")
+    calls = [
+        client.get(f"/api/v1/recipes?collection={theirs}", headers=h),
+        client.patch(f"/api/v1/collections/{theirs}", json={"title": "x"}, headers=h),
+        client.delete(f"/api/v1/collections/{theirs}", headers=h),
+        client.put(f"/api/v1/collections/{theirs}/recipes/{mine}", headers=h),
+        client.delete(f"/api/v1/collections/{theirs}/recipes/{theirs_recipe}", headers=h),
+        client.put(f"/api/v1/collections/{ours}/recipes/{theirs_recipe}", headers=h),
+        client.get("/api/v1/recipes?collection=abc", headers=h),
+    ]
+    assert [c.status_code for c in calls] == [404] * len(calls)
+    assert [c["title"] for c in client.get("/api/v1/collections", headers=h).json()] == ["Ours"]
+    assert books.collection(theirs)["title"] == "Theirs"            # untouched
+    assert books.collection_recipe_ids(ours) == []
+
+
+def test_new_recipe_goes_into_cookbooks_and_bad_ids_create_nothing(client, mealie_fake):
+    h = auth("tok-alex")
+    cid = new_collection(client, "Dinners")
+    r = client.post("/api/v1/recipes", json={"text": "recipe", "collections": [cid, cid]}, headers=h)
+    assert r.status_code == 202
+    first = r.json()["id"]
+    assert books.collection_recipe_ids(cid) == [first]
+
+    theirs = new_collection(client, "Theirs", "tok-friend")
+    before = books.creates_this_month(HOME_KEY)
+    r = client.post("/api/v1/recipes", json={"text": "recipe", "collections": [theirs]}, headers=h)
+    assert r.status_code == 404
+    assert books.creates_this_month(HOME_KEY) == before                # not counted
+    r = client.post("/api/v1/recipes/upload", headers=h, data={"collections": f"{cid},x"},
+                    files={"source": ("r.jpg", b"img", "image/jpeg")})
+    assert r.status_code == 404 and books.collection_recipe_ids(cid) == [first]
+
+
+def test_deleting_a_recipe_takes_it_out_of_every_cookbook(client, mealie_fake):
+    rid = own(mealie_fake, "Gone")["id"]
+    cid = new_collection(client, "Box")
+    client.put(f"/api/v1/collections/{cid}/recipes/{rid}", headers=auth("tok-alex"))
+    assert client.delete(f"/api/v1/recipes/{rid}", headers=auth("tok-alex")).status_code == 204
+    assert books.collection_recipe_ids(cid) == []
+
+
+def test_cookbook_titles_are_checked(client):
+    h = auth("tok-alex")
+    for bad in ["", "   ", "x" * 81]:
+        r = client.post("/api/v1/collections", json={"title": bad}, headers=h)
+        assert r.status_code == 422 and r.json()["error"] == "bad_title"

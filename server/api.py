@@ -23,7 +23,7 @@ from typing import Optional
 from urllib.parse import quote
 
 import requests
-from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -323,8 +323,16 @@ def _parse_stars(value: Optional[str]):
 
 @router.get("/recipes")
 def list_recipes(q: str = "", cookbook: str = "", tag: str = "", minStars: str = "",
-                 ctx: Ctx = Depends(current)):
+                 collection: str = "", ctx: Ctx = Depends(current)):
+    members = None
+    if collection:
+        if not collection.isdigit():
+            raise ApiError(404, "not_found", "ספר המתכונים לא נמצא.")
+        members = books.collection_recipe_ids(_collection(ctx, int(collection))["id"])
     items, mine = _book_items(ctx)
+    if members is not None:                  # a cookbook of the book's own reads in the order added
+        order = {rid: i for i, rid in enumerate(members)}
+        items = sorted((r for r in items if r["id"] in order), key=lambda r: order[r["id"]])
     translations = {t["mealie_slug"]: t for t in db.list_translations()}
     ratings = db.get_ratings()
     min_stars = _parse_stars(minStars)
@@ -392,6 +400,7 @@ def _detail(r: dict, row: dict) -> dict:
         "translating": not tr and _translating(r["slug"]),
         "copiedFrom": row.get("copied_from"),
         "book": row["book_key"],
+        "collections": books.collections_of(row["recipe_id"]),
     }
 
 
@@ -409,6 +418,7 @@ def get_recipe(recipe_id: str, ctx: Ctx = Depends(current)):
 class NewRecipe(BaseModel):
     url: str = ""
     text: str = ""
+    collections: list[int] = []          # the book's own cookbooks to put it in
 
 
 def _check_quota(ctx: Ctx):
@@ -418,10 +428,13 @@ def _check_quota(ctx: Ctx):
                        f"הגעתם למכסה של {MAX_CREATES_PER_MONTH} מתכונים חדשים החודש.")
 
 
-def _created(ctx: Ctx, slug: str, with_photo: bool = False) -> JSONResponse:
+def _created(ctx: Ctx, slug: str, with_photo: bool = False,
+             collection_ids: tuple[int, ...] = ()) -> JSONResponse:
     r = mealie_client.get_recipe(slug)
     books.add_recipe(r["id"], r["slug"], ctx.book["key"], ctx.user.uid)
     books.count_create(ctx.book["key"])
+    for cid in collection_ids:
+        books.add_to_collection(cid, r["id"])
     _after_create(r["slug"], with_photo)
     return JSONResponse({"id": r["id"], "translating": True}, status_code=202)
 
@@ -465,6 +478,8 @@ def create_recipe(body: NewRecipe, ctx: Ctx = Depends(current)):
         raise ApiError(422, "bad_url", "הקישור צריך להתחיל ב-http.")
     if not url and not text:
         raise ApiError(422, "empty", "הדביקו קישור או טקסט של מתכון.")
+    # Checked before anything is created or counted against the monthly cap.
+    cids = tuple(_collection(ctx, cid)["id"] for cid in dict.fromkeys(body.collections))
     _check_quota(ctx)
     try:
         slug = _from_url(url) if url else _web()._create_from_text(text)
@@ -472,7 +487,7 @@ def create_recipe(body: NewRecipe, ctx: Ctx = Depends(current)):
         raise ApiError(502, "backend_unavailable", "שגיאה בשמירת המתכון.")
     if not slug:
         raise ApiError(422, "no_recipe", "לא זיהיתי מתכון.")
-    return _created(ctx, slug)
+    return _created(ctx, slug, collection_ids=cids)
 
 
 MAX_UPLOAD = 15 * 1024 * 1024
@@ -489,9 +504,14 @@ async def _read_upload(f: Optional[UploadFile]) -> Optional[bytes]:
 
 @router.post("/recipes/upload")
 async def create_from_file(source: UploadFile = File(...), photo: Optional[UploadFile] = File(None),
-                           ctx: Ctx = Depends(current)):
+                           collections: str = Form(""), ctx: Ctx = Depends(current)):
     """From a photo of a recipe (printed or handwritten) or a PDF. `photo` is an
-    optional picture of the dish to attach."""
+    optional picture of the dish to attach; `collections` is comma-separated
+    ids of the book's own cookbooks to put it in."""
+    raw_ids = [x.strip() for x in collections.split(",") if x.strip()]
+    if not all(x.isdigit() for x in raw_ids):
+        raise ApiError(404, "not_found", "ספר המתכונים לא נמצא.")
+    cids = tuple(_collection(ctx, int(x))["id"] for x in dict.fromkeys(raw_ids))
     data = await _read_upload(source)
     if not data:
         raise ApiError(422, "empty", "לא נבחר קובץ.")
@@ -513,7 +533,7 @@ async def create_from_file(source: UploadFile = File(...), photo: Optional[Uploa
             raise ApiError(502, "backend_unavailable", "שגיאה בשמירת המתכון.")
         if not slug:
             raise ApiError(422, "no_recipe", "לא זיהיתי מתכון.")
-        return _created(ctx, slug, with_photo=bool(dish))
+        return _created(ctx, slug, with_photo=bool(dish), collection_ids=cids)
 
     return await run_in_threadpool(work)
 
@@ -658,6 +678,80 @@ def shopping_list(recipe_id: str, body: ShoppingRequest, ctx: Ctx = Depends(curr
     payload = json.dumps({"recipe": d["title"], "items": [i.model_dump() for i in items]},
                          ensure_ascii=False)
     return {"url": f"{todo}/import#{quote(payload, safe='')}"}
+
+
+# ---------- routes: the book's own cookbooks ----------
+
+MAX_COLLECTIONS = 200
+
+
+class CollectionBody(BaseModel):
+    title: str
+
+
+def _collection(ctx: Ctx, collection_id: int) -> dict:
+    """A cookbook of the book being viewed; 404 for any other, as for recipes."""
+    c = books.collection(collection_id)
+    if not c or c["book_key"] != ctx.book["key"]:
+        raise ApiError(404, "not_found", "ספר המתכונים לא נמצא.")
+    return c
+
+
+def _title(raw: str) -> str:
+    title = " ".join((raw or "").split())
+    if not 1 <= len(title) <= 80:
+        raise ApiError(422, "bad_title", "שם הספר צריך להיות באורך 1 עד 80 תווים.")
+    return title
+
+
+@router.get("/collections")
+def list_collections(ctx: Ctx = Depends(current)):
+    rows = books.collections_in(ctx.book["key"])
+    if not rows:
+        return []
+    by_id = {r["id"]: r for r in _book_items(ctx)[0]}   # for the cover photo's signed URL
+    return [{"id": c["id"], "title": c["title"], "count": c["count"],
+             "cover": _image(by_id[c["cover_recipe"]]) if c["cover_recipe"] in by_id else None}
+            for c in rows]
+
+
+@router.post("/collections", status_code=201)
+def create_collection(body: CollectionBody, ctx: Ctx = Depends(current)):
+    title = _title(body.title)
+    if len(books.collections_in(ctx.book["key"])) >= MAX_COLLECTIONS:
+        raise ApiError(422, "too_many", f"אפשר עד {MAX_COLLECTIONS} ספרי מתכונים.")
+    c = books.create_collection(ctx.book["key"], title, ctx.user.uid)
+    return {"id": c["id"], "title": c["title"], "count": 0, "cover": None}
+
+
+@router.patch("/collections/{collection_id}")
+def rename_collection(collection_id: int, body: CollectionBody, ctx: Ctx = Depends(current)):
+    c = _collection(ctx, collection_id)
+    title = _title(body.title)
+    books.rename_collection(c["id"], title)
+    return {"id": c["id"], "title": title}
+
+
+@router.delete("/collections/{collection_id}", status_code=204)
+def delete_collection(collection_id: int, ctx: Ctx = Depends(current)):
+    """The cookbook only: its recipes stay in the book."""
+    books.delete_collection(_collection(ctx, collection_id)["id"])
+    return Response(status_code=204)
+
+
+@router.put("/collections/{collection_id}/recipes/{recipe_id}", status_code=204)
+def add_to_collection(collection_id: int, recipe_id: str, ctx: Ctx = Depends(current)):
+    c = _collection(ctx, collection_id)
+    if _owned(ctx, recipe_id)["book_key"] != c["book_key"]:
+        raise ApiError(404, "not_found", "המתכון לא נמצא.")
+    books.add_to_collection(c["id"], recipe_id)
+    return Response(status_code=204)
+
+
+@router.delete("/collections/{collection_id}/recipes/{recipe_id}", status_code=204)
+def remove_from_collection(collection_id: int, recipe_id: str, ctx: Ctx = Depends(current)):
+    books.remove_from_collection(_collection(ctx, collection_id)["id"], recipe_id)
+    return Response(status_code=204)
 
 
 # ---------- routes: images (signed, no bearer: <img> can't send one) ----------

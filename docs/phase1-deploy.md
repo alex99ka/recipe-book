@@ -147,7 +147,7 @@ optional and picks a book from `/me`.
 | GET | `/recipes?q=&cookbook=&tag=&minStars=` | summaries |
 | GET | `/tags` | tags and categories used in this book |
 | GET | `/recipes/{id}` | full recipe; starts the Hebrew translation if missing |
-| POST | `/recipes` `{url}` or `{text}` | 202 `{id}`; Hebrew, photo and tags follow |
+| POST | `/recipes` `{url}` or `{text}`, optional `collections: [id]` | 202 `{id}`; Hebrew, photo and tags follow |
 | POST | `/recipes/upload` (multipart `source`, optional `photo`) | from a photo of a recipe or a PDF |
 | PATCH | `/recipes/{id}` `{name, tags, categories, sourceUrl}` | |
 | DELETE | `/recipes/{id}` | |
@@ -155,6 +155,11 @@ optional and picks a book from `/me`.
 | PUT | `/recipes/{id}/rating` `{stars}` | 0.5–5 in half steps, or null |
 | GET/PUT | `/recipes/{id}/prices` | |
 | POST | `/recipes/{id}/shopping-list` `{lines?}` | `{url}` that opens the to-do app's import |
+| GET | `/collections` | the book's own cookbooks, with counts and a cover |
+| POST | `/collections` `{title}` | 201; shared by everyone in the book |
+| PATCH / DELETE | `/collections/{id}` | rename; delete (its recipes stay) |
+| PUT / DELETE | `/collections/{id}/recipes/{recipeId}` | a recipe can be in any number of them |
+| GET | `/recipes?collection={id}` | a cookbook's recipes, in the order added |
 | GET | `/images/{id}?v&sig`, `/covers/{name}?sig` | signed, no token (for `<img>`) |
 | GET | `/health` | no token |
 
