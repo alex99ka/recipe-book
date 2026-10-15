@@ -91,6 +91,7 @@ LIMITS = {
     "ai": (30, 3600),          # other Claude calls (shopping list): 30 an hour
     "invite": (20, 86400),     # making or accepting friend invites: 20 a day
     "send": (30, 3600),        # sending to friends (each a Mealie copy): 30 an hour
+    "comment": (120, 3600),    # comments: 120 an hour
 }
 
 
@@ -813,6 +814,14 @@ def remove_friend(uid: str, ctx: Ctx = Depends(current)):
 
 class SendBody(BaseModel):
     to: str
+    note: str = ""                       # shown to the friend; starts the conversation
+
+
+def _note(raw: str) -> str:
+    note = raw.strip()
+    if len(note) > MAX_COMMENT:
+        raise ApiError(422, "too_long", f"עד {MAX_COMMENT} תווים.")
+    return note
 
 
 def _friend_book(ctx: Ctx, to_uid: str) -> str:
@@ -823,7 +832,7 @@ def _friend_book(ctx: Ctx, to_uid: str) -> str:
     return books.books_for(accounts.User(f["uid"], f["email"], f["name"]))[0]["key"]
 
 
-def _copy(row: dict, dest_key: str, from_uid: str) -> tuple[str, str]:
+def _copy(row: dict, dest_key: str, from_uid: str, to_uid: str) -> tuple[str, str]:
     """Copies a recipe into another book with its photo, Hebrew and prices, so
     the copy costs no Claude call. Returns (new id, Hebrew title)."""
     r = _get(row)
@@ -831,7 +840,7 @@ def _copy(row: dict, dest_key: str, from_uid: str) -> tuple[str, str]:
         new = mealie_client.get_recipe(mealie_client.duplicate_recipe(r["slug"], r["name"]))
     except requests.RequestException:
         raise ApiError(502, "backend_unavailable", "שגיאה בהעתקת המתכון.")
-    books.claim_copy(new["id"], new["slug"], dest_key, from_uid, row["recipe_id"])
+    books.claim_copy(new["id"], new["slug"], dest_key, from_uid, row["recipe_id"], to_uid)
     tr = db.get_translation(r["slug"])
     if tr:
         # Stamped with the copy's own updatedAt, or it would look stale and be redone.
@@ -848,9 +857,12 @@ def _copy(row: dict, dest_key: str, from_uid: str) -> tuple[str, str]:
 def send_recipe(recipe_id: str, body: SendBody, ctx: Ctx = Depends(current)):
     row = _owned(ctx, recipe_id)
     dest = _friend_book(ctx, body.to)
+    note = _note(body.note)
     _limit(ctx.user.uid, "send")
-    new_id, title = _copy(row, dest, ctx.user.uid)
-    books.add_to_inbox(body.to, ctx.user.uid, dest, title, [new_id])
+    new_id, title = _copy(row, dest, ctx.user.uid, body.to)
+    if note:
+        books.add_comment(new_id, ctx.user.uid, note)
+    books.add_to_inbox(body.to, ctx.user.uid, dest, title, [new_id], note=note)
     return {"sent": 1}
 
 
@@ -866,19 +878,82 @@ def send_collection(collection_id: int, body: SendBody, ctx: Ctx = Depends(curre
         raise ApiError(422, "too_many", f"אפשר לשלוח ספר של עד {MAX_SEND} מתכונים.")
     if len(books.collections_in(dest)) >= MAX_COLLECTIONS:
         raise ApiError(422, "too_many", "לחבר כבר יש יותר מדי ספרי מתכונים.")
+    note = _note(body.note)
     _limit(ctx.user.uid, "send")
     copy_of = books.create_collection(dest, c["title"], ctx.user.uid)
     copies: list[str] = []
     try:
         for rid in ids:
-            new_id, _ = _copy(books.owner_of(rid), dest, ctx.user.uid)
+            new_id, _ = _copy(books.owner_of(rid), dest, ctx.user.uid, body.to)
             books.add_to_collection(copy_of["id"], new_id)
             copies.append(new_id)
     finally:
         # Even after a failure part way, what was copied shows up in the
         # friend's inbox, where "discard" can remove it.
-        books.add_to_inbox(body.to, ctx.user.uid, dest, c["title"], copies, copy_of["id"])
+        books.add_to_inbox(body.to, ctx.user.uid, dest, c["title"], copies, copy_of["id"], note)
     return {"sent": len(copies)}
+
+
+# ---------- routes: comments ----------
+# A recipe's comments are seen by its book. A copy's comments are also the
+# conversation with whoever sent it: the sender's book sees them on the
+# original, one thread per copy, and can answer there.
+
+MAX_COMMENT = 1000
+
+
+class CommentBody(BaseModel):
+    body: str
+    thread: Optional[str] = None         # a copy of this recipe: answer in its conversation
+
+
+def _comment_out(c: dict, ctx: Ctx) -> dict:
+    return {"id": c["id"], "author": c["author"], "body": c["body"],
+            "mine": c["uid"] == ctx.user.uid, "createdAt": c["created_at"].isoformat()}
+
+
+@router.get("/recipes/{recipe_id}/comments")
+def comments(recipe_id: str, ctx: Ctx = Depends(current)):
+    row = _owned(ctx, recipe_id)
+    copies = [c for c in books.copies_of(recipe_id) if c["recipe_id"] != recipe_id]
+    by_recipe: dict[str, list] = defaultdict(list)
+    for c in books.comments_on([recipe_id] + [c["recipe_id"] for c in copies]):
+        by_recipe[c["recipe_id"]].append(_comment_out(c, ctx))
+    sender = books.user(row["added_by_uid"]) if row.get("copied_from") else None
+    return {
+        "comments": by_recipe[recipe_id],
+        # On a copy: who sent it, who also reads these comments.
+        "sentBy": _name(sender) if sender else None,
+        "threads": [{"copyId": c["recipe_id"], "friend": _name(books.user(c["sent_to"] or "")),
+                     "comments": by_recipe[c["recipe_id"]]} for c in copies],
+    }
+
+
+@router.post("/recipes/{recipe_id}/comments", status_code=201)
+def add_comment(recipe_id: str, body: CommentBody, ctx: Ctx = Depends(current)):
+    _owned(ctx, recipe_id)
+    text = body.body.strip()
+    if not 1 <= len(text) <= MAX_COMMENT:
+        raise ApiError(422, "bad_comment", f"תגובה של 1 עד {MAX_COMMENT} תווים.")
+    target = recipe_id
+    if body.thread:
+        copy = books.owner_of(body.thread)
+        if not copy or copy["copied_from"] != recipe_id:
+            raise ApiError(404, "not_found", "השיחה לא נמצאה.")
+        target = copy["recipe_id"]
+    _limit(ctx.user.uid, "comment")
+    cid = books.add_comment(target, ctx.user.uid, text)
+    return _comment_out(next(c for c in books.comments_on([target]) if c["id"] == cid), ctx)
+
+
+@router.delete("/comments/{comment_id}", status_code=204)
+def delete_comment(comment_id: int, ctx: Ctx = Depends(current)):
+    """Your own comments only."""
+    c = books.comment(comment_id)
+    if not c or c["uid"] != ctx.user.uid:
+        raise ApiError(404, "not_found", "התגובה לא נמצאה.")
+    books.delete_comment(c["id"])
+    return Response(status_code=204)
 
 
 # ---------- routes: inbox ----------
@@ -893,7 +968,7 @@ def _inbox_item(ctx: Ctx, item_id: int) -> dict:
 @router.get("/inbox")
 def inbox(ctx: Ctx = Depends(current)):
     return [{
-        "id": i["id"], "from": i["from_name"], "title": i["title"],
+        "id": i["id"], "from": i["from_name"], "title": i["title"], "note": i["note"],
         "count": len(i["recipe_ids"]),
         "recipeId": None if i["collection_id"] or not i["recipe_ids"] else i["recipe_ids"][0],
         "collectionId": i["collection_id"],

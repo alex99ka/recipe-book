@@ -111,6 +111,21 @@ CREATE TABLE IF NOT EXISTS inbox (
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS inbox_to ON inbox (to_uid);
+ALTER TABLE inbox ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '';
+-- Who a copy was sent to, for naming the conversation on the original.
+ALTER TABLE book_recipes ADD COLUMN IF NOT EXISTS sent_to TEXT;
+
+-- Comments on a recipe, seen by everyone in its book. On a copy a friend
+-- sent, they are also the conversation with the sender, who sees them on
+-- the original (api.comments).
+CREATE TABLE IF NOT EXISTS recipe_comments (
+    id         BIGSERIAL PRIMARY KEY,
+    recipe_id  TEXT NOT NULL REFERENCES book_recipes(recipe_id) ON DELETE CASCADE,
+    uid        TEXT NOT NULL,
+    body       TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS recipe_comments_recipe ON recipe_comments (recipe_id, created_at);
 """
 
 
@@ -162,17 +177,57 @@ def add_recipe(recipe_id: str, slug: str, book_key: str, uid: str = "",
             (recipe_id, slug, book_key, uid, copied_from))
 
 
-def claim_copy(recipe_id: str, slug: str, book_key: str, uid: str, copied_from: str):
+def claim_copy(recipe_id: str, slug: str, book_key: str, uid: str, copied_from: str,
+               sent_to: str):
     """A copy is a brand-new Mealie recipe, so this overwrites: an orphan
     adoption racing the copy must not keep it in the wrong book."""
     with db.get_conn() as conn:
         conn.execute(
-            "INSERT INTO book_recipes (recipe_id, slug, book_key, added_by_uid, copied_from) "
-            "VALUES (%s, %s, %s, %s, %s) "
+            "INSERT INTO book_recipes (recipe_id, slug, book_key, added_by_uid, copied_from, sent_to) "
+            "VALUES (%s, %s, %s, %s, %s, %s) "
             "ON CONFLICT (recipe_id) DO UPDATE SET slug = excluded.slug, "
             "  book_key = excluded.book_key, added_by_uid = excluded.added_by_uid, "
-            "  copied_from = excluded.copied_from",
-            (recipe_id, slug, book_key, uid, copied_from))
+            "  copied_from = excluded.copied_from, sent_to = excluded.sent_to",
+            (recipe_id, slug, book_key, uid, copied_from, sent_to))
+
+
+def copies_of(recipe_id: str) -> list[dict]:
+    """Copies sent from this recipe that still exist, oldest first."""
+    with db.get_conn() as conn:
+        return conn.execute(
+            "SELECT recipe_id, sent_to, added_by_uid FROM book_recipes WHERE copied_from = %s "
+            "ORDER BY added_at", (recipe_id,)).fetchall()
+
+
+# ---------- comments ----------
+
+def comments_on(recipe_ids: list[str]) -> list[dict]:
+    """Oldest first, with the author's name."""
+    if not recipe_ids:
+        return []
+    with db.get_conn() as conn:
+        return conn.execute(
+            "SELECT c.id, c.recipe_id, c.uid, c.body, c.created_at, "
+            "  coalesce(nullif(u.name, ''), u.email, '') AS author "
+            "FROM recipe_comments c LEFT JOIN app_users u ON u.uid = c.uid "
+            "WHERE c.recipe_id = ANY(%s) ORDER BY c.created_at, c.id", (recipe_ids,)).fetchall()
+
+
+def add_comment(recipe_id: str, uid: str, body: str) -> int:
+    with db.get_conn() as conn:
+        return conn.execute(
+            "INSERT INTO recipe_comments (recipe_id, uid, body) VALUES (%s, %s, %s) RETURNING id",
+            (recipe_id, uid, body)).fetchone()["id"]
+
+
+def comment(comment_id: int) -> Optional[dict]:
+    with db.get_conn() as conn:
+        return conn.execute("SELECT * FROM recipe_comments WHERE id = %s", (comment_id,)).fetchone()
+
+
+def delete_comment(comment_id: int):
+    with db.get_conn() as conn:
+        conn.execute("DELETE FROM recipe_comments WHERE id = %s", (comment_id,))
 
 
 def owner_of(recipe_id: str) -> Optional[dict]:
@@ -381,12 +436,12 @@ def unfriend(x: str, y: str):
 # ---------- inbox ----------
 
 def add_to_inbox(to_uid: str, from_uid: str, book_key: str, title: str,
-                 recipe_ids: list[str], collection_id: Optional[int] = None) -> int:
+                 recipe_ids: list[str], collection_id: Optional[int] = None, note: str = "") -> int:
     with db.get_conn() as conn:
         return conn.execute(
-            "INSERT INTO inbox (to_uid, from_uid, book_key, title, recipe_ids, collection_id) "
-            "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
-            (to_uid, from_uid, book_key, title, recipe_ids, collection_id)).fetchone()["id"]
+            "INSERT INTO inbox (to_uid, from_uid, book_key, title, recipe_ids, collection_id, note) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
+            (to_uid, from_uid, book_key, title, recipe_ids, collection_id, note)).fetchone()["id"]
 
 
 def inbox_for(uid: str) -> list[dict]:

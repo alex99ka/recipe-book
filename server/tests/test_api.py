@@ -646,3 +646,54 @@ def test_panel_links_to_a_household_with_the_code_it_shows(client, monkeypatch):
     assert client.get("/api/v1/panel", headers=h).json() == {"state": "taken"}
     assert client.post("/api/v1/panel/link", json={"code": code}, headers=h).status_code == 409
     assert client.get("/api/v1/calendars", headers=h).status_code == 404
+
+
+# ---------- comments and the conversation with a friend ----------
+
+def test_comments_are_the_books_and_a_sent_copy_is_a_conversation(client, mealie_fake):
+    src = own(mealie_fake, "Soup")["id"]
+    h, ah, fh = auth("tok-alex"), auth("tok-avital"), auth("tok-friend")
+    # the household shares a recipe's comments; nobody else sees them
+    r = client.post(f"/api/v1/recipes/{src}/comments", json={"body": " פחות מלח "}, headers=ah)
+    assert r.status_code == 201 and r.json()["body"] == "פחות מלח" and r.json()["mine"] is True
+    mine = client.get(f"/api/v1/recipes/{src}/comments", headers=h).json()
+    assert [(c["author"], c["mine"]) for c in mine["comments"]] == [("Avital", False)]
+    assert mine["threads"] == [] and mine["sentBy"] is None
+    assert client.get(f"/api/v1/recipes/{src}/comments", headers=fh).status_code == 404
+    assert client.post(f"/api/v1/recipes/{src}/comments", json={"body": "x"}, headers=fh).status_code == 404
+    for bad in ["", "   ", "x" * 1001]:
+        assert client.post(f"/api/v1/recipes/{src}/comments", json={"body": bad}, headers=h).status_code == 422
+
+    # sending with a note starts the conversation on the friend's copy
+    befriend(client)
+    assert client.post(f"/api/v1/recipes/{src}/send", json={"to": "friend", "note": "נסו עם כבש"},
+                       headers=h).status_code == 201
+    [item] = client.get("/api/v1/inbox", headers=fh).json()
+    assert item["note"] == "נסו עם כבש"
+    copy = item["recipeId"]
+    theirs = client.get(f"/api/v1/recipes/{copy}/comments", headers=fh).json()
+    assert theirs["sentBy"] == "Alex" and [c["body"] for c in theirs["comments"]] == ["נסו עם כבש"]
+    assert "פחות מלח" not in str(theirs)                 # the household's own comments stay home
+    client.post(f"/api/v1/recipes/{copy}/comments", json={"body": "יצא מעולה"}, headers=fh)
+
+    # the sender's household sees the conversation on the original and answers there
+    mine = client.get(f"/api/v1/recipes/{src}/comments", headers=ah).json()
+    [thread] = mine["threads"]
+    assert thread["copyId"] == copy and thread["friend"] == "Friend"
+    assert [c["body"] for c in thread["comments"]] == ["נסו עם כבש", "יצא מעולה"]
+    r = client.post(f"/api/v1/recipes/{src}/comments", json={"body": "שמח לשמוע", "thread": copy}, headers=h)
+    assert r.status_code == 201
+    assert [c["body"] for c in client.get(f"/api/v1/recipes/{copy}/comments", headers=fh).json()["comments"]] \
+        == ["נסו עם כבש", "יצא מעולה", "שמח לשמוע"]
+    # a thread must be a copy of this recipe
+    other = own(mealie_fake, "Other")["id"]
+    assert client.post(f"/api/v1/recipes/{other}/comments", json={"body": "x", "thread": copy},
+                       headers=h).status_code == 404
+
+    # only the author deletes a comment
+    cid = r.json()["id"]
+    assert client.delete(f"/api/v1/comments/{cid}", headers=fh).status_code == 404
+    assert client.delete(f"/api/v1/comments/{cid}", headers=h).status_code == 204
+    # discarding the copy ends the conversation
+    client.post(f"/api/v1/inbox/{item['id']}/discard", headers=fh)
+    assert client.get(f"/api/v1/recipes/{src}/comments", headers=h).json()["threads"] == []
