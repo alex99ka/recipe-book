@@ -48,21 +48,22 @@ CORS_ORIGINS=https://localhost,capacitor://localhost,http://localhost:8100,https
 
 ## 3. Deploy
 
-From the PC (adjust `~/recipes` to where the checkout lives on the Pi):
+The checkout on the Pi is `~/docker/trmnl-recipes` (plain files, not a git repo).
+From the PC:
 
 ```sh
 scp -i ~/.ssh/pi5 ~/.keystores/recipe-server-service-account.json \
-    alex99ka@pi5-home-server.local:recipes/deploy/recipe-server/service-account.json
+    alex99ka@pi5-home-server.local:docker/trmnl-recipes/deploy/recipe-server/service-account.json
 scp -i ~/.ssh/pi5 -r server/*.py server/requirements*.txt server/tests \
-    alex99ka@pi5-home-server.local:recipes/server/
+    alex99ka@pi5-home-server.local:docker/trmnl-recipes/server/
 scp -i ~/.ssh/pi5 deploy/recipe-server/docker-compose.yml \
-    alex99ka@pi5-home-server.local:recipes/deploy/recipe-server/
+    alex99ka@pi5-home-server.local:docker/trmnl-recipes/deploy/recipe-server/
 ```
 
 On the Pi:
 
 ```sh
-cd ~/recipes/deploy/recipe-server
+cd ~/docker/trmnl-recipes/deploy/recipe-server
 chmod 600 service-account.json
 # a backup first: the migration only adds rows, but cheap insurance
 docker compose exec db pg_dump -U recipes recipes > ~/recipes-backup-$(date +%F).sql
@@ -86,33 +87,36 @@ later through the LAN pages or Mealie join the same book automatically.
 
 ## 5. Tailscale Funnel (public HTTPS for `/api/v1` only)
 
-If Tailscale is not on the Pi yet:
+Tailscale already runs on the Pi as the `tailscale` Docker container (host
+network, compose in `~/tailscale`), node `pi5-home-server-ts`, and Funnel is
+already approved for the tailnet. Do not install it on the host as well. Expose
+only the API path, beside the existing `:8443` Funnel:
 
 ```sh
-curl -fsSL https://tailscale.com/install.sh | sh
-sudo tailscale up --accept-dns=false      # keep Pi-hole as the Pi's DNS
+docker exec tailscale tailscale funnel --bg --https=443 --set-path=/api/v1 http://127.0.0.1:8001/api/v1
+docker exec tailscale tailscale funnel status
 ```
 
-Then expose only the API path:
+`--set-path` keeps the `/api/v1` prefix (checked). `--bg` survives reboots. To
+undo: `docker exec tailscale tailscale funnel --https=443 --set-path=/api/v1 off`.
 
-```sh
-sudo tailscale funnel --bg --https=443 --set-path=/api/v1 http://127.0.0.1:8001/api/v1
-tailscale funnel status
+## 6. Check it from outside
+
+The PC is on the tailnet, so a plain request takes the private path. To go
+through the public Funnel entry instead, resolve the name with public DNS and pin
+it (PowerShell):
+
+```powershell
+$h = "pi5-home-server-ts.tail4f470e.ts.net"
+$ip = (Resolve-DnsName $h -Server 1.1.1.1 -Type A -DnsOnly | ? Type -eq A)[0].IPAddress
+curl.exe -s --resolve "${h}:443:$ip" "https://$h/api/v1/health"
 ```
 
-The first run prints a link to turn on HTTPS and Funnel for the tailnet. Open it
-and approve. Funnel then survives reboots (`--bg`).
-
-## 6. Check it from outside (phone on mobile data)
-
-| Request | Expected |
+| Request | Expected (all confirmed 2026-10-15) |
 |---|---|
-| `https://pi5-home-server.<tailnet>.ts.net/api/v1/health` | `{"ok":true}` |
-| `https://pi5-home-server.<tailnet>.ts.net/api/v1/me` | `401 {"error":"unauthenticated"}` |
-| `https://pi5-home-server.<tailnet>.ts.net/` and `/settings` | not served (404) |
-
-If `/api/v1/health` returns 404, Funnel stripped the path. Run
-`tailscale funnel status` and check that the target ends in `/api/v1`.
+| `/api/v1/health` | `{"ok":true}` |
+| `/api/v1/me` | `401 {"error":"unauthenticated"}` |
+| `/`, `/settings`, `/device/current`, `/api/v1/../settings` | 404 |
 
 Even if Funnel were ever set to forward everything, the server refuses
 non-API paths that arrive through a proxy (`Tailscale-Funnel-Request` /

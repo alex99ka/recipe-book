@@ -56,8 +56,10 @@ Decisions:
 
 ## Status
 
-**Phase 1 (server API) is written and tested (36 pytest tests against real
-Postgres), copied to the PC, NOT deployed and NOT committed.** Files:
+**Phase 1 is committed (`f5c5b21`) and deployed on the Pi (2026-10-15):** 195
+recipes migrated into household `בית` (`wvJT0AlaEMALyGPWBTIC`), and Funnel serves
+only `https://pi5-home-server-ts.tail4f470e.ts.net/api/v1` (checked from the public
+side). DB backup: `~/recipes-backup-2026-10-15.sql`. Files:
 - New: `server\api.py`, `server\accounts.py`, `server\books.py`,
   `server\migrate_books.py`, `server\tests\conftest.py`,
   `server\tests\test_api.py`, `server\requirements-dev.txt`,
