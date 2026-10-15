@@ -697,3 +697,19 @@ def test_comments_are_the_books_and_a_sent_copy_is_a_conversation(client, mealie
     # discarding the copy ends the conversation
     client.post(f"/api/v1/inbox/{item['id']}/discard", headers=fh)
     assert client.get(f"/api/v1/recipes/{src}/comments", headers=h).json()["threads"] == []
+
+
+def test_a_firestore_outage_falls_back_to_the_last_households_seen(client, monkeypatch):
+    import accounts
+    h = auth("tok-alex")
+    assert client.get("/api/v1/me", headers=h).json()["book"] == HOME_KEY     # seen once, remembered
+    accounts.forget()
+
+    def quota(uid):
+        raise RuntimeError("429 Quota exceeded")
+    monkeypatch.setattr(accounts, "households_for", quota)
+    r = client.get("/api/v1/me", headers=h)
+    assert r.status_code == 200 and r.json()["book"] == HOME_KEY
+    # never seen before: a clear 503, not a crash (which the app shows as "no connection")
+    r = client.get("/api/v1/me", headers=auth("tok-avital"))
+    assert r.status_code == 503 and r.json()["error"] == "accounts_unavailable"

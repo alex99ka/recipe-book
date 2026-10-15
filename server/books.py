@@ -12,8 +12,10 @@ Book keys:
                                does not inherit its book.
   user:<uid>                   someone in no household.
 """
+import dataclasses
 import hashlib
 import hmac
+import json
 import secrets
 from datetime import datetime, timezone
 from typing import Optional
@@ -112,6 +114,8 @@ CREATE TABLE IF NOT EXISTS inbox (
 );
 CREATE INDEX IF NOT EXISTS inbox_to ON inbox (to_uid);
 ALTER TABLE inbox ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '';
+-- Last households Firestore reported for each user (households()).
+ALTER TABLE app_users ADD COLUMN IF NOT EXISTS households JSONB;
 -- Who a copy was sent to, for naming the conversation on the original.
 ALTER TABLE book_recipes ADD COLUMN IF NOT EXISTS sent_to TEXT;
 
@@ -144,11 +148,40 @@ def user_key(uid: str) -> str:
     return f"user:{uid}"
 
 
-def books_for(user: accounts.User) -> list[dict]:
+class HouseholdsUnavailable(Exception):
+    """Firestore failed and this user's households were never seen before."""
+
+
+def households(uid: str) -> list[accounts.Household]:
+    """The user's households from Firestore, falling back to the last ones seen.
+
+    Firestore shares one free daily quota with the to-do app and its notifier;
+    when that runs out (429), the book must not lock everyone out until the
+    reset. Membership changes rarely, so the last answer is a safe stand-in.
+    """
+    try:
+        found = accounts.households_for(uid)
+    except Exception as e:
+        with db.get_conn() as conn:
+            row = conn.execute("SELECT households FROM app_users WHERE uid = %s", (uid,)).fetchone()
+        if not row or row["households"] is None:
+            raise HouseholdsUnavailable(str(e)) from e
+        return [accounts.Household(**h) for h in row["households"]]
+    saved = json.dumps([dataclasses.asdict(h) for h in found])
+    with db.get_conn() as conn:
+        # Upsert: the very first call comes before touch_user has made the row.
+        conn.execute("INSERT INTO app_users (uid, households) VALUES (%s, %s::jsonb) "
+                     "ON CONFLICT (uid) DO UPDATE SET households = excluded.households "
+                     "WHERE app_users.households IS DISTINCT FROM excluded.households", (uid, saved))
+    return found
+
+
+def books_for(user: accounts.User, households_: Optional[list] = None) -> list[dict]:
     """The books this user may open, ensuring each exists. Households first
     (oldest first); a personal book only when they are in no household."""
+    hh = households(user.uid) if households_ is None else households_
     out = [{"key": household_key(h), "kind": "household", "title": h.name or "הבית"}
-           for h in accounts.households_for(user.uid)]
+           for h in hh]
     if not out:
         out.append({"key": user_key(user.uid), "kind": "user",
                     "title": user.name or "הספר שלי"})

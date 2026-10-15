@@ -129,14 +129,18 @@ def _verified(authorization: str) -> accounts.User:
 def current(authorization: str = Header(""), x_book: str = Header("")) -> Ctx:
     user = _verified(authorization)
 
-    households = accounts.households_for(user.uid)
+    try:
+        households = books.households(user.uid)
+    except books.HouseholdsUnavailable:
+        raise ApiError(503, "accounts_unavailable",
+                       "לא הצלחתי לבדוק את החשבון מול Google כרגע. נסו שוב מאוחר יותר.")
     if not (households or accounts.is_admin(user.uid) or books.was_invited(user.uid)):
         # Every new recipe costs a Claude call, so the book is invite-only:
         # a member of a to-do household, or someone a friend invited.
         raise ApiError(403, "not_invited",
                        "הגישה בהזמנה בלבד. בקשו קישור ממי שהזמין אתכם.")
     books.touch_user(user)
-    all_books = books.books_for(user)
+    all_books = books.books_for(user, households)
     book = next((b for b in all_books if b["key"] == x_book), all_books[0])
     return Ctx(user, all_books, book)
 
@@ -829,7 +833,10 @@ def _friend_book(ctx: Ctx, to_uid: str) -> str:
     f = books.user(to_uid) if books.are_friends(ctx.user.uid, to_uid) else None
     if not f:
         raise ApiError(404, "not_friend", "החבר לא נמצא.")
-    return books.books_for(accounts.User(f["uid"], f["email"], f["name"]))[0]["key"]
+    try:
+        return books.books_for(accounts.User(f["uid"], f["email"], f["name"]))[0]["key"]
+    except books.HouseholdsUnavailable:
+        raise ApiError(503, "accounts_unavailable", "לא הצלחתי לבדוק את החשבון של החבר כרגע. נסו שוב מאוחר יותר.")
 
 
 def _copy(row: dict, dest_key: str, from_uid: str, to_uid: str) -> tuple[str, str]:
