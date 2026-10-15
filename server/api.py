@@ -20,13 +20,13 @@ import time
 from collections import defaultdict, deque
 from pathlib import Path
 from typing import Optional
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import requests
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel
 
 import accounts
@@ -298,6 +298,8 @@ def me(ctx: Ctx = Depends(current)):
         "createsThisMonth": books.creates_this_month(ctx.book["key"]),
         "createsPerMonth": None if ctx.admin else MAX_CREATES_PER_MONTH,
         "inbox": len(books.inbox_for(ctx.user.uid)),
+        # This book owns the TRMNL panel, so its calendars can be managed here.
+        "panel": ctx.book["key"] == panel_owner(),
     }
 
 
@@ -925,6 +927,183 @@ def discard(item_id: int, ctx: Ctx = Depends(current)):
     return Response(status_code=204)
 
 
+# ---------- routes: the panel's calendars ----------
+# The idle screen's calendar feeds. The panel's state is still global (spec
+# section 7), so only the book that owns the panel may see or change them: the
+# feed URLs are private addresses.
+
+MAX_CALENDARS = 10
+PAIR_MINUTES = 15
+
+
+def panel_owner() -> str:
+    """The book the panel belongs to; "" while it waits to be linked. Before
+    linking existed the panel was the orphan book's, so unset means that."""
+    owner = db.get_state("panel_book")
+    if owner is None:
+        owner = db.get_state("orphan_book") or ""
+        db.set_state("panel_book", owner)
+    return owner
+
+
+def pair_code() -> str:
+    """The code an unlinked panel shows. A press after it expires shows a new one."""
+    from datetime import datetime, timedelta, timezone
+    import secrets
+    now = datetime.now(timezone.utc)
+    code, until = db.get_state("panel_pair_code"), db.get_state("panel_pair_until")
+    if not code or not until or datetime.fromisoformat(until) <= now:
+        code = f"{secrets.randbelow(10 ** 6):06d}"
+        db.set_states({"panel_pair_code": code,
+                       "panel_pair_until": (now + timedelta(minutes=PAIR_MINUTES)).isoformat()})
+    return code
+
+
+def _code_ok(given: str) -> bool:
+    from datetime import datetime, timezone
+    import hmac
+    code, until = db.get_state("panel_pair_code"), db.get_state("panel_pair_until")
+    return bool(code and until and datetime.fromisoformat(until) > datetime.now(timezone.utc)
+                and hmac.compare_digest(code, "".join(given.split())))
+
+
+_pair_png_cache: dict = {}
+
+
+def pair_png() -> Optional[bytes]:
+    code = pair_code()
+    if code not in _pair_png_cache:
+        web = _web()
+        try:
+            png = web.render.render_error_png(
+                f"{code[:3]} {code[3:]}", "הקוד לחיבור המסך לספר המתכונים",
+                f"באפליקציה: הגדרות ← המסך ← חיבור מסך. הקוד תקף {PAIR_MINUTES} דקות, "
+                "ולחיצה על הכפתור אחרי זה מציגה קוד חדש.", style=web._style())
+        except Exception:
+            return None
+        _pair_png_cache.clear()
+        _pair_png_cache[code] = png
+    return _pair_png_cache[code]
+
+
+def _panel_book(ctx: Ctx):
+    if ctx.book["key"] != panel_owner():
+        raise ApiError(404, "not_found", "המסך לא מחובר לספר הזה.")
+
+
+class PairBody(BaseModel):
+    code: str
+
+
+@router.get("/panel")
+def panel(ctx: Ctx = Depends(current)):
+    owner = panel_owner()
+    return {"state": "mine" if owner == ctx.book["key"] else "taken" if owner else "free"}
+
+
+@router.post("/panel/link")
+def link_panel(body: PairBody, ctx: Ctx = Depends(current)):
+    """Links the waiting panel to the current book, with the code it shows."""
+    _limit(ctx.user.uid, "invite")               # a 6-digit code: few guesses allowed
+    if panel_owner():
+        raise ApiError(409, "panel_taken", "המסך כבר מחובר לספר. קודם מנתקים אותו מהספר ההוא.")
+    if not _code_ok(body.code):
+        raise ApiError(422, "bad_code", "הקוד לא נכון או שפג תוקפו. לחצו על הכפתור במסך לקוד חדש.")
+    if db.get_state("panel_prev_book") != ctx.book["key"]:
+        # Another household's panel: its private calendar addresses and its
+        # chosen recipe don't come along.
+        db.set_states({"calendars": "[]", "selected_slug": "", "page_slug": "", "page_index": 0})
+    db.set_states({"panel_book": ctx.book["key"], "panel_pair_code": "", "panel_pair_until": ""})
+    return {"state": "mine"}
+
+
+@router.delete("/panel", status_code=204)
+def unlink_panel(ctx: Ctx = Depends(current)):
+    _panel_book(ctx)
+    db.set_states({"panel_book": "", "panel_prev_book": ctx.book["key"]})
+    return Response(status_code=204)
+
+
+def _feeds(ctx: Ctx) -> list[dict]:
+    _panel_book(ctx)
+    return _web()._calendars()
+
+
+def _calendar_index(ctx: Ctx, index: int) -> list[dict]:
+    cals = _feeds(ctx)
+    if not 0 <= index < len(cals):
+        raise ApiError(404, "not_found", "היומן לא נמצא.")
+    return cals
+
+
+class CalendarBody(BaseModel):
+    name: str = ""
+    url: str = ""
+
+
+@router.get("/calendars")
+def list_calendars(ctx: Ctx = Depends(current)):
+    """Each feed with how many events it has in the next 30 days: a feed can be
+    reachable and valid yet empty, which "connected" would hide."""
+    import ambient
+    from concurrent.futures import ThreadPoolExecutor
+
+    def check(c):
+        try:
+            return ambient.count_upcoming(c["url"]), ""
+        except Exception:
+            return None, "לא הצלחתי לקרוא את היומן"
+
+    cals = _feeds(ctx)
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        checks = list(pool.map(check, cals))
+    return [{"index": i, "name": c["name"], "shade": c["shade"],
+             "host": urlparse(c["url"]).hostname or "",
+             "upcoming": n, "error": err}
+            for i, (c, (n, err)) in enumerate(zip(cals, checks))]
+
+
+@router.post("/calendars", status_code=201)
+def add_calendar(body: CalendarBody, ctx: Ctx = Depends(current)):
+    import ambient
+    url = body.url.strip()
+    if url.startswith("webcal://"):          # what "subscribe" links usually are
+        url = "https://" + url[len("webcal://"):]
+    if not url.startswith(("https://", "http://")):
+        raise ApiError(422, "bad_url", "צריך כתובת יומן (ICS) מלאה שמתחילה ב-https.")
+    cals = _feeds(ctx)
+    if any(c["url"] == url for c in cals):
+        raise ApiError(422, "duplicate", "היומן הזה כבר מוגדר.")
+    if len(cals) >= MAX_CALENDARS:
+        raise ApiError(422, "too_many", f"אפשר עד {MAX_CALENDARS} יומנים.")
+    try:
+        upcoming = ambient.count_upcoming(url)
+    except Exception:
+        raise ApiError(422, "bad_feed", "לא הצלחתי לקרוא יומן בכתובת הזו. צריך את כתובת ה-ICS.")
+    name = " ".join(body.name.split())[:40] or ambient.calendar_name(url)
+    _web()._save_calendars(cals + [{"name": name, "url": url}])
+    return {"name": name, "upcoming": upcoming}
+
+
+@router.patch("/calendars/{index}")
+def rename_calendar(index: int, body: CalendarBody, ctx: Ctx = Depends(current)):
+    cals = _calendar_index(ctx, index)
+    name = " ".join(body.name.split())[:40]
+    if not name:
+        raise ApiError(422, "bad_title", "צריך שם ליומן.")
+    cals[index]["name"] = name
+    _web()._save_calendars(cals)
+    return {"index": index, "name": name}
+
+
+@router.delete("/calendars/{index}", status_code=204)
+def delete_calendar(index: int, ctx: Ctx = Depends(current)):
+    cals = _calendar_index(ctx, index)
+    cals.pop(index)
+    _web()._save_calendars(cals)
+    return Response(status_code=204)
+
+
 # ---------- routes: images (signed, no bearer: <img> can't send one) ----------
 
 @router.get("/images/{recipe_id}")
@@ -973,6 +1152,22 @@ def register(app):
         if not request.url.path.startswith(PREFIX + "/") and any(
                 h in request.headers for h in FUNNEL_HEADERS):
             return JSONResponse({"error": "not_found"}, status_code=404)
+        return await call_next(request)
+
+    @app.middleware("http")
+    async def unlinked_panel(request: Request, call_next):
+        # A panel no book has claimed shows its pairing code instead of
+        # anything else, on whichever screen it asks for.
+        path = request.url.path
+        # Registered after funnel_guard, so it runs first: never answer proxied calls.
+        if (path.startswith("/device/") and not any(h in request.headers for h in FUNNEL_HEADERS)
+                and not await run_in_threadpool(panel_owner)):
+            if path == "/device/wake":
+                return PlainTextResponse("load.png")
+            if path.endswith(".png"):
+                png = await run_in_threadpool(pair_png)
+                if png:
+                    return Response(content=png, media_type="image/png")
         return await call_next(request)
 
     app.add_middleware(

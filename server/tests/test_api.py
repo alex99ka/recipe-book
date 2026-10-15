@@ -571,3 +571,78 @@ def test_sending_a_cookbook_and_discarding_it(client, mealie_fake):
     empty = new_collection(client, "Empty")
     assert client.post(f"/api/v1/collections/{empty}/send", json={"to": "friend"},
                        headers=h).status_code == 422
+
+
+# ---------- the panel's calendars ----------
+
+def test_calendars_are_managed_by_the_panels_book_only(client, monkeypatch):
+    import ambient
+
+    def fake_count(url, days_ahead=30):
+        if "broken" in url:
+            raise ValueError("not ics")
+        return 7
+    monkeypatch.setattr(ambient, "count_upcoming", fake_count)
+    books.ensure_book(HOME_KEY, "household", "הבית")
+    db.set_state("orphan_book", HOME_KEY)
+    h = auth("tok-alex")
+    assert client.get("/api/v1/me", headers=h).json()["panel"] is True
+    assert client.get("/api/v1/panel", headers=h).json() == {"state": "mine"}
+    assert client.get("/api/v1/me", headers=auth("tok-friend")).json()["panel"] is False
+
+    r = client.post("/api/v1/calendars", json={"url": "webcal://cal.example/secret.ics", "name": " בית "},
+                    headers=h)
+    assert r.status_code == 201 and r.json() == {"name": "בית", "upcoming": 7}
+    for bad in ["ftp://x", "https://cal.example/broken.ics", "https://cal.example/secret.ics"]:
+        assert client.post("/api/v1/calendars", json={"url": bad}, headers=h).status_code == 422
+    listed = client.get("/api/v1/calendars", headers=h).json()
+    assert listed == [{"index": 0, "name": "בית", "shade": listed[0]["shade"], "host": "cal.example",
+                       "upcoming": 7, "error": ""}]
+    assert "secret" not in str(listed)                   # the private address stays on the server
+
+    # another book can't see or touch them
+    fh = auth("tok-friend")
+    calls = [client.get("/api/v1/calendars", headers=fh),
+             client.post("/api/v1/calendars", json={"url": "https://x.example/a.ics"}, headers=fh),
+             client.patch("/api/v1/calendars/0", json={"name": "x"}, headers=fh),
+             client.delete("/api/v1/calendars/0", headers=fh)]
+    assert [c.status_code for c in calls] == [404] * 4
+
+    assert client.patch("/api/v1/calendars/0", json={"name": "משפחה"}, headers=h).json()["name"] == "משפחה"
+    assert client.delete("/api/v1/calendars/5", headers=h).status_code == 404
+    assert client.delete("/api/v1/calendars/0", headers=h).status_code == 204
+    assert client.get("/api/v1/calendars", headers=h).json() == []
+
+
+def test_panel_links_to_a_household_with_the_code_it_shows(client, monkeypatch):
+    import api
+    monkeypatch.setattr(api, "pair_png", lambda: b"PAIR:" + api.pair_code().encode())
+    books.ensure_book(HOME_KEY, "household", "הבית")
+    db.set_state("orphan_book", HOME_KEY)
+    db.set_state("calendars", '[{"name": "פרטי", "url": "https://cal.example/secret.ics"}]')
+    h, fh = auth("tok-alex"), auth("tok-friend")
+    # linked: the device routes are untouched, and only its book may unlink
+    assert client.delete("/api/v1/panel", headers=fh).status_code == 404
+    assert client.delete("/api/v1/panel", headers=h).status_code == 204
+    assert client.get("/api/v1/panel", headers=fh).json() == {"state": "free"}
+
+    # unlinked: every screen it asks for is the pairing code
+    assert client.get("/device/wake").text == "load.png"
+    code = client.get("/device/load.png").content.decode().split(":")[1]
+    assert client.get("/device/idle.png").content == f"PAIR:{code}".encode()
+    proxied = {"X-Forwarded-For": "1.2.3.4"}
+    assert client.get("/device/load.png", headers=proxied).status_code == 404
+
+    wrong = "000000" if code != "000000" else "111111"
+    assert client.post("/api/v1/panel/link", json={"code": wrong}, headers=fh).status_code == 422
+    with db.get_conn() as conn:                  # an expired code is refused
+        conn.execute("UPDATE state SET value = '2000-01-01T00:00:00+00:00' WHERE key = 'panel_pair_until'")
+    assert client.post("/api/v1/panel/link", json={"code": code}, headers=fh).status_code == 422
+    code = client.get("/device/load.png").content.decode().split(":")[1]     # a fresh one
+    r = client.post("/api/v1/panel/link", json={"code": f"{code[:3]} {code[3:]}"}, headers=fh)
+    assert r.status_code == 200 and r.json() == {"state": "mine"}
+    # another household's panel: the old private calendars don't come along
+    assert client.get("/api/v1/calendars", headers=fh).json() == []
+    assert client.get("/api/v1/panel", headers=h).json() == {"state": "taken"}
+    assert client.post("/api/v1/panel/link", json={"code": code}, headers=h).status_code == 409
+    assert client.get("/api/v1/calendars", headers=h).status_code == 404
