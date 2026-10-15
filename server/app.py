@@ -1616,3 +1616,12 @@ def device_current(battery_mv: Optional[int] = None):
 def device_battery(battery_mv: int):
     _record_battery(battery_mv)
     return Response(status_code=204)
+
+
+# ---------- JSON API for the Android/web app (/api/v1) ----------
+# Kept in api.py; this is the only line app.py needs. It is also what Tailscale
+# Funnel exposes, and api.register adds the guard that keeps the pages above
+# (and /device/*) LAN-only.
+import api  # noqa: E402
+
+api.register(app)

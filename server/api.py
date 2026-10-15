@@ -1,0 +1,726 @@
+"""JSON API for the recipe book app: /api/v1.
+
+This is the only part of the server reachable from the internet (through
+Tailscale Funnel, which forwards just /api/v1). The Jinja pages and /device/*
+stay LAN-only; see funnel_guard below.
+
+Every call carries `Authorization: Bearer <Firebase ID token>` from the to-do
+app's Firebase project. The caller's books are their to-do households (or a
+personal book); `X-Book: <book key>` picks one, defaulting to the first.
+A recipe outside the caller's books is a 404, never a 403, so ids can't be probed.
+
+Recipe content lives in Mealie; ownership, prices, ratings and the Hebrew live
+in Postgres. Heavy work (translation, stock photo, auto-tagging) runs in the
+background after a create, exactly as the web pages do it.
+"""
+import json
+import os
+import threading
+import time
+from collections import defaultdict, deque
+from pathlib import Path
+from typing import Optional
+from urllib.parse import quote
+
+import requests
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, Response
+from pydantic import BaseModel
+
+import accounts
+import books
+import cookbooks
+import db
+import mealie_client
+import pricing
+
+PREFIX = "/api/v1"
+router = APIRouter(prefix=PREFIX)
+
+MAX_CREATES_PER_MONTH = int(os.environ.get("MAX_CREATES_PER_BOOK_PER_MONTH", "100"))
+CORS_ORIGINS = [o.strip() for o in os.environ.get(
+    "CORS_ORIGINS",
+    "https://localhost,capacitor://localhost,http://localhost:8100,"
+    "https://alex-recipe-book.web.app,https://alex-recipe-book.firebaseapp.com",
+).split(",") if o.strip()]
+COVERS_DIR = Path(__file__).parent / "static" / "covers"
+
+
+def _web():
+    """The web app module, for the helpers it already has (translation, photo
+    search, auto-tagging, parsing). Imported late: app.py imports this module."""
+    import app as web
+    return web
+
+
+class ApiError(HTTPException):
+    def __init__(self, status: int, code: str, message: str = ""):
+        super().__init__(status_code=status, detail={"error": code, "message": message})
+
+
+# ---------- rate limiting ----------
+
+class RateLimiter:
+    """Sliding window per (uid, bucket). In memory: one process, one Pi."""
+
+    def __init__(self):
+        self._hits: dict[tuple, deque] = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def check(self, uid: str, bucket: str, limit: int, window_s: int):
+        now = time.monotonic()
+        with self._lock:
+            q = self._hits[(uid, bucket)]
+            while q and q[0] <= now - window_s:
+                q.popleft()
+            if len(q) >= limit:
+                raise ApiError(429, "rate_limited", "יותר מדי בקשות. נסו שוב בעוד כמה דקות.")
+            q.append(now)
+
+    def reset(self):
+        with self._lock:
+            self._hits.clear()
+
+
+limiter = RateLimiter()
+LIMITS = {
+    "any": (600, 60),          # all calls: 600 a minute
+    "create": (10, 3600),      # new recipes (yt-dlp, scraping, Claude): 10 an hour
+    "ai": (30, 3600),          # other Claude calls (shopping list): 30 an hour
+}
+
+
+def _limit(uid: str, bucket: str):
+    limit, window = LIMITS[bucket]
+    limiter.check(uid, bucket, limit, window)
+
+
+# ---------- who is calling ----------
+
+class Ctx:
+    def __init__(self, user: accounts.User, books_: list[dict], book: dict):
+        self.user = user
+        self.books = books_
+        self.book = book
+        self.keys = {b["key"] for b in books_}
+
+    @property
+    def admin(self) -> bool:
+        return accounts.is_admin(self.user.uid)
+
+
+def current(authorization: str = Header(""), x_book: str = Header("")) -> Ctx:
+    if not authorization.lower().startswith("bearer "):
+        raise ApiError(401, "unauthenticated", "צריך להתחבר.")
+    try:
+        user = accounts.verify_token(authorization[7:].strip())
+    except accounts.AuthError:
+        raise ApiError(401, "unauthenticated", "צריך להתחבר מחדש.")
+    _limit(user.uid, "any")
+
+    households = accounts.households_for(user.uid)
+    if not (households or accounts.is_admin(user.uid) or books.was_invited(user.uid)):
+        # Every new recipe costs a Claude call, so the book is invite-only:
+        # a member of a to-do household, or someone a friend invited.
+        raise ApiError(403, "not_invited",
+                       "הגישה בהזמנה בלבד. בקשו קישור ממי שהזמין אתכם.")
+    books.touch_user(user)
+    all_books = books.books_for(user)
+    book = next((b for b in all_books if b["key"] == x_book), all_books[0])
+    return Ctx(user, all_books, book)
+
+
+# ---------- Mealie, scoped to books ----------
+
+def _adopt_orphans(items: list[dict]):
+    """Recipes added outside the API (the LAN web pages, Mealie itself) belong to
+    the book the migration named as the home for them, so nothing goes missing
+    from the app while the web pages are still in use."""
+    home = db.get_state("orphan_book")
+    if not home:
+        return
+    owned = books.owned_ids()
+    for r in items:
+        if r.get("id") and r["id"] not in owned:
+            books.add_recipe(r["id"], r["slug"], home)
+
+
+def _book_items(ctx: Ctx) -> tuple[list[dict], dict]:
+    """Mealie summaries of every recipe in the current book, newest first."""
+    try:
+        items = mealie_client.list_all_recipes()
+    except requests.RequestException:
+        raise ApiError(502, "backend_unavailable", "שרת המתכונים לא זמין כרגע.")
+    _adopt_orphans(items)
+    mine = books.recipes_in(ctx.book["key"])
+    out = []
+    for r in items:
+        row = mine.get(r.get("id"))
+        if row is None:
+            continue
+        if row["slug"] != r["slug"]:          # renamed in Mealie directly
+            books.set_slug(r["id"], r["slug"])
+        out.append(r)
+    return out, mine
+
+
+def _owned(ctx: Ctx, recipe_id: str) -> dict:
+    """The ownership row, if the caller may see this recipe; 404 otherwise."""
+    row = books.owner_of(recipe_id)
+    if not row or row["book_key"] not in ctx.keys:
+        raise ApiError(404, "not_found", "המתכון לא נמצא.")
+    return row
+
+
+def _get(row: dict) -> dict:
+    """Full Mealie recipe for an ownership row, following a rename if needed."""
+    try:
+        r = mealie_client.get_recipe(row["slug"])
+        # A slug can be reused by a different recipe after a rename or delete
+        # in Mealie; only the id says it is the same one.
+        if r.get("id") == row["recipe_id"]:
+            return r
+    except requests.HTTPError as e:
+        if e.response is None or e.response.status_code != 404:
+            raise ApiError(502, "backend_unavailable", "שרת המתכונים לא זמין כרגע.")
+    except requests.RequestException:
+        raise ApiError(502, "backend_unavailable", "שרת המתכונים לא זמין כרגע.")
+    # Not under its stored slug: renamed in Mealie, or deleted there.
+    try:
+        for r in mealie_client.list_all_recipes():
+            if r.get("id") == row["recipe_id"]:
+                books.set_slug(row["recipe_id"], r["slug"])
+                return mealie_client.get_recipe(r["slug"])
+    except requests.RequestException:
+        raise ApiError(502, "backend_unavailable", "שרת המתכונים לא זמין כרגע.")
+    books.remove_recipe(row["recipe_id"])
+    raise ApiError(404, "not_found", "המתכון לא נמצא.")
+
+
+# ---------- shaping ----------
+
+HIDDEN_TAGS = set(mealie_client.OWNERS) | {mealie_client.DISPLAY_TAG}
+
+
+def _image(r: dict) -> Optional[str]:
+    rid, version = r.get("id"), r.get("image")
+    if not rid or not version:
+        return None
+    v = str(version)
+    return f"{PREFIX}/images/{rid}?v={quote(v)}&sig={books.image_sig(rid, v)}"
+
+
+def _cover(book: dict) -> Optional[str]:
+    if not book.get("cover"):
+        return None
+    name = Path(book["cover"]).name
+    return f"{PREFIX}/covers/{name}?sig={books.image_sig('cover', name)}"
+
+
+def _plain_tags(r: dict) -> tuple[Optional[str], list[str]]:
+    tags = [t for t in mealie_client.names_of(r, "tags") if t not in HIDDEN_TAGS]
+    return mealie_client.split_source_book(tags, cookbooks.TAGS)
+
+
+def _translating(slug: str) -> bool:
+    return slug in _translating_now
+
+
+def _summary(r: dict, tr: Optional[dict], rating, row: dict) -> dict:
+    source_book, tags = _plain_tags(r)
+    return {
+        "id": r["id"],
+        "title": tr["title_he"] if tr else r.get("name", ""),
+        "name": r.get("name", ""),
+        "image": _image(r),
+        "rating": rating,
+        "tags": tags[:4],
+        "categories": mealie_client.names_of(r, "recipeCategory")[:2],
+        "sourceBook": source_book,
+        "translated": tr is not None,
+        "addedBy": row.get("added_by_uid") or None,
+        "createdAt": r.get("createdAt"),
+    }
+
+
+# ---------- background work ----------
+
+_translating_now: set[str] = set()
+_bg_lock = threading.Lock()
+
+
+def _translate_bg(slug: str):
+    """Translate once, off the request. The web app's _ensure_translated is the
+    single implementation; this only stops two requests doing it twice."""
+    with _bg_lock:
+        if slug in _translating_now:
+            return
+        _translating_now.add(slug)
+
+    def run():
+        try:
+            _web()._ensure_translated(slug)
+        except Exception:
+            pass                     # retried on the next open
+        finally:
+            with _bg_lock:
+                _translating_now.discard(slug)
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _after_create(slug: str, with_photo: bool):
+    web = _web()
+    if not with_photo:
+        threading.Thread(target=web._ensure_photo, args=(slug,), daemon=True).start()
+    threading.Thread(target=web._autotag, args=(slug, ""), daemon=True).start()
+    _translate_bg(slug)
+
+
+# ---------- routes: account ----------
+
+@router.get("/me")
+def me(ctx: Ctx = Depends(current)):
+    return {
+        "uid": ctx.user.uid, "email": ctx.user.email, "name": ctx.user.name,
+        "admin": ctx.admin,
+        "books": ctx.books, "book": ctx.book["key"],
+        "createsThisMonth": books.creates_this_month(ctx.book["key"]),
+        "createsPerMonth": None if ctx.admin else MAX_CREATES_PER_MONTH,
+    }
+
+
+# ---------- routes: browsing ----------
+
+@router.get("/cookbooks")
+def list_cookbooks(ctx: Ctx = Depends(current)):
+    items, _ = _book_items(ctx)
+    counts: dict[str, int] = defaultdict(int)
+    for r in items:
+        source_book, _ = _plain_tags(r)
+        counts[source_book] += 1
+    out = []
+    for b in cookbooks.COOKBOOKS:
+        n = counts.get(b["tag"], 0)          # tag None = the "from the internet" bucket
+        if n:
+            out.append({"slug": b["slug"], "title": b["title"], "cover": _cover(b), "count": n})
+    return out
+
+
+def _parse_stars(value: Optional[str]):
+    if value in (None, ""):
+        return None
+    try:
+        x = float(value)
+    except ValueError:
+        raise ApiError(422, "bad_stars", "דירוג לא תקין.")
+    if not (0.5 <= x <= 5 and x * 2 == int(x * 2)):
+        raise ApiError(422, "bad_stars", "דירוג לא תקין.")
+    return x
+
+
+@router.get("/recipes")
+def list_recipes(q: str = "", cookbook: str = "", tag: str = "", minStars: str = "",
+                 ctx: Ctx = Depends(current)):
+    items, mine = _book_items(ctx)
+    translations = {t["mealie_slug"]: t for t in db.list_translations()}
+    ratings = db.get_ratings()
+    min_stars = _parse_stars(minStars)
+    book = cookbooks.BY_SLUG.get(cookbook) if cookbook else None
+    if cookbook and not book:
+        raise ApiError(404, "not_found", "ספר המתכונים לא נמצא.")
+    needle = q.strip().lower()
+    out = []
+    for r in items:
+        tr = translations.get(r["slug"])
+        source_book, tags = _plain_tags(r)
+        cats = mealie_client.names_of(r, "recipeCategory")
+        if book is not None and source_book != book["tag"]:
+            continue
+        if tag and tag not in tags and tag not in cats and tag != source_book:
+            continue
+        if min_stars and (ratings.get(r["id"]) or 0) < min_stars:
+            continue
+        if needle:
+            hay = " ".join([r.get("name", ""), tr["title_he"] if tr else ""] + tags + cats).lower()
+            if needle not in hay:
+                continue
+        out.append(_summary(r, tr, ratings.get(r["id"]), mine[r["id"]]))
+    if book is not None:                     # a cookbook reads in its own page order
+        out.sort(key=lambda s: s["createdAt"] or "")
+    return out
+
+
+@router.get("/tags")
+def list_tags(ctx: Ctx = Depends(current)):
+    """Tags and categories used in this book (Mealie's lists span every book)."""
+    items, _ = _book_items(ctx)
+    tags, cats = set(), set()
+    for r in items:
+        _, t = _plain_tags(r)
+        tags.update(t)
+        cats.update(mealie_client.names_of(r, "recipeCategory"))
+    return {"tags": sorted(tags), "categories": sorted(cats)}
+
+
+def _detail(r: dict, row: dict) -> dict:
+    tr = db.get_translation(r["slug"])
+    web = _web()
+    ingredients = web._shown_ingredients(r, tr)
+    if tr:
+        steps = [x for x in (tr["steps_he"] or "").splitlines() if x.strip()]
+        servings, total_time = tr["servings"], tr["time_minutes"]
+    else:
+        steps = mealie_client.instruction_lines(r)
+        servings = str(r.get("recipeServings") or "")
+        total_time = str(r.get("totalTime") or "")
+    prices = pricing.match(ingredients, db.get_prices(r["id"]))
+    source_book, tags = _plain_tags(r)
+    return {
+        **_summary(r, tr, db.get_ratings().get(r["id"]), row),
+        "ingredients": ingredients,
+        "steps": steps,
+        "servings": servings,
+        "totalTime": total_time,
+        "tags": tags,
+        "categories": mealie_client.names_of(r, "recipeCategory"),
+        "sourceUrl": r.get("orgURL") or "",
+        "prices": prices,
+        "cost": pricing.summary(prices, servings),
+        "translating": not tr and _translating(r["slug"]),
+        "copiedFrom": row.get("copied_from"),
+        "book": row["book_key"],
+    }
+
+
+@router.get("/recipes/{recipe_id}")
+def get_recipe(recipe_id: str, ctx: Ctx = Depends(current)):
+    row = _owned(ctx, recipe_id)
+    r = _get(row)
+    if db.get_translation(r["slug"]) is None:
+        _translate_bg(r["slug"])
+    return _detail(r, books.owner_of(recipe_id))
+
+
+# ---------- routes: creating ----------
+
+class NewRecipe(BaseModel):
+    url: str = ""
+    text: str = ""
+
+
+def _check_quota(ctx: Ctx):
+    _limit(ctx.user.uid, "create")
+    if not ctx.admin and books.creates_this_month(ctx.book["key"]) >= MAX_CREATES_PER_MONTH:
+        raise ApiError(429, "monthly_cap",
+                       f"הגעתם למכסה של {MAX_CREATES_PER_MONTH} מתכונים חדשים החודש.")
+
+
+def _created(ctx: Ctx, slug: str, with_photo: bool = False) -> JSONResponse:
+    r = mealie_client.get_recipe(slug)
+    books.add_recipe(r["id"], r["slug"], ctx.book["key"], ctx.user.uid)
+    books.count_create(ctx.book["key"])
+    _after_create(r["slug"], with_photo)
+    return JSONResponse({"id": r["id"], "translating": True}, status_code=202)
+
+
+def _from_url(url: str) -> Optional[str]:
+    import video
+    from playwright.sync_api import Error as PlaywrightError
+    web = _web()
+    try:
+        if video.is_video_url(url):
+            raw, meta = video.gather_text(url)
+            if len(raw) < video.MIN_USEFUL_CHARS:
+                raise ApiError(422, "video_no_text",
+                               "לא הצלחתי לחלץ מספיק טקסט מהסרטון. נסו להדביק את תיאור הסרטון.")
+            slug = web._create_from_text(raw)
+            if slug:
+                try:
+                    mealie_client.set_source_url(slug, meta["url"])
+                except requests.RequestException:
+                    pass
+            return slug
+        try:
+            return mealie_client.create_from_url(url)
+        except requests.RequestException:
+            # Mealie's scraper needs recipe metadata; otherwise read the page in
+            # a real browser and let Claude find the recipe, as the web form does.
+            return web._create_from_text(web.render.fetch_page_text(url))
+    except PlaywrightError:
+        raise ApiError(422, "url_unreachable", "לא הצלחתי לפתוח את הקישור.")
+    except RuntimeError:
+        raise ApiError(422, "video_no_text",
+                       "לא הצלחתי לחלץ מספיק טקסט מהסרטון. נסו להדביק את תיאור הסרטון.")
+
+
+@router.post("/recipes")
+def create_recipe(body: NewRecipe, ctx: Ctx = Depends(current)):
+    """From a link (web page or cooking video) or pasted text. 202: the recipe
+    exists; its Hebrew, photo and tags follow in the background."""
+    url, text = body.url.strip(), body.text.strip()
+    if url and not url.startswith(("http://", "https://")):
+        raise ApiError(422, "bad_url", "הקישור צריך להתחיל ב-http.")
+    if not url and not text:
+        raise ApiError(422, "empty", "הדביקו קישור או טקסט של מתכון.")
+    _check_quota(ctx)
+    try:
+        slug = _from_url(url) if url else _web()._create_from_text(text)
+    except requests.RequestException:
+        raise ApiError(502, "backend_unavailable", "שגיאה בשמירת המתכון.")
+    if not slug:
+        raise ApiError(422, "no_recipe", "לא זיהיתי מתכון.")
+    return _created(ctx, slug)
+
+
+MAX_UPLOAD = 15 * 1024 * 1024
+
+
+async def _read_upload(f: Optional[UploadFile]) -> Optional[bytes]:
+    if f is None or not f.filename:
+        return None
+    data = await f.read(MAX_UPLOAD + 1)
+    if len(data) > MAX_UPLOAD:
+        raise ApiError(413, "too_large", "הקובץ גדול מדי (עד 15MB).")
+    return data
+
+
+@router.post("/recipes/upload")
+async def create_from_file(source: UploadFile = File(...), photo: Optional[UploadFile] = File(None),
+                           ctx: Ctx = Depends(current)):
+    """From a photo of a recipe (printed or handwritten) or a PDF. `photo` is an
+    optional picture of the dish to attach."""
+    data = await _read_upload(source)
+    if not data:
+        raise ApiError(422, "empty", "לא נבחר קובץ.")
+    dish = await _read_upload(photo)
+    ctype = source.content_type or ""
+    is_pdf = ctype == "application/pdf" or source.filename.lower().endswith(".pdf")
+    if not is_pdf and not ctype.startswith("image/"):
+        raise ApiError(415, "bad_type", "אפשר להעלות תמונה או PDF.")
+    _check_quota(ctx)
+
+    def work():                      # Claude and Mealie calls block: keep them off the event loop
+        web = _web()
+        try:
+            slug = (web._create_from_text(web._pdf_text(data)) if is_pdf
+                    else web._create_from_image(data, ctype))
+            if slug and dish:
+                mealie_client.set_recipe_image(slug, dish, photo.filename)
+        except requests.RequestException:
+            raise ApiError(502, "backend_unavailable", "שגיאה בשמירת המתכון.")
+        if not slug:
+            raise ApiError(422, "no_recipe", "לא זיהיתי מתכון.")
+        return _created(ctx, slug, with_photo=bool(dish))
+
+    return await run_in_threadpool(work)
+
+
+# ---------- routes: changing ----------
+
+class RecipePatch(BaseModel):
+    name: Optional[str] = None
+    tags: Optional[list[str]] = None
+    categories: Optional[list[str]] = None
+    sourceUrl: Optional[str] = None
+
+
+@router.patch("/recipes/{recipe_id}")
+def update_recipe(recipe_id: str, body: RecipePatch, ctx: Ctx = Depends(current)):
+    row = _owned(ctx, recipe_id)
+    r = _get(row)
+    slug = r["slug"]
+    web = _web()
+    try:
+        if body.name is not None and body.name.strip() and body.name.strip() != r.get("name"):
+            new_slug = mealie_client.rename_recipe(slug, body.name.strip()) or slug
+            if new_slug != slug:
+                books.set_slug(recipe_id, new_slug)
+                web._clear_cache(slug)
+                db.delete_translation(slug)   # re-made for the new name on next open
+                slug = new_slug
+        if body.tags is not None or body.categories is not None:
+            current_tags = mealie_client.names_of(r, "tags")
+            # Hidden tags (owner, display) are kept, never set from the app.
+            kept = [t for t in current_tags if t in HIDDEN_TAGS]
+            source_book, plain = _plain_tags(r)
+            tags = body.tags if body.tags is not None else plain
+            tags = [t.strip() for t in tags if t.strip() and t.strip() not in HIDDEN_TAGS]
+            if source_book and source_book not in tags:
+                tags.append(source_book)
+            cats = (body.categories if body.categories is not None
+                    else mealie_client.names_of(r, "recipeCategory"))
+            mealie_client.set_organizers(slug, tags + kept, [c.strip() for c in cats if c.strip()])
+        if body.sourceUrl is not None:
+            mealie_client.set_source_url(slug, body.sourceUrl.strip())
+    except requests.RequestException:
+        raise ApiError(502, "backend_unavailable", "שגיאה בשמירה.")
+    web._clear_cache(slug)
+    fresh = mealie_client.get_recipe(slug)
+    return _detail(fresh, books.owner_of(recipe_id))
+
+
+@router.delete("/recipes/{recipe_id}", status_code=204)
+def delete_recipe(recipe_id: str, ctx: Ctx = Depends(current)):
+    row = _owned(ctx, recipe_id)
+    r = _get(row)
+    try:
+        mealie_client.delete_recipe(r["slug"])
+    except requests.RequestException:
+        raise ApiError(502, "backend_unavailable", "שגיאה במחיקה.")
+    web = _web()
+    web._clear_cache(r["slug"])
+    db.delete_translation(r["slug"])
+    books.remove_recipe(recipe_id)
+    if db.get_state("selected_slug") == r["slug"]:      # it was on the panel
+        db.set_states({"selected_slug": "", "page_slug": "", "page_index": 0})
+    return Response(status_code=204)
+
+
+@router.put("/recipes/{recipe_id}/photo")
+async def set_photo(recipe_id: str, photo: UploadFile = File(...), ctx: Ctx = Depends(current)):
+    row = _owned(ctx, recipe_id)
+    data = await _read_upload(photo)
+    if not data:
+        raise ApiError(422, "empty", "לא נבחרה תמונה.")
+    if not (photo.content_type or "").startswith("image/"):
+        raise ApiError(415, "bad_type", "אפשר להעלות רק תמונה.")
+    def work():
+        r = _get(row)
+        try:
+            mealie_client.set_recipe_image(r["slug"], data, photo.filename)
+            return {"image": _image(mealie_client.get_recipe(r["slug"]))}
+        except requests.RequestException:
+            raise ApiError(502, "backend_unavailable", "שגיאה בהעלאת התמונה.")
+
+    return await run_in_threadpool(work)
+
+
+class Rating(BaseModel):
+    stars: Optional[float] = None
+
+
+@router.put("/recipes/{recipe_id}/rating")
+def set_rating(recipe_id: str, body: Rating, ctx: Ctx = Depends(current)):
+    _owned(ctx, recipe_id)
+    stars = None if body.stars is None else _parse_stars(str(body.stars))
+    db.set_rating(recipe_id, stars)
+    return {"rating": stars}
+
+
+@router.get("/recipes/{recipe_id}/prices")
+def get_prices(recipe_id: str, ctx: Ctx = Depends(current)):
+    row = _owned(ctx, recipe_id)
+    d = _detail(_get(row), row)
+    return {"prices": d["prices"], "cost": d["cost"]}
+
+
+class PriceLine(BaseModel):
+    line: str
+    price: Optional[str] = None
+
+
+@router.put("/recipes/{recipe_id}/prices")
+def put_prices(recipe_id: str, body: list[PriceLine], ctx: Ctx = Depends(current)):
+    row = _owned(ctx, recipe_id)
+    if len(body) > 300:
+        raise ApiError(422, "too_many", "יותר מדי שורות.")
+    db.set_prices(recipe_id, [{"line": p.line[:500], "price": pricing.parse_price(p.price or "")}
+                              for p in body])
+    d = _detail(_get(row), books.owner_of(recipe_id))
+    return {"prices": d["prices"], "cost": d["cost"]}
+
+
+class ShoppingRequest(BaseModel):
+    lines: Optional[list[str]] = None     # as shown, so a doubled recipe sends doubled amounts
+
+
+@router.post("/recipes/{recipe_id}/shopping-list")
+def shopping_list(recipe_id: str, body: ShoppingRequest, ctx: Ctx = Depends(current)):
+    """A link that opens the to-do app's import screen with this recipe's
+    groceries, sorted into aisles. The to-do app writes them as whoever is signed
+    in there, so this server holds no write access to Firestore."""
+    row = _owned(ctx, recipe_id)
+    todo = os.environ.get("TODO_APP_URL", "").rstrip("/")
+    if not todo:
+        raise ApiError(503, "not_configured", "רשימת הקניות לא מוגדרת בשרת.")
+    _limit(ctx.user.uid, "ai")
+    d = _detail(_get(row), row)
+    lines = [str(x) for x in (body.lines or d["ingredients"]) if str(x).strip()][:200]
+    try:
+        items = _web().ai.grocery_list(lines).items
+    except Exception:
+        raise ApiError(502, "ai_failed", "שגיאה בהכנת רשימת הקניות.")
+    if not items:
+        raise ApiError(422, "nothing_to_buy", "לא נמצאו במתכון מצרכים לקנייה.")
+    payload = json.dumps({"recipe": d["title"], "items": [i.model_dump() for i in items]},
+                         ensure_ascii=False)
+    return {"url": f"{todo}/import#{quote(payload, safe='')}"}
+
+
+# ---------- routes: images (signed, no bearer: <img> can't send one) ----------
+
+@router.get("/images/{recipe_id}")
+def image(recipe_id: str, v: str = "", sig: str = ""):
+    if not books.image_sig_ok(recipe_id, v, sig):
+        return Response(status_code=404)
+    try:
+        data, content_type = mealie_client.fetch_image(recipe_id)
+    except requests.RequestException:
+        return Response(status_code=404)
+    # The URL changes whenever the photo does (v), so it can be cached for good.
+    return Response(content=data, media_type=content_type,
+                    headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+@router.get("/covers/{name}")
+def cover(name: str, sig: str = ""):
+    path = COVERS_DIR / name
+    if (not books.image_sig_ok("cover", name, sig) or path.parent != COVERS_DIR
+            or not path.is_file()):
+        return Response(status_code=404)
+    return FileResponse(path, headers={"Cache-Control": "private, max-age=86400"})
+
+
+@router.get("/health")
+def health():
+    """Unauthenticated liveness check for the app's "can I reach the server" test."""
+    return {"ok": True}
+
+
+# ---------- wiring ----------
+
+FUNNEL_HEADERS = ("tailscale-funnel-request", "x-forwarded-for", "x-forwarded-host")
+
+
+def register(app):
+    """Attach the API to the web app. Called once from app.py."""
+
+    @app.middleware("http")
+    async def funnel_guard(request: Request, call_next):
+        # Funnel is configured to forward only /api/v1, but if that config is
+        # ever widened, the LAN-only pages (no login of their own) and the
+        # panel's /device/* must still not be served to the internet. Anything
+        # that arrived through a proxy is treated as from outside: on the LAN,
+        # browsers and the panel talk to this server directly.
+        if not request.url.path.startswith(PREFIX + "/") and any(
+                h in request.headers for h in FUNNEL_HEADERS):
+            return JSONResponse({"error": "not_found"}, status_code=404)
+        return await call_next(request)
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=CORS_ORIGINS,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type", "X-Book"],
+        max_age=3600,
+    )
+
+    @app.exception_handler(ApiError)
+    async def api_error(request: Request, exc: ApiError):
+        return JSONResponse(exc.detail, status_code=exc.status_code)
+
+    app.add_event_handler("startup", books.init_schema)
+    app.include_router(router)

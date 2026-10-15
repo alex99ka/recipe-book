@@ -9,3 +9,5 @@ firmware/.esphome/
 firmware/.venv/
 .claude/skills/
 deploy/*/.env
+deploy/*/service-account.json
+server/.pytest_cache/

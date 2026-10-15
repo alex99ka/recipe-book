@@ -1,0 +1,372 @@
+"""The /api/v1 contract: who gets in, book isolation, and what each route does."""
+from urllib.parse import unquote
+
+import books
+import db
+import migrate_books
+from conftest import FRIENDS_KEY, HOME_KEY, auth, wait_for
+
+
+def own(mealie_fake, name, key=HOME_KEY, **kw):
+    """A Mealie recipe owned by `key`."""
+    r = mealie_fake.add(name, **kw)
+    books.ensure_book(key, "household", "x")
+    books.add_recipe(r["id"], r["slug"], key, "alex")
+    return r
+
+
+# ---------- authentication and the allowlist ----------
+
+def test_no_token_is_401(client):
+    r = client.get("/api/v1/me")
+    assert r.status_code == 401 and r.json()["error"] == "unauthenticated"
+
+
+def test_bad_token_is_401(client):
+    assert client.get("/api/v1/me", headers=auth("forged")).status_code == 401
+
+
+def test_stranger_without_household_or_invite_is_403(client):
+    r = client.get("/api/v1/me", headers=auth("tok-stranger"))
+    assert r.status_code == 403 and r.json()["error"] == "not_invited"
+
+
+def test_household_member_gets_household_book(client):
+    r = client.get("/api/v1/me", headers=auth("tok-alex")).json()
+    assert r["book"] == HOME_KEY
+    assert [b["key"] for b in r["books"]] == [HOME_KEY]
+    assert r["admin"] is False and r["createsPerMonth"] == 3
+
+
+def test_household_members_share_a_book(client):
+    a = client.get("/api/v1/me", headers=auth("tok-alex")).json()["book"]
+    b = client.get("/api/v1/me", headers=auth("tok-avital")).json()["book"]
+    assert a == b
+
+
+def test_admin_without_household_gets_personal_book(client):
+    r = client.get("/api/v1/me", headers=auth("tok-admin")).json()
+    assert r["book"] == "user:admin" and r["admin"] is True and r["createsPerMonth"] is None
+
+
+def test_invited_user_gets_in(client):
+    with db.get_conn() as conn:
+        conn.execute("INSERT INTO app_users (uid, invited_by) VALUES ('stranger', 'alex')")
+    r = client.get("/api/v1/me", headers=auth("tok-stranger"))
+    assert r.status_code == 200 and r.json()["book"] == "user:stranger"
+
+
+def test_x_book_cannot_select_someone_elses_book(client):
+    r = client.get("/api/v1/me", headers=auth("tok-alex", FRIENDS_KEY)).json()
+    assert r["book"] == HOME_KEY
+
+
+# ---------- isolation ----------
+
+def test_list_shows_only_own_book(client, mealie_fake):
+    own(mealie_fake, "Ours")
+    own(mealie_fake, "Theirs", FRIENDS_KEY)
+    names = [x["name"] for x in client.get("/api/v1/recipes", headers=auth("tok-alex")).json()]
+    assert names == ["Ours"]
+    names = [x["name"] for x in client.get("/api/v1/recipes", headers=auth("tok-friend")).json()]
+    assert names == ["Theirs"]
+
+
+def test_other_books_recipe_is_404_on_every_route(client, mealie_fake):
+    theirs = own(mealie_fake, "Theirs", FRIENDS_KEY)["id"]
+    h = auth("tok-alex")
+    calls = [
+        client.get(f"/api/v1/recipes/{theirs}", headers=h),
+        client.patch(f"/api/v1/recipes/{theirs}", json={"name": "Mine now"}, headers=h),
+        client.delete(f"/api/v1/recipes/{theirs}", headers=h),
+        client.put(f"/api/v1/recipes/{theirs}/rating", json={"stars": 1}, headers=h),
+        client.get(f"/api/v1/recipes/{theirs}/prices", headers=h),
+        client.put(f"/api/v1/recipes/{theirs}/prices", json=[], headers=h),
+        client.post(f"/api/v1/recipes/{theirs}/shopping-list", json={}, headers=h),
+        client.put(f"/api/v1/recipes/{theirs}/photo", headers=h,
+                   files={"photo": ("a.jpg", b"x", "image/jpeg")}),
+    ]
+    assert [c.status_code for c in calls] == [404] * len(calls)
+    assert "theirs" in mealie_fake.recipes            # untouched
+    assert db.get_ratings() == {}
+
+
+def test_unowned_recipe_is_invisible_without_orphan_home(client, mealie_fake):
+    loose = mealie_fake.add("Loose")
+    assert client.get("/api/v1/recipes", headers=auth("tok-alex")).json() == []
+    assert client.get(f"/api/v1/recipes/{loose['id']}", headers=auth("tok-alex")).status_code == 404
+
+
+def test_orphans_adopted_into_orphan_book(client, mealie_fake):
+    books.ensure_book(HOME_KEY, "household", "הבית")
+    db.set_state("orphan_book", HOME_KEY)
+    mealie_fake.add("Added On LAN")
+    assert [x["name"] for x in client.get("/api/v1/recipes", headers=auth("tok-avital")).json()] \
+        == ["Added On LAN"]
+    assert client.get("/api/v1/recipes", headers=auth("tok-friend")).json() == []
+
+
+# ---------- reading ----------
+
+def test_detail_translates_in_background(client, mealie_fake, monkeypatch):
+    import threading
+
+    import ai
+    from conftest import fake_translate
+    gate = threading.Event()
+
+    def slow_translate(*a, **kw):        # a real translation takes about a minute
+        gate.wait(5)
+        return fake_translate(*a, **kw)
+
+    monkeypatch.setattr(ai, "translate_to_hebrew", slow_translate)
+    r = own(mealie_fake, "Soup", ingredients=["1 onion"], steps=["Cook."])
+    h = auth("tok-alex")
+    first = client.get(f"/api/v1/recipes/{r['id']}", headers=h).json()
+    assert first["translated"] is False and first["ingredients"] == ["1 onion"]
+    assert first["translating"] is True
+    gate.set()
+    assert wait_for(lambda: db.get_translation("soup") is not None)
+    second = client.get(f"/api/v1/recipes/{r['id']}", headers=h).json()
+    assert second["translated"] is True
+    assert second["title"] == "עב:Soup"
+    assert second["ingredients"] == ["עב:1 onion"] and second["steps"] == ["עב:Cook."]
+
+
+def test_search_filter_and_cookbook(client, mealie_fake):
+    own(mealie_fake, "Pad Thai", tags=["סדנת תאילנד"], cats=["עיקריות"])
+    own(mealie_fake, "Toast", tags=["בוקר"])
+    h = auth("tok-alex")
+    assert [x["name"] for x in client.get("/api/v1/recipes?q=pad", headers=h).json()] == ["Pad Thai"]
+    assert [x["name"] for x in client.get("/api/v1/recipes?tag=בוקר", headers=h).json()] == ["Toast"]
+    assert [x["name"] for x in client.get("/api/v1/recipes?cookbook=thailand", headers=h).json()] \
+        == ["Pad Thai"]
+    books_ = {b["slug"]: b for b in client.get("/api/v1/cookbooks", headers=h).json()}
+    assert books_["thailand"]["count"] == 1 and books_["internet"]["count"] == 1
+    assert client.get("/api/v1/recipes?cookbook=nope", headers=h).status_code == 404
+
+
+def test_hidden_tags_never_leave_the_server(client, mealie_fake):
+    r = own(mealie_fake, "Tagged", tags=["אלכס", "trmnl", "חורף"])
+    h = auth("tok-alex")
+    assert client.get(f"/api/v1/recipes/{r['id']}", headers=h).json()["tags"] == ["חורף"]
+    assert client.get("/api/v1/tags", headers=h).json()["tags"] == ["חורף"]
+
+
+def test_slug_change_in_mealie_is_followed(client, mealie_fake):
+    r = own(mealie_fake, "Old Name")
+    mealie_fake.rename_recipe("old-name", "New Name")      # renamed in Mealie directly
+    d = client.get(f"/api/v1/recipes/{r['id']}", headers=auth("tok-alex")).json()
+    assert d["name"] == "New Name"
+    assert books.owner_of(r["id"])["slug"] == "new-name"
+
+
+def test_recipe_deleted_in_mealie_is_404_and_forgotten(client, mealie_fake):
+    r = own(mealie_fake, "Gone")
+    del mealie_fake.recipes["gone"]
+    assert client.get(f"/api/v1/recipes/{r['id']}", headers=auth("tok-alex")).status_code == 404
+    assert books.owner_of(r["id"]) is None
+
+
+# ---------- creating ----------
+
+def test_create_from_url_lands_in_callers_book(client, mealie_fake):
+    r = client.post("/api/v1/recipes", json={"url": "https://site.example/stew"},
+                    headers=auth("tok-avital"))
+    assert r.status_code == 202
+    rid = r.json()["id"]
+    assert books.owner_of(rid)["book_key"] == HOME_KEY
+    assert books.owner_of(rid)["added_by_uid"] == "avital"
+    assert client.get(f"/api/v1/recipes/{rid}", headers=auth("tok-alex")).status_code == 200
+    assert client.get(f"/api/v1/recipes/{rid}", headers=auth("tok-friend")).status_code == 404
+    assert wait_for(lambda: db.get_translation("from-stew") is not None)
+
+
+def test_create_from_text(client):
+    r = client.post("/api/v1/recipes", json={"text": "my recipe: boil water"},
+                    headers=auth("tok-alex"))
+    assert r.status_code == 202
+
+
+def test_create_rejects_non_recipe_and_bad_input(client):
+    h = auth("tok-alex")
+    assert client.post("/api/v1/recipes", json={"text": "hello"}, headers=h).json()["error"] \
+        == "no_recipe"
+    assert client.post("/api/v1/recipes", json={}, headers=h).status_code == 422
+    assert client.post("/api/v1/recipes", json={"url": "file:///etc/passwd"},
+                       headers=h).json()["error"] == "bad_url"
+
+
+def test_monthly_cap_per_book_and_admin_exempt(client):
+    h = auth("tok-alex")
+    for _ in range(3):
+        assert client.post("/api/v1/recipes", json={"text": "recipe"}, headers=h).status_code == 202
+    r = client.post("/api/v1/recipes", json={"text": "recipe"}, headers=auth("tok-avital"))
+    assert r.status_code == 429 and r.json()["error"] == "monthly_cap"   # same book
+    assert client.post("/api/v1/recipes", json={"text": "recipe"},
+                       headers=auth("tok-friend")).status_code == 202     # other book
+    for _ in range(4):
+        assert client.post("/api/v1/recipes", json={"text": "recipe"},
+                           headers=auth("tok-admin")).status_code == 202
+
+
+def test_create_rate_limit(client, monkeypatch):
+    import api
+    monkeypatch.setitem(api.LIMITS, "create", (2, 3600))
+    h = auth("tok-admin")
+    codes = [client.post("/api/v1/recipes", json={"text": "recipe"}, headers=h).status_code
+             for _ in range(3)]
+    assert codes == [202, 202, 429]
+
+
+def test_upload_rejects_wrong_type_and_size(client, monkeypatch):
+    import api
+    h = auth("tok-alex")
+    r = client.post("/api/v1/recipes/upload", headers=h,
+                    files={"source": ("a.txt", b"hi", "text/plain")})
+    assert r.status_code == 415
+    monkeypatch.setattr(api, "MAX_UPLOAD", 10)
+    r = client.post("/api/v1/recipes/upload", headers=h,
+                    files={"source": ("a.jpg", b"x" * 11, "image/jpeg")})
+    assert r.status_code == 413
+
+
+# ---------- changing ----------
+
+def test_rename_keeps_ownership_and_drops_stale_translation(client, mealie_fake):
+    r = own(mealie_fake, "Cake")
+    db.upsert_translation("cake", "עוגה", "", "", "", "", "2026-01-01T00:00:00")
+    d = client.patch(f"/api/v1/recipes/{r['id']}", json={"name": "Chocolate Cake"},
+                     headers=auth("tok-alex")).json()
+    assert d["name"] == "Chocolate Cake"
+    assert books.owner_of(r["id"])["slug"] == "chocolate-cake"
+    assert db.get_translation("cake") is None
+
+
+def test_patch_tags_keeps_hidden_and_source_book(client, mealie_fake):
+    r = own(mealie_fake, "Curry", tags=["אלכס", "סדנת תאילנד", "old"])
+    client.patch(f"/api/v1/recipes/{r['id']}", json={"tags": ["new", "trmnl"],
+                                                     "categories": ["עיקריות"]},
+                 headers=auth("tok-alex"))
+    names = {t["name"] for t in mealie_fake.recipes["curry"]["tags"]}
+    assert names == {"new", "סדנת תאילנד", "אלכס"}
+
+
+def test_delete_removes_everywhere(client, mealie_fake):
+    r = own(mealie_fake, "Bye")
+    db.upsert_translation("bye", "ביי", "", "", "", "", "x")
+    assert client.delete(f"/api/v1/recipes/{r['id']}", headers=auth("tok-avital")).status_code == 204
+    assert "bye" not in mealie_fake.recipes
+    assert books.owner_of(r["id"]) is None and db.get_translation("bye") is None
+
+
+def test_rating_and_prices(client, mealie_fake):
+    r = own(mealie_fake, "Rice", ingredients=["1 cup rice", "salt"])
+    h = auth("tok-alex")
+    assert client.put(f"/api/v1/recipes/{r['id']}/rating", json={"stars": 4.5},
+                      headers=h).json() == {"rating": 4.5}
+    assert client.put(f"/api/v1/recipes/{r['id']}/rating", json={"stars": 4.3},
+                      headers=h).status_code == 422
+    assert client.put(f"/api/v1/recipes/{r['id']}/rating", json={"stars": None},
+                      headers=h).json() == {"rating": None}
+    p = client.put(f"/api/v1/recipes/{r['id']}/prices", headers=h,
+                   json=[{"line": "1 cup rice", "price": "₪4.5"}, {"line": "salt", "price": ""}]
+                   ).json()
+    assert [x["price"] for x in p["prices"]] == [4.5, None]
+
+
+def test_photo_upload_and_signed_image(client, mealie_fake):
+    r = own(mealie_fake, "Pie")
+    h = auth("tok-alex")
+    up = client.put(f"/api/v1/recipes/{r['id']}/photo", headers=h,
+                    files={"photo": ("p.jpg", b"JPEGDATA", "image/jpeg")})
+    url = up.json()["image"]
+    assert url.startswith("/api/v1/images/")
+    got = client.get(url)                                   # no bearer needed
+    assert got.status_code == 200 and got.content == b"JPEGDATA"
+    tampered = url.replace("sig=", "sig=0")
+    assert client.get(tampered).status_code == 404
+    assert client.get(f"/api/v1/images/{r['id']}?v=img1").status_code == 404
+
+
+def test_shopping_list_link(client, mealie_fake):
+    r = own(mealie_fake, "Salad", ingredients=["2 tomatoes"])
+    out = client.post(f"/api/v1/recipes/{r['id']}/shopping-list", json={"lines": ["4 tomatoes"]},
+                      headers=auth("tok-alex")).json()
+    assert out["url"].startswith("https://todo.example/import#")
+    assert "4 tomatoes" in unquote(out["url"])
+
+
+# ---------- the public edge ----------
+
+def test_funnel_requests_only_reach_the_api(client):
+    proxied = {"X-Forwarded-For": "203.0.113.9"}
+    assert client.get("/settings", headers=proxied).status_code == 404
+    assert client.get("/device/battery?battery_mv=4000", headers=proxied).status_code == 404
+    assert client.get("/device/battery?battery_mv=4000",
+                      headers={"Tailscale-Funnel-Request": "?1"}).status_code == 404
+    assert client.get("/api/v1/health", headers=proxied).status_code == 200
+
+
+def test_lan_requests_still_reach_device_routes(client):
+    assert client.get("/device/battery?battery_mv=4000").status_code == 204
+
+
+def test_cors_allows_app_origins_only(client):
+    ok = client.options("/api/v1/me", headers={
+        "Origin": "https://localhost", "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Headers": "authorization,x-book"})
+    assert ok.headers.get("access-control-allow-origin") == "https://localhost"
+    bad = client.options("/api/v1/me", headers={
+        "Origin": "https://evil.example", "Access-Control-Request-Method": "GET"})
+    assert "access-control-allow-origin" not in bad.headers
+
+
+def test_covers_need_signature(client, tmp_path, monkeypatch):
+    import api
+    b = next(x for x in api.cookbooks.COOKBOOKS if x["cover"])
+    monkeypatch.setattr(api, "COVERS_DIR", tmp_path)
+    (tmp_path / b["cover"].rsplit("/", 1)[-1]).write_bytes(b"JPEG")
+    (tmp_path.parent / "secret.txt").write_text("no")
+    good = api._cover(b)
+    assert client.get(good).status_code == 200
+    assert client.get(good.split("?")[0]).status_code == 404
+    assert client.get("/api/v1/covers/..%2Fsecret.txt?sig=x").status_code == 404
+    sig = api.books.image_sig("cover", "../secret.txt")
+    assert client.get(f"/api/v1/covers/..%2Fsecret.txt?sig={sig}").status_code == 404
+
+
+# ---------- migration ----------
+
+def test_migration_assigns_everything_and_sets_orphan_home(client, mealie_fake, capsys):
+    mealie_fake.add("One")
+    mealie_fake.add("Two")
+    assert migrate_books.main(["--uid", "alex"]) == 0          # dry run writes nothing
+    assert books.owned_ids() == set()
+    assert migrate_books.main(["--uid", "alex", "--apply"]) == 0
+    assert len(books.recipes_in(HOME_KEY)) == 2
+    assert db.get_state("orphan_book") == HOME_KEY
+    assert migrate_books.main(["--uid", "alex", "--apply"]) == 0   # idempotent
+    assert len(books.recipes_in(HOME_KEY)) == 2
+    assert migrate_books.main(["--uid", "stranger"]) == 2
+
+
+def test_reused_slug_is_not_mistaken_for_the_old_recipe(client, mealie_fake):
+    old = own(mealie_fake, "Stew")
+    del mealie_fake.recipes["stew"]                       # deleted in Mealie
+    newer = own(mealie_fake, "Stew", FRIENDS_KEY)         # same slug, another recipe
+    assert client.get(f"/api/v1/recipes/{old['id']}", headers=auth("tok-alex")).status_code == 404
+    assert client.get(f"/api/v1/recipes/{newer['id']}", headers=auth("tok-friend")).status_code == 200
+
+
+def test_upload_photo_of_recipe_with_dish_photo(client, mealie_fake, monkeypatch):
+    import ai
+    from conftest import fake_parse
+    monkeypatch.setattr(ai, "parse_recipe_image", lambda data, ctype: fake_parse("recipe"))
+    r = client.post("/api/v1/recipes/upload", headers=auth("tok-alex"),
+                    files={"source": ("card.jpg", b"IMG", "image/jpeg"),
+                           "photo": ("dish.jpg", b"DISH", "image/jpeg")})
+    assert r.status_code == 202
+    rid = r.json()["id"]
+    assert books.owner_of(rid)["book_key"] == HOME_KEY
+    assert mealie_fake.images[rid] == b"DISH"

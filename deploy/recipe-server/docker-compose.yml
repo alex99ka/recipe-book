@@ -14,7 +14,13 @@ services:
       - "8001:8000"
     env_file:
       - .env
+    environment:
+      # The app's API checks Google sign-ins and reads households from the to-do
+      # app's Firebase project with this key (roles: datastore.viewer,
+      # firebaseauth.viewer). Kept beside this file, never in git or the image.
+      GOOGLE_APPLICATION_CREDENTIALS: /app/service-account.json
     volumes:
+      - ./service-account.json:/app/service-account.json:ro
       # Rendered panel pages. A page costs a Chromium launch and several seconds
       # to produce and ~10KB to keep, so they are worth keeping: without this
       # volume `docker compose up --build` empties the lot and the next button
