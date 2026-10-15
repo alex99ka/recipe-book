@@ -723,3 +723,54 @@ def test_household_members_are_never_friends(client):
     with db.get_conn() as conn:
         conn.execute("INSERT INTO friendships (uid_a, uid_b) VALUES ('alex', 'avital')")
     assert client.get("/api/v1/friends", headers=auth("tok-alex")).json() == []
+
+
+# ---------- the Flutter app's core: min version, early users, reports, CORS ----------
+
+def test_app_config_is_public_and_from_env(client, monkeypatch):
+    assert client.get("/api/v1/app-config").json() == {"minVersion": "0.0.0", "message": ""}
+    monkeypatch.setenv("APP_MIN_VERSION", "5.0.1")
+    assert client.get("/api/v1/app-config").json()["minVersion"] == "5.0.1"
+
+
+def test_early_users_from_env(client, monkeypatch):
+    assert client.get("/api/v1/me", headers=auth("tok-alex")).json()["early"] is False
+    monkeypatch.setenv("APP_EARLY_USERS", "someone@x.com, ALEX@example.com")
+    assert client.get("/api/v1/me", headers=auth("tok-alex")).json()["early"] is True
+    assert client.get("/api/v1/me", headers=auth("tok-avital")).json()["early"] is False
+
+
+def test_report_goes_to_telegram(client, monkeypatch):
+    import api
+    body = {"text": "it broke", "version": "5.0.0", "platform": "android",
+            "errors": ["X1 boom"], "diagnostics": ["גרסה: 5.0.0"]}
+    assert client.post("/api/v1/report", json=body).status_code == 401
+    # Not configured: says so instead of pretending.
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    r = client.post("/api/v1/report", json=body, headers=auth("tok-stranger"))
+    assert r.status_code == 503 and r.json()["error"] == "report_unavailable"
+
+    sent = []
+
+    class Ok:
+        def raise_for_status(self):
+            pass
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "1")
+    monkeypatch.setattr(api.requests, "post", lambda url, json, timeout: sent.append(json) or Ok())
+    # A stranger the allowlist turns away can still report.
+    assert client.post("/api/v1/report", json=body, headers=auth("tok-stranger")).status_code == 204
+    assert "it broke" in sent[0]["text"] and "s@example.com" in sent[0]["text"]
+    assert "X1 boom" in sent[0]["text"]
+
+
+def test_cors_allows_hosting_preview_channels_only(client):
+    def allowed(origin):
+        r = client.options("/api/v1/me", headers={
+            "Origin": origin, "Access-Control-Request-Method": "GET"})
+        return r.headers.get("access-control-allow-origin") == origin
+    assert allowed("https://alex-recipe-book.web.app")
+    assert allowed("https://alex-recipe-book--next-a1b2c3d4.web.app")
+    assert not allowed("https://evil.web.app")
+    assert not allowed("https://alex-recipe-book--next.web.app.evil.com")

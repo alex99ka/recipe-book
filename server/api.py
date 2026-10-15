@@ -45,6 +45,8 @@ CORS_ORIGINS = [o.strip() for o in os.environ.get(
     "https://localhost,capacitor://localhost,http://localhost:8100,"
     "https://alex-recipe-book.web.app,https://alex-recipe-book.firebaseapp.com",
 ).split(",") if o.strip()]
+# The Flutter web build's Hosting preview channels (alex-recipe-book--next-xxxx.web.app).
+CORS_ORIGIN_REGEX = r"https://alex-recipe-book--[a-z0-9-]+\.web\.app"
 COVERS_DIR = Path(__file__).parent / "static" / "covers"
 
 
@@ -92,6 +94,7 @@ LIMITS = {
     "invite": (20, 86400),     # making or accepting friend invites: 20 a day
     "send": (30, 3600),        # sending to friends (each a Mealie copy): 30 an hour
     "comment": (120, 3600),    # comments: 120 an hour
+    "report": (10, 3600),      # problem reports to Telegram: 10 an hour
 }
 
 
@@ -305,7 +308,51 @@ def me(ctx: Ctx = Depends(current)):
         "inbox": len(books.inbox_for(ctx.user.uid)),
         # This book owns the TRMNL panel, so its calendars can be managed here.
         "panel": ctx.book["key"] == panel_owner(),
+        # Gets the Flutter app's prereleases first (patient zero).
+        "early": (ctx.user.email or "").lower() in _env_list("APP_EARLY_USERS"),
     }
+
+
+def _env_list(name: str) -> set[str]:
+    return {x.strip().lower() for x in os.environ.get(name, "").split(",") if x.strip()}
+
+
+@router.get("/app-config")
+def app_config():
+    """Public, before sign-in: below minVersion the Flutter app shows only
+    "צריך לעדכן" and stops calling. Set in the server's .env (APP_MIN_VERSION,
+    APP_MIN_MESSAGE), then recreate the container."""
+    return {"minVersion": os.environ.get("APP_MIN_VERSION", "0.0.0"),
+            "message": os.environ.get("APP_MIN_MESSAGE", "")}
+
+
+class Report(BaseModel):
+    text: str
+    email: Optional[str] = None
+    version: str = ""
+    platform: str = ""
+    errors: list[str] = []
+    diagnostics: list[str] = []
+
+
+@router.post("/report", status_code=204)
+def report(body: Report, authorization: str = Header("")):
+    """Settings › "דיווח על בעיה", to Alex's Telegram. Any signed-in account
+    may report (also one the allowlist turned away). The bot token stays here."""
+    user = _verified(authorization)
+    _limit(user.uid, "report")
+    token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+    if not (token and chat):
+        raise ApiError(503, "report_unavailable", "הדיווח לא מוגדר בשרת.")
+    text = (f"🐞 ספר מתכונים · {user.email} · {body.version} {body.platform}\n{body.text}\n\n"
+            + "\n".join(body.diagnostics)
+            + ("\n\nשגיאות:\n" + "\n".join(body.errors) if body.errors else ""))
+    try:
+        r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                          json={"chat_id": chat, "text": text[:4000]}, timeout=20)
+        r.raise_for_status()
+    except requests.RequestException:
+        raise ApiError(502, "report_failed", "הדיווח לא נשלח. נסו שוב מאוחר יותר.")
 
 
 # ---------- routes: browsing ----------
@@ -1262,6 +1309,7 @@ def register(app):
     app.add_middleware(
         CORSMiddleware,
         allow_origins=CORS_ORIGINS,
+        allow_origin_regex=CORS_ORIGIN_REGEX,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Authorization", "Content-Type", "X-Book"],
         max_age=3600,
