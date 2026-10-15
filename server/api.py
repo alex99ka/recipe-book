@@ -89,6 +89,8 @@ LIMITS = {
     "any": (600, 60),          # all calls: 600 a minute
     "create": (10, 3600),      # new recipes (yt-dlp, scraping, Claude): 10 an hour
     "ai": (30, 3600),          # other Claude calls (shopping list): 30 an hour
+    "invite": (20, 86400),     # making or accepting friend invites: 20 a day
+    "send": (30, 3600),        # sending to friends (each a Mealie copy): 30 an hour
 }
 
 
@@ -111,7 +113,8 @@ class Ctx:
         return accounts.is_admin(self.user.uid)
 
 
-def current(authorization: str = Header(""), x_book: str = Header("")) -> Ctx:
+def _verified(authorization: str) -> accounts.User:
+    """Who is calling, before any allowlist check."""
     if not authorization.lower().startswith("bearer "):
         raise ApiError(401, "unauthenticated", "צריך להתחבר.")
     try:
@@ -119,6 +122,11 @@ def current(authorization: str = Header(""), x_book: str = Header("")) -> Ctx:
     except accounts.AuthError:
         raise ApiError(401, "unauthenticated", "צריך להתחבר מחדש.")
     _limit(user.uid, "any")
+    return user
+
+
+def current(authorization: str = Header(""), x_book: str = Header("")) -> Ctx:
+    user = _verified(authorization)
 
     households = accounts.households_for(user.uid)
     if not (households or accounts.is_admin(user.uid) or books.was_invited(user.uid)):
@@ -289,6 +297,7 @@ def me(ctx: Ctx = Depends(current)):
         "books": ctx.books, "book": ctx.book["key"],
         "createsThisMonth": books.creates_this_month(ctx.book["key"]),
         "createsPerMonth": None if ctx.admin else MAX_CREATES_PER_MONTH,
+        "inbox": len(books.inbox_for(ctx.user.uid)),
     }
 
 
@@ -584,7 +593,11 @@ def update_recipe(recipe_id: str, body: RecipePatch, ctx: Ctx = Depends(current)
 
 @router.delete("/recipes/{recipe_id}", status_code=204)
 def delete_recipe(recipe_id: str, ctx: Ctx = Depends(current)):
-    row = _owned(ctx, recipe_id)
+    _delete(_owned(ctx, recipe_id))
+    return Response(status_code=204)
+
+
+def _delete(row: dict):
     r = _get(row)
     try:
         mealie_client.delete_recipe(r["slug"])
@@ -593,10 +606,9 @@ def delete_recipe(recipe_id: str, ctx: Ctx = Depends(current)):
     web = _web()
     web._clear_cache(r["slug"])
     db.delete_translation(r["slug"])
-    books.remove_recipe(recipe_id)
+    books.remove_recipe(row["recipe_id"])
     if db.get_state("selected_slug") == r["slug"]:      # it was on the panel
         db.set_states({"selected_slug": "", "page_slug": "", "page_index": 0})
-    return Response(status_code=204)
 
 
 @router.put("/recipes/{recipe_id}/photo")
@@ -751,6 +763,165 @@ def add_to_collection(collection_id: int, recipe_id: str, ctx: Ctx = Depends(cur
 @router.delete("/collections/{collection_id}/recipes/{recipe_id}", status_code=204)
 def remove_from_collection(collection_id: int, recipe_id: str, ctx: Ctx = Depends(current)):
     books.remove_from_collection(_collection(ctx, collection_id)["id"], recipe_id)
+    return Response(status_code=204)
+
+
+# ---------- routes: friends ----------
+# Friends are accounts, separate from households: they never see each other's
+# books, they only receive copies (spec section 4).
+
+APP_URL = os.environ.get("APP_URL", "https://alex-recipe-book.web.app").rstrip("/")
+MAX_SEND = 100                       # recipes in one cookbook sent at once
+
+
+def _name(u: Optional[dict]) -> str:
+    return (u["name"] or u["email"]) if u else ""
+
+
+@router.get("/friends")
+def list_friends(ctx: Ctx = Depends(current)):
+    return [{"uid": f["uid"], "name": _name(f)} for f in books.friends_of(ctx.user.uid)]
+
+
+@router.post("/friends/invites", status_code=201)
+def create_invite(ctx: Ctx = Depends(current)):
+    _limit(ctx.user.uid, "invite")
+    token, expires = books.create_invite(ctx.user.uid)
+    return {"url": f"{APP_URL}/invite/{token}", "expiresAt": expires.isoformat()}
+
+
+@router.post("/friends/invites/{token}/accept")
+def accept_invite(token: str, authorization: str = Header("")):
+    """Open to any signed-in account: accepting is what lets a newcomer in."""
+    user = _verified(authorization)
+    _limit(user.uid, "invite")
+    books.touch_user(user)
+    inviter = books.accept_invite(token[:100], user.uid)
+    if not inviter:
+        raise ApiError(404, "invite_invalid",
+                       "הקישור לא תקף: אולי פג תוקפו או שכבר השתמשו בו. בקשו קישור חדש.")
+    return {"uid": inviter, "name": _name(books.user(inviter))}
+
+
+@router.delete("/friends/{uid}", status_code=204)
+def remove_friend(uid: str, ctx: Ctx = Depends(current)):
+    books.unfriend(ctx.user.uid, uid)
+    return Response(status_code=204)
+
+
+class SendBody(BaseModel):
+    to: str
+
+
+def _friend_book(ctx: Ctx, to_uid: str) -> str:
+    """The book a friend receives into: their first, as /me defaults to."""
+    f = books.user(to_uid) if books.are_friends(ctx.user.uid, to_uid) else None
+    if not f:
+        raise ApiError(404, "not_friend", "החבר לא נמצא.")
+    return books.books_for(accounts.User(f["uid"], f["email"], f["name"]))[0]["key"]
+
+
+def _copy(row: dict, dest_key: str, from_uid: str) -> tuple[str, str]:
+    """Copies a recipe into another book with its photo, Hebrew and prices, so
+    the copy costs no Claude call. Returns (new id, Hebrew title)."""
+    r = _get(row)
+    try:
+        new = mealie_client.get_recipe(mealie_client.duplicate_recipe(r["slug"], r["name"]))
+    except requests.RequestException:
+        raise ApiError(502, "backend_unavailable", "שגיאה בהעתקת המתכון.")
+    books.claim_copy(new["id"], new["slug"], dest_key, from_uid, row["recipe_id"])
+    tr = db.get_translation(r["slug"])
+    if tr:
+        # Stamped with the copy's own updatedAt, or it would look stale and be redone.
+        db.upsert_translation(new["slug"], tr["title_he"], tr["ingredients_he"], tr["steps_he"],
+                              tr["servings"], tr["time_minutes"],
+                              new.get("updatedAt") or new.get("dateUpdated"))
+    prices = db.get_prices(row["recipe_id"])
+    if prices:
+        db.set_prices(new["id"], prices)
+    return new["id"], tr["title_he"] if tr else r.get("name", "")
+
+
+@router.post("/recipes/{recipe_id}/send", status_code=201)
+def send_recipe(recipe_id: str, body: SendBody, ctx: Ctx = Depends(current)):
+    row = _owned(ctx, recipe_id)
+    dest = _friend_book(ctx, body.to)
+    _limit(ctx.user.uid, "send")
+    new_id, title = _copy(row, dest, ctx.user.uid)
+    books.add_to_inbox(body.to, ctx.user.uid, dest, title, [new_id])
+    return {"sent": 1}
+
+
+@router.post("/collections/{collection_id}/send", status_code=201)
+def send_collection(collection_id: int, body: SendBody, ctx: Ctx = Depends(current)):
+    """A copy of the cookbook and every recipe in it; later changes don't follow."""
+    c = _collection(ctx, collection_id)
+    dest = _friend_book(ctx, body.to)
+    ids = books.collection_recipe_ids(c["id"])
+    if not ids:
+        raise ApiError(422, "empty", "הספר ריק. הוסיפו לו מתכונים לפני השליחה.")
+    if len(ids) > MAX_SEND:
+        raise ApiError(422, "too_many", f"אפשר לשלוח ספר של עד {MAX_SEND} מתכונים.")
+    if len(books.collections_in(dest)) >= MAX_COLLECTIONS:
+        raise ApiError(422, "too_many", "לחבר כבר יש יותר מדי ספרי מתכונים.")
+    _limit(ctx.user.uid, "send")
+    copy_of = books.create_collection(dest, c["title"], ctx.user.uid)
+    copies: list[str] = []
+    try:
+        for rid in ids:
+            new_id, _ = _copy(books.owner_of(rid), dest, ctx.user.uid)
+            books.add_to_collection(copy_of["id"], new_id)
+            copies.append(new_id)
+    finally:
+        # Even after a failure part way, what was copied shows up in the
+        # friend's inbox, where "discard" can remove it.
+        books.add_to_inbox(body.to, ctx.user.uid, dest, c["title"], copies, copy_of["id"])
+    return {"sent": len(copies)}
+
+
+# ---------- routes: inbox ----------
+
+def _inbox_item(ctx: Ctx, item_id: int) -> dict:
+    i = books.inbox_item(item_id)
+    if not i or i["to_uid"] != ctx.user.uid:
+        raise ApiError(404, "not_found", "הפריט לא נמצא.")
+    return i
+
+
+@router.get("/inbox")
+def inbox(ctx: Ctx = Depends(current)):
+    return [{
+        "id": i["id"], "from": i["from_name"], "title": i["title"],
+        "count": len(i["recipe_ids"]),
+        "recipeId": None if i["collection_id"] or not i["recipe_ids"] else i["recipe_ids"][0],
+        "collectionId": i["collection_id"],
+        "createdAt": i["created_at"].isoformat(),
+    } for i in books.inbox_for(ctx.user.uid)]
+
+
+@router.post("/inbox/{item_id}/keep", status_code=204)
+def keep(item_id: int, ctx: Ctx = Depends(current)):
+    books.drop_inbox_item(_inbox_item(ctx, item_id)["id"])
+    return Response(status_code=204)
+
+
+@router.post("/inbox/{item_id}/discard", status_code=204)
+def discard(item_id: int, ctx: Ctx = Depends(current)):
+    """Deletes the copies (and the cookbook copy) this item brought."""
+    i = _inbox_item(ctx, item_id)
+    if i["collection_id"]:
+        c = books.collection(i["collection_id"])
+        if c and c["book_key"] in ctx.keys:
+            books.delete_collection(c["id"])
+    for rid in i["recipe_ids"]:
+        row = books.owner_of(rid)
+        if row and row["book_key"] in ctx.keys:
+            try:
+                _delete(row)
+            except ApiError as e:
+                if e.status_code != 404:             # already gone is fine
+                    raise
+    books.drop_inbox_item(i["id"])
     return Response(status_code=204)
 
 

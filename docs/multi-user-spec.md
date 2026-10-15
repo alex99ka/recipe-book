@@ -179,9 +179,11 @@ uses a popup, and the service worker handles updates, as in the to-do app.
 - **Friendship** is between accounts and works both ways:
   `friendships(uid_a, uid_b, created_at)` with `uid_a < uid_b`.
 - **Invite**: "add a friend" makes a link
-  (`https://pi5-home-server.<tailnet>.ts.net/i/<token>`). It is 128 bits random,
-  valid 7 days and single use. On a phone with the app installed, the Android App
-  Link opens the app. Without the app, a tiny page links to the APK release.
+  (`https://alex-recipe-book.web.app/invite/<token>`, built 2026-10-15). It is 128
+  bits random, stored only as its SHA-256, valid 7 days and single use. It opens
+  the web app, which signs the friend in with Google and accepts; the page then
+  links to the APK release. (An Android App Link that opens the installed app
+  instead is left for later.)
   Accepting also allowlists the friend. There is no search by email, so accounts
   can't be enumerated.
 - **Send**: the server

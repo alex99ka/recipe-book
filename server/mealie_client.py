@@ -163,6 +163,15 @@ def delete_recipe(slug: str) -> None:
     resp.raise_for_status()
 
 
+def duplicate_recipe(slug: str, name: str) -> str:
+    """A full copy (content and photo) under a new id; returns its slug.
+    Body is RecipeDuplicate {name}, checked against a live v3.26 /openapi.json."""
+    resp = _session.post(f"{MEALIE_URL}/api/recipes/{slug}/duplicate",
+                         json={"name": name}, timeout=60)
+    resp.raise_for_status()
+    return resp.json()["slug"]
+
+
 def rename_recipe(slug: str, name: str) -> str:
     """Rename a recipe. Mealie re-slugs on rename, so the new slug is returned."""
     recipe = get_recipe(slug)

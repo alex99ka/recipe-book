@@ -458,3 +458,116 @@ def test_cookbook_titles_are_checked(client):
     for bad in ["", "   ", "x" * 81]:
         r = client.post("/api/v1/collections", json={"title": bad}, headers=h)
         assert r.status_code == 422 and r.json()["error"] == "bad_title"
+
+
+# ---------- friends, sending and the inbox ----------
+
+def invite(client, token="tok-alex"):
+    r = client.post("/api/v1/friends/invites", headers=auth(token))
+    assert r.status_code == 201
+    return r.json()["url"].rsplit("/", 1)[-1]
+
+
+def befriend(client, a="tok-alex", b="tok-friend"):
+    client.get("/api/v1/me", headers=auth(b))         # b has used the app before
+    assert client.post(f"/api/v1/friends/invites/{invite(client, a)}/accept",
+                       headers=auth(b)).status_code == 200
+
+
+def test_invite_lets_a_stranger_in_once(client):
+    token = invite(client)
+    assert client.get("/api/v1/me", headers=auth("tok-stranger")).status_code == 403
+    r = client.post(f"/api/v1/friends/invites/{token}/accept", headers=auth("tok-stranger"))
+    assert r.status_code == 200 and r.json() == {"uid": "alex", "name": "Alex"}
+    assert client.get("/api/v1/me", headers=auth("tok-stranger")).json()["book"] == "user:stranger"
+    assert client.get("/api/v1/friends", headers=auth("tok-alex")).json() == \
+        [{"uid": "stranger", "name": "Stranger"}]
+    assert client.get("/api/v1/friends", headers=auth("tok-stranger")).json() == \
+        [{"uid": "alex", "name": "Alex"}]
+    # single use, and nobody else can ride on it
+    again = client.post(f"/api/v1/friends/invites/{token}/accept", headers=auth("tok-avital"))
+    assert again.status_code == 404 and again.json()["error"] == "invite_invalid"
+    # only the hash is stored
+    with db.get_conn() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM friend_invites WHERE token_hash = %s",
+                            (token,)).fetchone()["n"] == 0
+
+
+def test_expired_unknown_and_own_invites_are_refused(client):
+    token = invite(client)
+    with db.get_conn() as conn:
+        conn.execute("UPDATE friend_invites SET expires_at = now() - interval '1 second'")
+    for tok, who in [(token, "tok-friend"), ("made-up", "tok-friend"), (invite(client), "tok-alex")]:
+        assert client.post(f"/api/v1/friends/invites/{tok}/accept", headers=auth(who)).status_code == 404
+    assert client.get("/api/v1/friends", headers=auth("tok-alex")).json() == []
+    assert client.post("/api/v1/friends/invites/x/accept").status_code == 401
+
+
+def test_sending_a_recipe_copies_it_with_its_hebrew_and_prices(client, mealie_fake, monkeypatch):
+    import ai
+    src = own(mealie_fake, "Soup", ingredients=["1 onion"], steps=["Cook."])
+    db.upsert_translation("soup", "מרק", "בצל 1", "לבשל.", "2", "10", src["updatedAt"])
+    db.set_prices(src["id"], [{"line": "בצל 1", "price": 2.5}])
+    mealie_fake.images[src["id"]] = b"photo"
+    befriend(client)
+    h = auth("tok-alex")
+    assert client.post(f"/api/v1/recipes/{src['id']}/send", json={"to": "friend"},
+                       headers=h).status_code == 201
+
+    def no_claude(*a, **kw):
+        raise AssertionError("the copy must not be translated again")
+    monkeypatch.setattr(ai, "translate_to_hebrew", no_claude)
+    fh = auth("tok-friend")
+    [item] = client.get("/api/v1/inbox", headers=fh).json()
+    assert item["from"] == "Alex" and item["title"] == "מרק" and item["count"] == 1
+    assert client.get("/api/v1/me", headers=fh).json()["inbox"] == 1
+    copy = client.get(f"/api/v1/recipes/{item['recipeId']}", headers=fh).json()
+    assert copy["title"] == "מרק" and copy["translated"] and copy["copiedFrom"] == src["id"]
+    assert copy["book"] == FRIENDS_KEY and copy["cost"]["total"] == 2.5
+    assert mealie_fake.images[copy["id"]] == b"photo"
+    # the friend's copy is theirs alone: the sender can't open it
+    assert client.get(f"/api/v1/recipes/{copy['id']}", headers=h).status_code == 404
+
+    assert client.post(f"/api/v1/inbox/{item['id']}/keep", headers=fh).status_code == 204
+    assert client.get("/api/v1/inbox", headers=fh).json() == []
+    assert client.get(f"/api/v1/recipes/{copy['id']}", headers=fh).status_code == 200
+
+
+def test_only_friends_and_only_own_recipes_can_be_sent(client, mealie_fake):
+    mine, theirs = own(mealie_fake, "Mine")["id"], own(mealie_fake, "Theirs", FRIENDS_KEY)["id"]
+    h = auth("tok-alex")
+    assert client.post(f"/api/v1/recipes/{mine}/send", json={"to": "friend"}, headers=h).status_code == 404
+    befriend(client)
+    assert client.post(f"/api/v1/recipes/{theirs}/send", json={"to": "friend"}, headers=h).status_code == 404
+    assert client.post(f"/api/v1/recipes/{mine}/send", json={"to": "avital"}, headers=h).status_code == 404
+    assert client.delete("/api/v1/friends/friend", headers=h).status_code == 204
+    assert client.post(f"/api/v1/recipes/{mine}/send", json={"to": "friend"}, headers=h).status_code == 404
+    assert client.get("/api/v1/inbox", headers=auth("tok-friend")).json() == []
+
+
+def test_sending_a_cookbook_and_discarding_it(client, mealie_fake):
+    h, fh = auth("tok-alex"), auth("tok-friend")
+    cid = new_collection(client, "Winter")
+    for name in ["Stew", "Soup"]:
+        client.put(f"/api/v1/collections/{cid}/recipes/{own(mealie_fake, name)['id']}", headers=h)
+    befriend(client)
+    r = client.post(f"/api/v1/collections/{cid}/send", json={"to": "friend"}, headers=h)
+    assert r.status_code == 201 and r.json() == {"sent": 2}
+
+    [item] = client.get("/api/v1/inbox", headers=fh).json()
+    assert item["title"] == "Winter" and item["count"] == 2 and item["recipeId"] is None
+    [book] = client.get("/api/v1/collections", headers=fh).json()
+    assert book["id"] == item["collectionId"] and book["count"] == 2
+    assert [x["name"] for x in client.get(f"/api/v1/recipes?collection={book['id']}",
+                                          headers=fh).json()] == ["Stew", "Soup"]
+    # someone else's inbox item is invisible
+    assert client.post(f"/api/v1/inbox/{item['id']}/discard", headers=h).status_code == 404
+
+    assert client.post(f"/api/v1/inbox/{item['id']}/discard", headers=fh).status_code == 204
+    assert client.get("/api/v1/collections", headers=fh).json() == []
+    assert client.get("/api/v1/recipes", headers=fh).json() == []
+    assert len(client.get("/api/v1/recipes", headers=h).json()) == 2       # originals untouched
+    # an empty cookbook isn't sent
+    empty = new_collection(client, "Empty")
+    assert client.post(f"/api/v1/collections/{empty}/send", json={"to": "friend"},
+                       headers=h).status_code == 422

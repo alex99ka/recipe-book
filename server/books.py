@@ -79,6 +79,38 @@ CREATE TABLE IF NOT EXISTS app_users (
     first_seen TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_seen  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Friends are between accounts, not books, and have nothing to do with
+-- households: a friend only ever receives copies.
+CREATE TABLE IF NOT EXISTS friend_invites (
+    token_hash TEXT PRIMARY KEY,         -- sha256 of the link's token; the token itself is never stored
+    from_uid   TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_by    TEXT,
+    used_at    TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS friendships (
+    uid_a      TEXT NOT NULL,
+    uid_b      TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (uid_a, uid_b),
+    CHECK (uid_a < uid_b)
+);
+
+-- What friends sent: the copies are already in the receiver's book; "keep"
+-- drops the row, "discard" deletes the copies too.
+CREATE TABLE IF NOT EXISTS inbox (
+    id            BIGSERIAL PRIMARY KEY,
+    to_uid        TEXT NOT NULL,
+    from_uid      TEXT NOT NULL,
+    book_key      TEXT NOT NULL REFERENCES books(book_key),
+    title         TEXT NOT NULL,
+    recipe_ids    TEXT[] NOT NULL,       -- the copies; no FK, a copy may be deleted first
+    collection_id BIGINT REFERENCES collections(id) ON DELETE SET NULL,  -- a whole cookbook
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS inbox_to ON inbox (to_uid);
 """
 
 
@@ -127,6 +159,19 @@ def add_recipe(recipe_id: str, slug: str, book_key: str, uid: str = "",
             "INSERT INTO book_recipes (recipe_id, slug, book_key, added_by_uid, copied_from) "
             "VALUES (%s, %s, %s, %s, %s) "
             "ON CONFLICT (recipe_id) DO UPDATE SET slug = excluded.slug",
+            (recipe_id, slug, book_key, uid, copied_from))
+
+
+def claim_copy(recipe_id: str, slug: str, book_key: str, uid: str, copied_from: str):
+    """A copy is a brand-new Mealie recipe, so this overwrites: an orphan
+    adoption racing the copy must not keep it in the wrong book."""
+    with db.get_conn() as conn:
+        conn.execute(
+            "INSERT INTO book_recipes (recipe_id, slug, book_key, added_by_uid, copied_from) "
+            "VALUES (%s, %s, %s, %s, %s) "
+            "ON CONFLICT (recipe_id) DO UPDATE SET slug = excluded.slug, "
+            "  book_key = excluded.book_key, added_by_uid = excluded.added_by_uid, "
+            "  copied_from = excluded.copied_from",
             (recipe_id, slug, book_key, uid, copied_from))
 
 
@@ -265,6 +310,102 @@ def was_invited(uid: str) -> bool:
     with db.get_conn() as conn:
         row = conn.execute("SELECT invited_by FROM app_users WHERE uid = %s", (uid,)).fetchone()
     return bool(row and row["invited_by"])
+
+
+def user(uid: str) -> Optional[dict]:
+    with db.get_conn() as conn:
+        return conn.execute("SELECT uid, email, name FROM app_users WHERE uid = %s",
+                            (uid,)).fetchone()
+
+
+# ---------- friends ----------
+
+INVITE_DAYS = 7
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def create_invite(from_uid: str) -> tuple[str, datetime]:
+    token = secrets.token_urlsafe(16)            # 128 bits
+    with db.get_conn() as conn:
+        row = conn.execute(
+            "INSERT INTO friend_invites (token_hash, from_uid, expires_at) "
+            "VALUES (%s, %s, now() + make_interval(days => %s)) RETURNING expires_at",
+            (_hash(token), from_uid, INVITE_DAYS)).fetchone()
+    return token, row["expires_at"]
+
+
+def accept_invite(token: str, uid: str) -> Optional[str]:
+    """Uses the invite once and makes the two friends. Returns the inviter's uid,
+    or None for an unknown, used, expired or own invite (all look the same)."""
+    with db.get_conn() as conn:
+        # The UPDATE is the single-use check: two accepts can't both match.
+        row = conn.execute(
+            "UPDATE friend_invites SET used_by = %s, used_at = now() "
+            "WHERE token_hash = %s AND used_by IS NULL AND expires_at > now() AND from_uid <> %s "
+            "RETURNING from_uid", (uid, _hash(token), uid)).fetchone()
+        if not row:
+            return None
+        a, b = sorted((uid, row["from_uid"]))
+        conn.execute("INSERT INTO friendships (uid_a, uid_b) VALUES (%s, %s) "
+                     "ON CONFLICT DO NOTHING", (a, b))
+        # Being invited is what lets someone outside the households in (api.current).
+        conn.execute("UPDATE app_users SET invited_by = %s WHERE uid = %s AND invited_by IS NULL",
+                     (row["from_uid"], uid))
+    return row["from_uid"]
+
+
+def friends_of(uid: str) -> list[dict]:
+    with db.get_conn() as conn:
+        return conn.execute(
+            "SELECT u.uid, u.name, u.email FROM friendships f "
+            "JOIN app_users u ON u.uid = CASE WHEN f.uid_a = %s THEN f.uid_b ELSE f.uid_a END "
+            "WHERE %s IN (f.uid_a, f.uid_b) ORDER BY f.created_at", (uid, uid)).fetchall()
+
+
+def are_friends(x: str, y: str) -> bool:
+    a, b = sorted((x, y))
+    with db.get_conn() as conn:
+        return conn.execute("SELECT 1 FROM friendships WHERE uid_a = %s AND uid_b = %s",
+                            (a, b)).fetchone() is not None
+
+
+def unfriend(x: str, y: str):
+    a, b = sorted((x, y))
+    with db.get_conn() as conn:
+        conn.execute("DELETE FROM friendships WHERE uid_a = %s AND uid_b = %s", (a, b))
+
+
+# ---------- inbox ----------
+
+def add_to_inbox(to_uid: str, from_uid: str, book_key: str, title: str,
+                 recipe_ids: list[str], collection_id: Optional[int] = None) -> int:
+    with db.get_conn() as conn:
+        return conn.execute(
+            "INSERT INTO inbox (to_uid, from_uid, book_key, title, recipe_ids, collection_id) "
+            "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+            (to_uid, from_uid, book_key, title, recipe_ids, collection_id)).fetchone()["id"]
+
+
+def inbox_for(uid: str) -> list[dict]:
+    """Newest first, with the sender's name."""
+    with db.get_conn() as conn:
+        return conn.execute(
+            "SELECT i.*, coalesce(nullif(u.name, ''), u.email, '') AS from_name "
+            "FROM inbox i LEFT JOIN app_users u ON u.uid = i.from_uid "
+            "WHERE i.to_uid = %s ORDER BY i.created_at DESC, i.id DESC", (uid,)).fetchall()
+
+
+def inbox_item(item_id: int) -> Optional[dict]:
+    with db.get_conn() as conn:
+        return conn.execute("SELECT * FROM inbox WHERE id = %s", (item_id,)).fetchone()
+
+
+def drop_inbox_item(item_id: int):
+    with db.get_conn() as conn:
+        conn.execute("DELETE FROM inbox WHERE id = %s", (item_id,))
 
 
 # ---------- signed image URLs ----------

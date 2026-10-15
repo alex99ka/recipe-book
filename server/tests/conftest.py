@@ -93,6 +93,15 @@ class FakeMealie:
         r["recipeIngredient"] = [{"display": i} for i in ingredients]
         r["recipeInstructions"] = [{"text": s} for s in steps]
 
+    def duplicate_recipe(self, slug, name):
+        src = self.recipes[slug]
+        new = self.add(name)
+        new.update({k: v for k, v in src.items() if k not in ("id", "slug", "name", "createdAt")})
+        new["updatedAt"] = "2026-03-03T00:00:00"
+        if src["id"] in self.images:
+            self.images[new["id"]] = self.images[src["id"]]
+        return new["slug"]
+
     def rename_recipe(self, slug, name):
         r = self.recipes.pop(slug)
         r["name"] = name
@@ -175,7 +184,7 @@ def client(mealie_fake):
     from fastapi.testclient import TestClient
     mp = pytest.MonkeyPatch()
     for name in ("list_all_recipes", "get_recipe", "create_from_url", "create_recipe",
-                 "fill_recipe", "rename_recipe", "set_organizers", "set_source_url",
+                 "fill_recipe", "rename_recipe", "duplicate_recipe", "set_organizers", "set_source_url",
                  "delete_recipe", "set_recipe_image", "fetch_image"):
         mp.setattr(mealie_client, name, getattr(mealie_fake, name))
 
@@ -201,7 +210,7 @@ def client(mealie_fake):
 def clean(client, mealie_fake):
     with db.get_conn() as conn:
         conn.execute("TRUNCATE books, book_recipes, book_usage, app_users, translations, "
-                     "prices, ratings, state CASCADE")
+                     "prices, ratings, state, friend_invites, friendships CASCADE")
     mealie_fake.recipes.clear()
     mealie_fake.images.clear()
     api.limiter.reset()
