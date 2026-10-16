@@ -765,6 +765,38 @@ def test_report_goes_to_telegram(client, monkeypatch):
     assert "X1 boom" in sent[0]["text"]
 
 
+def test_report_with_a_screenshot(client, monkeypatch):
+    import api
+    import base64
+    calls = []
+
+    class Ok:
+        def raise_for_status(self):
+            pass
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "1")
+    monkeypatch.setattr(api.requests, "post", lambda url, **kw: calls.append((url, kw)) or Ok())
+    body = {"text": "look", "screenshot": base64.b64encode(b"\xff\xd8jpeg").decode()}
+    assert client.post("/api/v1/report", json=body, headers=auth("tok-stranger")).status_code == 204
+    assert calls[0][0].endswith("/sendMessage") and calls[1][0].endswith("/sendPhoto")
+    assert calls[1][1]["files"]["photo"][1] == b"\xff\xd8jpeg"
+    bad = client.post("/api/v1/report", json={"text": "x", "screenshot": "not base64!"},
+                      headers=auth("tok-stranger"))
+    assert bad.status_code == 422 and bad.json()["error"] == "bad_screenshot"
+
+
+def test_health_reports_the_last_backup(client, monkeypatch):
+    import api
+    monkeypatch.setattr(api.db, "get_state", lambda key, default=None: "2026-10-16T03:30")
+    assert client.get("/api/v1/health").json() == {"ok": True, "last_backup": "2026-10-16T03:30"}
+
+    def down(*a, **k):
+        raise RuntimeError("db down")
+    monkeypatch.setattr(api.db, "get_state", down)
+    assert client.get("/api/v1/health").json() == {"ok": True, "last_backup": None}
+
+
 def test_cors_allows_hosting_preview_channels_only(client):
     def allowed(origin):
         r = client.options("/api/v1/me", headers={

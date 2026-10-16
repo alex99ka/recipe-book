@@ -156,6 +156,7 @@ def backup(cfg: dict) -> str:
     for prefix in ("recipes-db-", "mealie-"):
         for old in listing(s, parent, prefix)[KEEP:]:
             s.delete(f"{DRIVE}/{old['id']}", timeout=30)
+    record_success()
     return f"{day}: db {len(db) // 1024} KB, mealie {len(mealie) // 1024} KB"
 
 
@@ -189,6 +190,19 @@ def verify(cfg: dict) -> str:
         subprocess.run(["docker", "stop", name], capture_output=True)
     return (f"{got['recipes-db-'][0]}: {owned} recipes owned by books restored into Postgres. "
             f"{got['mealie-'][0]}: {recipes} recipes and {photos} photo files in Mealie's backup.")
+
+
+def record_success():
+    """For the app's diagnostics: /health reports state.last_backup. Best effort:
+    a backup that reached Drive is a success even if this write fails."""
+    stamp = datetime.now().strftime("%Y-%m-%dT%H:%M")
+    sql = ("INSERT INTO state (key, value) VALUES ('last_backup', %s) "
+           "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value")
+    try:
+        run(["docker", "exec", "recipe-db", "psql", "-U", "recipes", "-d", "recipes", "-qc",
+             sql.replace("%s", f"'{stamp}'")], timeout=30)
+    except Exception as e:
+        print(f"last_backup not recorded: {e}", file=sys.stderr)
 
 
 def main():

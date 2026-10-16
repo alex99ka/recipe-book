@@ -13,6 +13,8 @@ Recipe content lives in Mealie; ownership, prices, ratings and the Hebrew live
 in Postgres. Heavy work (translation, stock photo, auto-tagging) runs in the
 background after a create, exactly as the web pages do it.
 """
+import base64
+import binascii
 import json
 import os
 import threading
@@ -333,6 +335,11 @@ class Report(BaseModel):
     platform: str = ""
     errors: list[str] = []
     diagnostics: list[str] = []
+    # Optional screenshot, base64 (JSON keeps the endpoint one shape).
+    screenshot: Optional[str] = None
+
+
+MAX_SCREENSHOT = 6 * 1024 * 1024  # bytes after decoding
 
 
 @router.post("/report", status_code=204)
@@ -347,10 +354,24 @@ def report(body: Report, authorization: str = Header("")):
     text = (f"🐞 ספר מתכונים · {user.email} · {body.version} {body.platform}\n{body.text}\n\n"
             + "\n".join(body.diagnostics)
             + ("\n\nשגיאות:\n" + "\n".join(body.errors) if body.errors else ""))
+    shot = None
+    if body.screenshot:
+        try:
+            shot = base64.b64decode(body.screenshot, validate=True)
+        except (binascii.Error, ValueError):
+            raise ApiError(422, "bad_screenshot", "צילום המסך לא נקרא. נסו לשלוח בלעדיו.")
+        if len(shot) > MAX_SCREENSHOT:
+            raise ApiError(413, "too_large", "צילום המסך גדול מדי (עד 6MB).")
     try:
         r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
                           json={"chat_id": chat, "text": text[:4000]}, timeout=20)
         r.raise_for_status()
+        if shot:
+            # After the text, so the report reads first and the picture belongs to it.
+            r = requests.post(f"https://api.telegram.org/bot{token}/sendPhoto",
+                              data={"chat_id": chat, "caption": f"צילום מסך · {user.email}"},
+                              files={"photo": ("screenshot.jpg", shot)}, timeout=30)
+            r.raise_for_status()
     except requests.RequestException:
         raise ApiError(502, "report_failed", "הדיווח לא נשלח. נסו שוב מאוחר יותר.")
 
@@ -1266,8 +1287,14 @@ def cover(name: str, sig: str = ""):
 
 @router.get("/health")
 def health():
-    """Unauthenticated liveness check for the app's "can I reach the server" test."""
-    return {"ok": True}
+    """Unauthenticated liveness check for the app's "can I reach the server" test.
+    last_backup: when the Pi's nightly Drive backup last succeeded (backup.py
+    writes it into state), for the app's diagnostics screen."""
+    try:
+        last = db.get_state("last_backup")
+    except Exception:  # the database being down must not fail the liveness check
+        last = None
+    return {"ok": True, "last_backup": last}
 
 
 # ---------- wiring ----------
