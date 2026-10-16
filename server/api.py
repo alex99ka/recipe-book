@@ -37,6 +37,7 @@ import cookbooks
 import db
 import mealie_client
 import pricing
+import push
 
 PREFIX = "/api/v1"
 router = APIRouter(prefix=PREFIX)
@@ -269,9 +270,10 @@ _translating_now: set[str] = set()
 _bg_lock = threading.Lock()
 
 
-def _translate_bg(slug: str):
+def _translate_bg(slug: str, done_for: Optional[tuple[str, str]] = None):
     """Translate once, off the request. The web app's _ensure_translated is the
-    single implementation; this only stops two requests doing it twice."""
+    single implementation; this only stops two requests doing it twice.
+    done_for: (uid, recipe id) of a new recipe, told by push when it's ready."""
     with _bg_lock:
         if slug in _translating_now:
             return
@@ -279,7 +281,11 @@ def _translate_bg(slug: str):
 
     def run():
         try:
-            _web()._ensure_translated(slug)
+            tr = _web()._ensure_translated(slug)
+            if done_for:
+                uid, rid = done_for
+                push.notify({uid}, "translated", "המתכון מוכן בעברית", tr["title_he"],
+                            {"recipe": rid, "title": tr["title_he"]})
         except Exception:
             pass                     # retried on the next open
         finally:
@@ -289,12 +295,12 @@ def _translate_bg(slug: str):
     threading.Thread(target=run, daemon=True).start()
 
 
-def _after_create(slug: str, with_photo: bool):
+def _after_create(slug: str, with_photo: bool, done_for: Optional[tuple[str, str]] = None):
     web = _web()
     if not with_photo:
         threading.Thread(target=web._ensure_photo, args=(slug,), daemon=True).start()
     threading.Thread(target=web._autotag, args=(slug, ""), daemon=True).start()
-    _translate_bg(slug)
+    _translate_bg(slug, done_for)
 
 
 # ---------- routes: account ----------
@@ -313,6 +319,39 @@ def me(ctx: Ctx = Depends(current)):
         # Gets the Flutter app's prereleases first (patient zero).
         "early": (ctx.user.email or "").lower() in _env_list("APP_EARLY_USERS"),
     }
+
+
+class PushToken(BaseModel):
+    token: str
+
+
+@router.put("/me/push", status_code=204)
+def register_push(body: PushToken, ctx: Ctx = Depends(current)):
+    """This device's FCM token, so pushes reach it."""
+    if not 20 <= len(body.token) <= 4096:
+        raise ApiError(422, "bad_token", "מזהה ההתראות לא תקין.")
+    push.register(ctx.user.uid, body.token)
+    return Response(status_code=204)
+
+
+@router.post("/me/push/forget", status_code=204)
+def forget_push(body: PushToken, ctx: Ctx = Depends(current)):
+    """Signing out: this device stops getting this account's pushes."""
+    push.forget(ctx.user.uid, body.token)
+    return Response(status_code=204)
+
+
+@router.get("/me/notify")
+def get_notify(ctx: Ctx = Depends(current)):
+    return push.prefs(ctx.user.uid)
+
+
+@router.patch("/me/notify")
+def set_notify(body: dict[str, bool], ctx: Ctx = Depends(current)):
+    if not set(body) <= set(push.TYPES):
+        raise ApiError(422, "bad_type", "סוג התראה לא מוכר.")
+    push.set_prefs(ctx.user.uid, body)
+    return push.prefs(ctx.user.uid)
 
 
 def _env_list(name: str) -> set[str]:
@@ -519,7 +558,7 @@ def _created(ctx: Ctx, slug: str, with_photo: bool = False,
     books.count_create(ctx.book["key"])
     for cid in collection_ids:
         books.add_to_collection(cid, r["id"])
-    _after_create(r["slug"], with_photo)
+    _after_create(r["slug"], with_photo, (ctx.user.uid, r["id"]))
     return JSONResponse({"id": r["id"], "translating": True}, status_code=202)
 
 
@@ -945,7 +984,13 @@ def send_recipe(recipe_id: str, body: SendBody, ctx: Ctx = Depends(current)):
     if note:
         books.add_comment(new_id, ctx.user.uid, note)
     books.add_to_inbox(body.to, ctx.user.uid, dest, title, [new_id], note=note)
+    _tell_sent(ctx, body.to, "מתכון", title, note)
     return {"sent": 1}
+
+
+def _tell_sent(ctx: Ctx, to_uid: str, what: str, title: str, note: str):
+    push.notify({to_uid}, "inbox", f"{what} מ{ctx.user.name or ctx.user.email}",
+                f"{title}: {note}" if note else title, {"inbox": "1"})
 
 
 @router.post("/collections/{collection_id}/send", status_code=201)
@@ -973,6 +1018,8 @@ def send_collection(collection_id: int, body: SendBody, ctx: Ctx = Depends(curre
         # Even after a failure part way, what was copied shows up in the
         # friend's inbox, where "discard" can remove it.
         books.add_to_inbox(body.to, ctx.user.uid, dest, c["title"], copies, copy_of["id"], note)
+        if copies:
+            _tell_sent(ctx, body.to, "ספר מתכונים", c["title"], note)
     return {"sent": len(copies)}
 
 
@@ -1025,7 +1072,25 @@ def add_comment(recipe_id: str, body: CommentBody, ctx: Ctx = Depends(current)):
         target = copy["recipe_id"]
     _limit(ctx.user.uid, "comment")
     cid = books.add_comment(target, ctx.user.uid, text)
+    _tell_comment(ctx, target, text)
     return _comment_out(next(c for c in books.comments_on([target]) if c["id"] == cid), ctx)
+
+
+def _tell_comment(ctx: Ctx, target: str, text: str):
+    """Everyone who reads the comment: the recipe's book, and on a copy also
+    the sender's book, where it shows as the conversation. Opens the recipe
+    each of them has: the copy for its book, the original for the sender's."""
+    row = books.owner_of(target)
+    original = books.owner_of(row["copied_from"]) if row.get("copied_from") else None
+    who = ctx.user.name or ctx.user.email
+    tr = db.get_translation(row["slug"])
+    title = tr["title_he"] if tr else "המתכון"
+    for r in [row] + ([original] if original else []):
+        uids = push.readers(r["book_key"]) - {ctx.user.uid}
+        if r is not row:
+            uids -= push.readers(row["book_key"])   # in both books: one push is enough
+        push.notify(uids, "comments", f"{who} על {title}", text,
+                    {"recipe": r["recipe_id"], "title": title})
 
 
 @router.delete("/comments/{comment_id}", status_code=204)

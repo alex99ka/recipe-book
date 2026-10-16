@@ -130,6 +130,16 @@ CREATE TABLE IF NOT EXISTS recipe_comments (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS recipe_comments_recipe ON recipe_comments (recipe_id, created_at);
+
+-- Push notifications (push.py): each device's FCM token, and the per-type
+-- switches ({"comments": false}; a missing type is on).
+CREATE TABLE IF NOT EXISTS push_tokens (
+    token      TEXT PRIMARY KEY,
+    uid        TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS push_tokens_uid ON push_tokens (uid);
+ALTER TABLE app_users ADD COLUMN IF NOT EXISTS notify JSONB;
 """
 
 
