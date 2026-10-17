@@ -141,6 +141,8 @@ CREATE TABLE IF NOT EXISTS push_tokens (
 );
 CREATE INDEX IF NOT EXISTS push_tokens_uid ON push_tokens (uid);
 ALTER TABLE app_users ADD COLUMN IF NOT EXISTS notify JSONB;
+-- Blocked from the admin screen (api.admin_users): every call is refused.
+ALTER TABLE app_users ADD COLUMN IF NOT EXISTS blocked BOOLEAN NOT NULL DEFAULT false;
 
 -- A cover photo someone chose for a cookbook (webp, already shrunk); without
 -- one, the newest recipe's photo is the cover. cover_v changes with it.
@@ -414,14 +416,41 @@ def count_create(book_key: str):
 
 # ---------- users ----------
 
-def touch_user(user: accounts.User):
+def touch_user(user: accounts.User) -> bool:
+    """Records the visit; returns whether the account is blocked."""
     with db.get_conn() as conn:
-        conn.execute(
+        return conn.execute(
             "INSERT INTO app_users (uid, email, name) VALUES (%s, %s, %s) "
             "ON CONFLICT (uid) DO UPDATE SET email = excluded.email, "
             "  name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE app_users.name END, "
-            "  last_seen = now()",
-            (user.uid, user.email, user.name))
+            "  last_seen = now() RETURNING blocked",
+            (user.uid, user.email, user.name)).fetchone()["blocked"]
+
+
+def all_users() -> list[dict]:
+    """For the admin screen: every account, newest visit first, with the books
+    it reads (their recipe counts and this month's new recipes)."""
+    with db.get_conn() as conn:
+        users = conn.execute(
+            "SELECT uid, email, name, first_seen, last_seen, blocked, households "
+            "FROM app_users ORDER BY last_seen DESC").fetchall()
+        counts = {r["book_key"]: r["n"] for r in conn.execute(
+            "SELECT book_key, count(*) AS n FROM book_recipes GROUP BY book_key").fetchall()}
+        made = {r["book_key"]: r["creates"] for r in conn.execute(
+            "SELECT book_key, creates FROM book_usage WHERE month = %s", (_month(),)).fetchall()}
+    for u in users:
+        hh = [accounts.Household(**h) for h in (u.pop("households") or [])]
+        keys = [(household_key(h), h.name or "הבית") for h in hh] or [(user_key(u["uid"]), "ספר אישי")]
+        u["books"] = [{"title": t, "recipes": counts.get(k, 0), "createdThisMonth": made.get(k, 0)}
+                      for k, t in keys]
+    return users
+
+
+def set_blocked(uid: str, blocked: bool) -> bool:
+    """False when there is no such account."""
+    with db.get_conn() as conn:
+        return conn.execute("UPDATE app_users SET blocked = %s WHERE uid = %s RETURNING uid",
+                            (blocked, uid)).fetchone() is not None
 
 
 def user(uid: str) -> Optional[dict]:

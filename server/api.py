@@ -146,7 +146,8 @@ def current(authorization: str = Header(""), x_book: str = Header("")) -> Ctx:
     # Open to every Google account: one outside any household gets a book of
     # their own. Claude's cost is held by the monthly cap per book and the
     # rate limits, not by who may sign in.
-    books.touch_user(user)
+    if books.touch_user(user) and not accounts.is_admin(user.uid):
+        raise ApiError(403, "blocked", "החשבון הזה נחסם. אם זו טעות, פנו למנהל.")
     all_books = books.books_for(user, households)
     book = next((b for b in all_books if b["key"] == x_book), all_books[0])
     return Ctx(user, all_books, book)
@@ -414,6 +415,35 @@ def report(body: Report, authorization: str = Header("")):
             r.raise_for_status()
     except requests.RequestException:
         raise ApiError(502, "report_failed", "הדיווח לא נשלח. נסו שוב מאוחר יותר.")
+
+
+# ---------- routes: admin ----------
+
+def _admin(ctx: Ctx = Depends(current)) -> Ctx:
+    if not ctx.admin:
+        raise ApiError(404, "not_found", "")
+    return ctx
+
+
+@router.get("/admin/users")
+def admin_users(ctx: Ctx = Depends(_admin)):
+    return [{"uid": u["uid"], "email": u["email"], "name": u["name"], "blocked": u["blocked"],
+             "admin": accounts.is_admin(u["uid"]), "books": u["books"],
+             "firstSeen": u["first_seen"].isoformat(), "lastSeen": u["last_seen"].isoformat()}
+            for u in books.all_users()]
+
+
+class Blocked(BaseModel):
+    blocked: bool
+
+
+@router.put("/admin/users/{uid}/blocked", status_code=204)
+def block_user(uid: str, body: Blocked, ctx: Ctx = Depends(_admin)):
+    if accounts.is_admin(uid):
+        raise ApiError(422, "admin", "אי אפשר לחסום מנהל.")
+    if not books.set_blocked(uid, body.blocked):
+        raise ApiError(404, "not_found", "החשבון לא נמצא.")
+    return Response(status_code=204)
 
 
 # ---------- routes: browsing ----------
