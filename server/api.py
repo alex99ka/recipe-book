@@ -961,16 +961,16 @@ def friend_from_invite(body: ListInvite, authorization: str = Header("")):
         lst = accounts.read_doc("lists", str(inv["targetId"])) or {}
         if user.uid not in (lst.get("memberUids") or []):
             raise invalid
+        inviter_uid = str(inv["createdBy"])
+        # Yourself, or a housemate (friends already, through the household): nothing to do.
+        if inviter_uid == user.uid or inviter_uid in books.household_mates(user.uid):
+            return {"uid": inviter_uid, "name": _name(books.user(inviter_uid))}
+        inviter = books.user(inviter_uid)
+        inviter = accounts.User(**inviter) if inviter else accounts.auth_user(inviter_uid)
     except ApiError:
         raise
     except Exception:
         raise ApiError(503, "accounts_unavailable", "לא הצלחתי לבדוק את ההזמנה כרגע. נסו שוב מאוחר יותר.")
-    inviter_uid = str(inv["createdBy"])
-    # Yourself, or a housemate (friends already, through the household): nothing to do.
-    if inviter_uid == user.uid or inviter_uid in books.household_mates(user.uid):
-        return {"uid": inviter_uid, "name": _name(books.user(inviter_uid))}
-    inviter = books.user(inviter_uid)
-    inviter = accounts.User(inviter["uid"], inviter["email"], inviter["name"]) if inviter         else accounts.auth_user(inviter_uid)
     if not inviter:
         raise invalid
     books.befriend(user.uid, inviter)

@@ -17,6 +17,7 @@ import hashlib
 import hmac
 import json
 import secrets
+import threading
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -506,24 +507,38 @@ def befriend(uid: str, inviter: accounts.User):
                      (inviter.uid, uid))
 
 
+_mirror_lock = threading.Lock()
+
+
 def mirror_friends(*uids: str):
     """Copies each user's friendships to Firestore friends/{uid}.people, which
     the to-do app reads. Postgres stays the truth: a failure is logged, and
-    the next change (or restart) writes the whole field again."""
-    for uid in uids:
-        try:
-            accounts.write_friends(uid, {f["uid"]: {"name": f["name"] or f["email"] or ""}
-                                         for f in friends_of(uid)})
-        except Exception as e:
-            print(f"friends mirror for {uid} failed: {e}", flush=True)
+    the next change (or restart) writes the whole field again. On a thread, so
+    a slow Firestore never holds up the request."""
+    threading.Thread(target=_mirror, args=uids, daemon=True).start()
+
+
+def _mirror(*uids: str):
+    # One at a time: two changes racing could otherwise write an older list last.
+    with _mirror_lock:
+        for uid in uids:
+            _mirror_one(uid)
+
+
+def _mirror_one(uid: str):
+    try:
+        accounts.write_friends(uid, {f["uid"]: {"name": f["name"] or f["email"] or ""}
+                                     for f in friends_of(uid)})
+    except Exception as e:
+        print(f"friends mirror for {uid} failed: {e}", flush=True)
 
 
 def mirror_all_friends():
-    """Startup backfill: everyone with a friendship."""
+    """Startup backfill: everyone who used the app, so someone whose last
+    friend was removed while Firestore was down gets their empty list too."""
     with db.get_conn() as conn:
-        rows = conn.execute("SELECT uid_a AS uid FROM friendships UNION "
-                            "SELECT uid_b FROM friendships").fetchall()
-    mirror_friends(*(r["uid"] for r in rows))
+        rows = conn.execute("SELECT uid FROM app_users").fetchall()
+    _mirror(*(r["uid"] for r in rows))
 
 
 # ---------- inbox ----------

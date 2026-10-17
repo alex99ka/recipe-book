@@ -2,7 +2,7 @@
 through a to-do list invite."""
 import accounts
 import books
-from conftest import FIRESTORE, auth
+from conftest import FIRESTORE, auth, wait_for
 from test_api import befriend
 
 
@@ -19,22 +19,28 @@ def from_invite(client, token="tok-friend", invite_id="inv1"):
 
 def test_accept_and_unfriend_are_mirrored_for_both(client):
     befriend(client)
-    assert FIRESTORE["friends"] == {"alex": {"friend": {"name": "Friend"}},
-                                    "friend": {"alex": {"name": "Alex"}}}
+    assert wait_for(lambda: FIRESTORE["friends"] == {"alex": {"friend": {"name": "Friend"}},
+                                                     "friend": {"alex": {"name": "Alex"}}})
     assert client.delete("/api/v1/friends/friend", headers=auth("tok-alex")).status_code == 204
-    assert FIRESTORE["friends"] == {"alex": {}, "friend": {}}
+    assert wait_for(lambda: FIRESTORE["friends"] == {"alex": {}, "friend": {}})
 
 
 def test_a_firestore_failure_never_fails_the_request(client, monkeypatch):
+    tried = []
+
     def down(uid, people):
+        tried.append(uid)
         raise RuntimeError("quota")
     monkeypatch.setattr(accounts, "write_friends", down)
     befriend(client)                                     # asserts 200
     assert books.are_friends("alex", "friend")
-    # the startup backfill writes it once Firestore is back
+    client.delete("/api/v1/friends/friend", headers=auth("tok-alex"))
+    assert wait_for(lambda: len(tried) == 4)             # both people, twice
+    # the startup backfill writes everyone once Firestore is back, also those
+    # whose last friend went while it was down
     monkeypatch.undo()
     books.mirror_all_friends()
-    assert set(FIRESTORE["friends"]) == {"alex", "friend"}
+    assert FIRESTORE["friends"] == {"alex": {}, "friend": {}}
 
 
 def test_joining_a_list_makes_friends_and_lets_a_newcomer_in(client):
@@ -46,7 +52,7 @@ def test_joining_a_list_makes_friends_and_lets_a_newcomer_in(client):
     assert r.status_code == 200 and r.json() == {"uid": "alex", "name": "Alex"}
     assert books.are_friends("alex", "stranger")
     assert client.get("/api/v1/me", headers=auth("tok-stranger")).status_code == 200
-    assert FIRESTORE["friends"]["alex"] == {"stranger": {"name": "Stranger"}}
+    assert wait_for(lambda: FIRESTORE["friends"].get("alex") == {"stranger": {"name": "Stranger"}})
     # twice is fine
     assert from_invite(client, "tok-stranger").status_code == 200
 
@@ -56,7 +62,7 @@ def test_an_inviter_who_never_opened_the_recipe_book(client):
     r = from_invite(client)
     assert r.status_code == 200 and r.json() == {"uid": "todo", "name": "Todo Only"}
     assert books.user("todo")["email"] == "todo@example.com"
-    assert FIRESTORE["friends"]["friend"] == {"todo": {"name": "Todo Only"}}
+    assert wait_for(lambda: FIRESTORE["friends"].get("friend") == {"todo": {"name": "Todo Only"}})
 
 
 def test_refused_invites(client):
