@@ -148,6 +148,18 @@ ALTER TABLE app_users ADD COLUMN IF NOT EXISTS blocked BOOLEAN NOT NULL DEFAULT 
 -- one, the newest recipe's photo is the cover. cover_v changes with it.
 ALTER TABLE collections ADD COLUMN IF NOT EXISTS cover BYTEA;
 ALTER TABLE collections ADD COLUMN IF NOT EXISTS cover_v TEXT;
+
+-- The name someone chose to be shown by (friends see it); '' = their Google name.
+ALTER TABLE app_users ADD COLUMN IF NOT EXISTS display_name TEXT NOT NULL DEFAULT '';
+-- The app's language as last used, for the pushes sent to them.
+ALTER TABLE app_users ADD COLUMN IF NOT EXISTS lang TEXT NOT NULL DEFAULT 'he';
+-- A name for a friend that only [owner_uid] sees ("Mom"); it beats the friend's own.
+CREATE TABLE IF NOT EXISTS friend_aliases (
+    owner_uid TEXT NOT NULL,
+    uid       TEXT NOT NULL,
+    alias     TEXT NOT NULL,
+    PRIMARY KEY (owner_uid, uid)
+);
 """
 
 
@@ -259,7 +271,7 @@ def comments_on(recipe_ids: list[str]) -> list[dict]:
     with db.get_conn() as conn:
         return conn.execute(
             "SELECT c.id, c.recipe_id, c.uid, c.body, c.created_at, "
-            "  coalesce(nullif(u.name, ''), u.email, '') AS author "
+            "  coalesce(nullif(u.display_name, ''), nullif(u.name, ''), u.email, '') AS author "
             "FROM recipe_comments c LEFT JOIN app_users u ON u.uid = c.uid "
             "WHERE c.recipe_id = ANY(%s) ORDER BY c.created_at, c.id", (recipe_ids,)).fetchall()
 
@@ -416,15 +428,47 @@ def count_create(book_key: str):
 
 # ---------- users ----------
 
-def touch_user(user: accounts.User) -> bool:
-    """Records the visit; returns whether the account is blocked."""
+def touch_user(user: accounts.User, lang: str = "he") -> bool:
+    """Records the visit and the app's language; returns whether the account is blocked."""
     with db.get_conn() as conn:
         return conn.execute(
-            "INSERT INTO app_users (uid, email, name) VALUES (%s, %s, %s) "
+            "INSERT INTO app_users (uid, email, name, lang) VALUES (%s, %s, %s, %s) "
             "ON CONFLICT (uid) DO UPDATE SET email = excluded.email, "
             "  name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE app_users.name END, "
-            "  last_seen = now() RETURNING blocked",
-            (user.uid, user.email, user.name)).fetchone()["blocked"]
+            "  lang = excluded.lang, last_seen = now() RETURNING blocked",
+            (user.uid, user.email, user.name, lang)).fetchone()["blocked"]
+
+
+def shown_name(u: Optional[dict]) -> str:
+    """The name someone chose, else their Google name, else their email."""
+    if not u:
+        return ""
+    return u.get("display_name") or u.get("name") or u.get("email") or ""
+
+
+def set_display_name(uid: str, name: str):
+    with db.get_conn() as conn:
+        conn.execute("UPDATE app_users SET display_name = %s WHERE uid = %s", (name, uid))
+
+
+def aliases_of(owner_uid: str) -> dict[str, str]:
+    with db.get_conn() as conn:
+        rows = conn.execute("SELECT uid, alias FROM friend_aliases WHERE owner_uid = %s",
+                            (owner_uid,)).fetchall()
+    return {r["uid"]: r["alias"] for r in rows}
+
+
+def set_alias(owner_uid: str, uid: str, alias: str):
+    """'' takes the alias away."""
+    with db.get_conn() as conn:
+        if alias:
+            conn.execute(
+                "INSERT INTO friend_aliases (owner_uid, uid, alias) VALUES (%s, %s, %s) "
+                "ON CONFLICT (owner_uid, uid) DO UPDATE SET alias = excluded.alias",
+                (owner_uid, uid, alias))
+        else:
+            conn.execute("DELETE FROM friend_aliases WHERE owner_uid = %s AND uid = %s",
+                         (owner_uid, uid))
 
 
 def all_users() -> list[dict]:
@@ -455,8 +499,9 @@ def set_blocked(uid: str, blocked: bool) -> bool:
 
 def user(uid: str) -> Optional[dict]:
     with db.get_conn() as conn:
-        return conn.execute("SELECT uid, email, name FROM app_users WHERE uid = %s",
-                            (uid,)).fetchone()
+        return conn.execute(
+            "SELECT uid, email, name, display_name, lang FROM app_users WHERE uid = %s",
+            (uid,)).fetchone()
 
 
 # ---------- friends ----------
@@ -517,7 +562,7 @@ def household_mates(uid: str) -> set[str]:
 def friends_of(uid: str) -> list[dict]:
     with db.get_conn() as conn:
         return conn.execute(
-            "SELECT u.uid, u.name, u.email FROM friendships f "
+            "SELECT u.uid, u.name, u.email, u.display_name FROM friendships f "
             "JOIN app_users u ON u.uid = CASE WHEN f.uid_a = %s THEN f.uid_b ELSE f.uid_a END "
             "WHERE %s IN (f.uid_a, f.uid_b) ORDER BY f.created_at", (uid, uid)).fetchall()
 
@@ -598,7 +643,7 @@ def inbox_for(uid: str) -> list[dict]:
     """Newest first, with the sender's name."""
     with db.get_conn() as conn:
         return conn.execute(
-            "SELECT i.*, coalesce(nullif(u.name, ''), u.email, '') AS from_name "
+            "SELECT i.*, coalesce(nullif(u.display_name, ''), nullif(u.name, ''), u.email, '') AS from_name "
             "FROM inbox i LEFT JOIN app_users u ON u.uid = i.from_uid "
             "WHERE i.to_uid = %s ORDER BY i.created_at DESC, i.id DESC", (uid,)).fetchall()
 

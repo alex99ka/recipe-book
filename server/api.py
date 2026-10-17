@@ -19,6 +19,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import threading
 import time
 from collections import defaultdict, deque
@@ -136,7 +137,8 @@ def _verified(authorization: str) -> accounts.User:
     return user
 
 
-def current(authorization: str = Header(""), x_book: str = Header("")) -> Ctx:
+def current(authorization: str = Header(""), x_book: str = Header(""),
+            x_lang: str = Header("")) -> Ctx:
     user = _verified(authorization)
 
     try:
@@ -147,7 +149,7 @@ def current(authorization: str = Header(""), x_book: str = Header("")) -> Ctx:
     # Open to every Google account: one outside any household gets a book of
     # their own. Claude's cost is held by the monthly cap per book and the
     # rate limits, not by who may sign in.
-    if books.touch_user(user) and not accounts.is_admin(user.uid):
+    if books.touch_user(user, lang_of(x_lang)) and not accounts.is_admin(user.uid):
         raise ApiError(403, "blocked", "החשבון הזה נחסם. אם זו טעות, פנו למנהל.")
     all_books = books.books_for(user, households)
     book = next((b for b in all_books if b["key"] == x_book), all_books[0])
@@ -160,6 +162,46 @@ LANGS = ("ru", "en")
 
 def lang_of(x_lang: str = Header("")) -> str:
     return x_lang if x_lang in LANGS else "he"
+
+
+_HE = re.compile("[\u0590-\u05FF]")
+_CYR = re.compile("[\u0400-\u04FF]")
+_LAT = re.compile("[A-Za-z]")
+
+
+def _needs(lang: str, text: str) -> bool:
+    """Whether [text] has words that are not in [lang]'s script."""
+    he, cyr, lat = _HE.search(text), _CYR.search(text), _LAT.search(text)
+    if not (he or cyr or lat):
+        return False                         # numbers, emoji: nothing to translate
+    return {"he": not he, "ru": not cyr, "en": bool(he or cyr)}[lang]
+
+
+_terming: set[tuple[str, str]] = set()
+
+
+def _terms_bg(lang: str, texts: list[str]):
+    """Labels in [lang], once, 60 to a call, off the request."""
+    with _bg_lock:
+        texts = [x for x in texts if (lang, x) not in _terming]
+        _terming.update((lang, x) for x in texts)
+    if not texts:
+        return
+
+    def run():
+        try:
+            for i in range(0, len(texts), 60):
+                chunk = texts[i:i + 60]
+                out = _web().ai.translate_texts(lang, chunk)
+                if len(out) == len(chunk):
+                    db.put_terms(lang, dict(zip(chunk, out)))
+        except Exception:
+            pass                             # the next /labels asks again
+        finally:
+            with _bg_lock:
+                _terming.difference_update((lang, x) for x in texts)
+
+    threading.Thread(target=run, daemon=True).start()
 
 
 # ---------- Mealie, scoped to books ----------
@@ -309,8 +351,10 @@ def _translate_bg(slug: str, done_for: Optional[tuple[str, str]] = None):
             tr = _web()._ensure_translated(slug)
             if done_for:
                 uid, rid = done_for
-                push.notify({uid}, "translated", "המתכון מוכן בעברית", tr["title_he"],
-                            {"recipe": rid, "title": tr["title_he"]})
+                lang, _ = _reader(uid)
+                title = _title_in(slug, lang, tr)
+                push.notify({uid}, "translated", PUSH_TEXT["ready"][lang], title,
+                            {"recipe": rid, "title": title})
         except Exception:
             pass                     # retried on the next open
         finally:
@@ -386,6 +430,36 @@ def _titles_bg(lang: str, todo: list[dict]):
     threading.Thread(target=run, daemon=True).start()
 
 
+# What a push says, by the reader's language.
+PUSH_TEXT = {
+    "ready": {"he": "המתכון מוכן", "ru": "Рецепт готов", "en": "The recipe is ready"},
+    "recipe": {"he": "מתכון מ{0}", "ru": "Рецепт от {0}", "en": "A recipe from {0}"},
+    "book": {"he": "ספר מתכונים מ{0}", "ru": "Книга рецептов от {0}", "en": "A recipe book from {0}"},
+    "comment": {"he": "{0} על {1}", "ru": "{0} о «{1}»", "en": "{0} on {1}"},
+    "the_recipe": {"he": "המתכון", "ru": "рецепт", "en": "the recipe"},
+}
+
+
+def _reader(uid: str) -> tuple[str, dict]:
+    """A push reader's language and their aliases."""
+    u = books.user(uid) or {}
+    lang = u.get("lang") or "he"
+    return (lang if lang in LANGS else "he"), books.aliases_of(uid)
+
+
+def _title_in(slug: str, lang: str, tr: Optional[dict] = None) -> str:
+    """A recipe's name in [lang] when it is translated already, else its Hebrew."""
+    tr = tr or db.get_translation(slug)
+    if not tr:
+        return ""
+    lt = _fresh(tr, db.get_lang(slug, lang)) if lang != "he" else None
+    return lt["title"] if lt else tr["title_he"]
+
+
+def _term(lang: str, text: str) -> str:
+    return db.get_terms(lang, [text]).get(text, text) if _needs(lang, text) else text
+
+
 def _after_create(slug: str, with_photo: bool, done_for: Optional[tuple[str, str]] = None):
     web = _web()
     if not with_photo:
@@ -400,6 +474,8 @@ def _after_create(slug: str, with_photo: bool, done_for: Optional[tuple[str, str
 def me(ctx: Ctx = Depends(current)):
     return {
         "uid": ctx.user.uid, "email": ctx.user.email, "name": ctx.user.name,
+        # The name friends see; '' = the Google name above.
+        "displayName": (books.user(ctx.user.uid) or {}).get("display_name") or "",
         "admin": ctx.admin,
         "books": ctx.books, "book": ctx.book["key"],
         "createsThisMonth": books.creates_this_month(ctx.book["key"]),
@@ -414,6 +490,18 @@ def me(ctx: Ctx = Depends(current)):
 
 class PushToken(BaseModel):
     token: str
+
+
+class MePatch(BaseModel):
+    displayName: Optional[str] = None
+
+
+@router.patch("/me")
+def update_me(body: MePatch, ctx: Ctx = Depends(current)):
+    """The name friends see; '' goes back to the Google name."""
+    if body.displayName is not None:
+        books.set_display_name(ctx.user.uid, " ".join(body.displayName.split())[:40])
+    return me(ctx)
 
 
 @router.put("/me/push", status_code=204)
@@ -610,6 +698,56 @@ def list_recipes(q: str = "", cookbook: str = "", tag: str = "", minStars: str =
     if book is not None:                     # a cookbook reads in its own page order
         out.sort(key=lambda s: s["createdAt"] or "")
     return out
+
+
+@router.get("/labels")
+def labels(ctx: Ctx = Depends(current), lang: str = Depends(lang_of)):
+    """{text: in the caller's language} for every tag, category, cookbook, book
+    and inbox title they can see; the app shows these, and keeps sending the
+    originals. What is not translated yet is started in the background and
+    left out (the app shows the original meanwhile)."""
+    items, _ = _book_items(ctx)
+    texts: set[str] = set()
+    for r in items:
+        source_book, tags = _plain_tags(r)
+        texts.update(tags)
+        texts.update(mealie_client.names_of(r, "recipeCategory"))
+        if source_book:
+            texts.add(source_book)
+    texts.update(c["title"] for c in books.collections_in(ctx.book["key"]))
+    texts.update(b["title"] for b in cookbooks.COOKBOOKS)
+    texts.update(b["title"] for b in ctx.books)
+    texts.update(i["title"] for i in books.inbox_for(ctx.user.uid))
+    need = sorted(x for x in texts if x and _needs(lang, x))
+    have = db.get_terms(lang, need)
+    missing = [x for x in need if x not in have]
+    if missing:
+        _terms_bg(lang, missing)
+    return have
+
+
+class TextsBody(BaseModel):
+    texts: list[str]
+
+
+@router.post("/translate")
+def translate(body: TextsBody, ctx: Ctx = Depends(current), lang: str = Depends(lang_of)):
+    """Longer app text (what's new in a version) in the caller's language,
+    translated once and kept; {text: translation}."""
+    texts = [x[:4000] for x in body.texts[:10] if x.strip()]
+    need = [x for x in texts if _needs(lang, x)]
+    have = db.get_terms(lang, need)
+    missing = [x for x in need if x not in have]
+    if missing:
+        _limit(ctx.user.uid, "ai")
+        try:
+            out = _web().ai.translate_texts(lang, missing)
+        except Exception:
+            raise ApiError(502, "ai_failed", "התרגום נכשל.")
+        if len(out) == len(missing):
+            db.put_terms(lang, dict(zip(missing, out)))
+            have.update(zip(missing, out))
+    return {x: have.get(x, x) for x in texts}
 
 
 @router.get("/tags")
@@ -1100,7 +1238,13 @@ MAX_SEND = 100                       # recipes in one cookbook sent at once
 
 
 def _name(u: Optional[dict]) -> str:
-    return (u["name"] or u["email"]) if u else ""
+    return books.shown_name(u)
+
+
+def _person(uid: str, chosen: str, aliases: dict) -> dict:
+    """How [uid] shows to the caller: their alias for them, else the name they chose."""
+    return {"uid": uid, "name": aliases.get(uid) or chosen, "chosen": chosen,
+            "alias": aliases.get(uid, "")}
 
 
 @router.get("/friends")
@@ -1108,12 +1252,27 @@ def list_friends(mates: bool = False, ctx: Ctx = Depends(current)):
     """Friends; with ?mates=1 also the household (marked "mate"), who share the
     book already: shown, never sent to or removed. Old apps don't ask for them."""
     housemates = books.household_mates(ctx.user.uid)
-    out = [{"uid": f["uid"], "name": _name(f)} for f in books.friends_of(ctx.user.uid)
+    aliases = books.aliases_of(ctx.user.uid)
+    out = [_person(f["uid"], _name(f), aliases) for f in books.friends_of(ctx.user.uid)
            if f["uid"] not in housemates]
     if mates:
         for uid in sorted(housemates):
-            out.append({"uid": uid, "name": _name(books.user(uid)) or _auth_name(uid), "mate": True})
+            out.append({**_person(uid, _name(books.user(uid)) or _auth_name(uid), aliases),
+                        "mate": True})
     return out
+
+
+class AliasBody(BaseModel):
+    alias: str = ""
+
+
+@router.put("/friends/{uid}/alias", status_code=204)
+def set_alias(uid: str, body: AliasBody, ctx: Ctx = Depends(current)):
+    """A name for a friend or housemate that only the caller sees; '' removes it."""
+    if not (books.are_friends(ctx.user.uid, uid) or uid in books.household_mates(ctx.user.uid)):
+        raise ApiError(404, "not_found", "החבר לא נמצא.")
+    books.set_alias(ctx.user.uid, uid, " ".join(body.alias.split())[:40])
+    return Response(status_code=204)
 
 
 def _auth_name(uid: str) -> str:
@@ -1175,7 +1334,8 @@ def friend_from_invite(body: ListInvite, authorization: str = Header("")):
         if inviter_uid == user.uid or inviter_uid in books.household_mates(user.uid):
             return {"uid": inviter_uid, "name": _name(books.user(inviter_uid))}
         inviter = books.user(inviter_uid)
-        inviter = accounts.User(**inviter) if inviter else accounts.auth_user(inviter_uid)
+        inviter = (accounts.User(inviter["uid"], inviter["email"], inviter["name"]) if inviter
+                   else accounts.auth_user(inviter_uid))
     except ApiError:
         raise
     except Exception:
@@ -1233,6 +1393,10 @@ def _copy(row: dict, dest_key: str, from_uid: str, to_uid: str) -> tuple[str, st
         db.upsert_translation(new["slug"], tr["title_he"], tr["ingredients_he"], tr["steps_he"],
                               tr["servings"], tr["time_minutes"],
                               new.get("updatedAt") or new.get("dateUpdated"))
+        for code in LANGS:                   # the same Hebrew: its translations hold too
+            if lt := db.get_lang(r["slug"], code):
+                db.upsert_lang(new["slug"], code, lt["title"], lt["he_hash"], lt["ingredients"],
+                               lt["steps"], lt["servings"], lt["time_text"])
     prices = db.get_prices(row["recipe_id"])
     if prices:
         db.set_prices(new["id"], prices)
@@ -1249,12 +1413,17 @@ def send_recipe(recipe_id: str, body: SendBody, ctx: Ctx = Depends(current)):
     if note:
         books.add_comment(new_id, ctx.user.uid, note)
     books.add_to_inbox(body.to, ctx.user.uid, dest, title, [new_id], note=note)
-    _tell_sent(ctx, body.to, "מתכון", title, note)
+    _tell_sent(ctx, body.to, "recipe", title, note, books.owner_of(new_id)["slug"])
     return {"sent": 1}
 
 
-def _tell_sent(ctx: Ctx, to_uid: str, what: str, title: str, note: str):
-    push.notify({to_uid}, "inbox", f"{what} מ{ctx.user.name or ctx.user.email}",
+def _tell_sent(ctx: Ctx, to_uid: str, what: str, title: str, note: str,
+               slug: Optional[str] = None):
+    """[what] is "recipe" or "book"; [slug] the recipe's, for its name in their language."""
+    lang, aliases = _reader(to_uid)
+    sender = aliases.get(ctx.user.uid) or _name(books.user(ctx.user.uid)) or ctx.user.email
+    title = (_title_in(slug, lang) if slug else "") or _term(lang, title)
+    push.notify({to_uid}, "inbox", PUSH_TEXT[what][lang].format(sender),
                 f"{title}: {note}" if note else title, {"inbox": "1"})
 
 
@@ -1284,7 +1453,7 @@ def send_collection(collection_id: int, body: SendBody, ctx: Ctx = Depends(curre
         # friend's inbox, where "discard" can remove it.
         books.add_to_inbox(body.to, ctx.user.uid, dest, c["title"], copies, copy_of["id"], note)
         if copies:
-            _tell_sent(ctx, body.to, "ספר מתכונים", c["title"], note)
+            _tell_sent(ctx, body.to, "book", c["title"], note)
     return {"sent": len(copies)}
 
 
@@ -1301,8 +1470,10 @@ class CommentBody(BaseModel):
     thread: Optional[str] = None         # a copy of this recipe: answer in its conversation
 
 
-def _comment_out(c: dict, ctx: Ctx) -> dict:
-    return {"id": c["id"], "author": c["author"], "body": c["body"],
+def _comment_out(c: dict, ctx: Ctx, aliases: Optional[dict] = None) -> dict:
+    if aliases is None:
+        aliases = books.aliases_of(ctx.user.uid)
+    return {"id": c["id"], "author": aliases.get(c["uid"]) or c["author"], "body": c["body"],
             "mine": c["uid"] == ctx.user.uid, "createdAt": c["created_at"].isoformat()}
 
 
@@ -1310,15 +1481,17 @@ def _comment_out(c: dict, ctx: Ctx) -> dict:
 def comments(recipe_id: str, ctx: Ctx = Depends(current)):
     row = _owned(ctx, recipe_id)
     copies = [c for c in books.copies_of(recipe_id) if c["recipe_id"] != recipe_id]
+    aliases = books.aliases_of(ctx.user.uid)
     by_recipe: dict[str, list] = defaultdict(list)
     for c in books.comments_on([recipe_id] + [c["recipe_id"] for c in copies]):
-        by_recipe[c["recipe_id"]].append(_comment_out(c, ctx))
+        by_recipe[c["recipe_id"]].append(_comment_out(c, ctx, aliases))
     sender = books.user(row["added_by_uid"]) if row.get("copied_from") else None
     return {
         "comments": by_recipe[recipe_id],
         # On a copy: who sent it, who also reads these comments.
-        "sentBy": _name(sender) if sender else None,
-        "threads": [{"copyId": c["recipe_id"], "friend": _name(books.user(c["sent_to"] or "")),
+        "sentBy": (aliases.get(sender["uid"]) or _name(sender)) if sender else None,
+        "threads": [{"copyId": c["recipe_id"],
+                     "friend": aliases.get(c["sent_to"] or "") or _name(books.user(c["sent_to"] or "")),
                      "comments": by_recipe[c["recipe_id"]]} for c in copies],
     }
 
@@ -1347,15 +1520,18 @@ def _tell_comment(ctx: Ctx, target: str, text: str):
     each of them has: the copy for its book, the original for the sender's."""
     row = books.owner_of(target)
     original = books.owner_of(row["copied_from"]) if row.get("copied_from") else None
-    who = ctx.user.name or ctx.user.email
+    who = _name(books.user(ctx.user.uid)) or ctx.user.email
     tr = db.get_translation(row["slug"])
-    title = tr["title_he"] if tr else "המתכון"
     for r in [row] + ([original] if original else []):
         uids = push.readers(r["book_key"]) - {ctx.user.uid}
         if r is not row:
             uids -= push.readers(row["book_key"])   # in both books: one push is enough
-        push.notify(uids, "comments", f"{who} על {title}", text,
-                    {"recipe": r["recipe_id"], "title": title})
+        for uid in uids:
+            lang, aliases = _reader(uid)
+            title = _title_in(row["slug"], lang, tr) or PUSH_TEXT["the_recipe"][lang]
+            push.notify({uid}, "comments",
+                        PUSH_TEXT["comment"][lang].format(aliases.get(ctx.user.uid) or who, title),
+                        text, {"recipe": r["recipe_id"], "title": title})
 
 
 @router.delete("/comments/{comment_id}", status_code=204)
@@ -1379,8 +1555,10 @@ def _inbox_item(ctx: Ctx, item_id: int) -> dict:
 
 @router.get("/inbox")
 def inbox(ctx: Ctx = Depends(current)):
+    aliases = books.aliases_of(ctx.user.uid)
     return [{
-        "id": i["id"], "from": i["from_name"], "title": i["title"], "note": i["note"],
+        "id": i["id"], "from": aliases.get(i["from_uid"]) or i["from_name"], "title": i["title"],
+        "note": i["note"],
         "count": len(i["recipe_ids"]),
         "recipeId": None if i["collection_id"] or not i["recipe_ids"] else i["recipe_ids"][0],
         "collectionId": i["collection_id"],

@@ -41,6 +41,15 @@ CREATE TABLE IF NOT EXISTS lang_translations (
     PRIMARY KEY (mealie_slug, lang)
 );
 
+-- Short labels (tags, book names, cookbook titles) and other app text in
+-- each language, translated once: {source text -> text} per language.
+CREATE TABLE IF NOT EXISTS term_translations (
+    lang   TEXT NOT NULL,
+    source TEXT NOT NULL,
+    text   TEXT NOT NULL,
+    PRIMARY KEY (lang, source)
+);
+
 CREATE TABLE IF NOT EXISTS state (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -154,6 +163,28 @@ def upsert_lang(slug, lang, title, he_hash, ingredients=None, steps=None, servin
             "   OR lang_translations.ingredients IS NULL",
             (slug, lang, title, ingredients, steps, servings, time_text, he_hash),
         )
+
+
+def get_terms(lang, sources) -> dict:
+    """{source: text} for those already translated into [lang]."""
+    if not sources:
+        return {}
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT source, text FROM term_translations WHERE lang = %s AND source = ANY(%s)",
+            (lang, list(sources))).fetchall()
+    return {r["source"]: r["text"] for r in rows}
+
+
+def put_terms(lang, pairs: dict):
+    if not pairs:
+        return
+    with get_conn() as conn:
+        for source, text in pairs.items():
+            conn.execute(
+                "INSERT INTO term_translations (lang, source, text) VALUES (%s, %s, %s) "
+                "ON CONFLICT (lang, source) DO UPDATE SET text = excluded.text",
+                (lang, source, text))
 
 
 def get_prices(recipe_id) -> list[dict]:

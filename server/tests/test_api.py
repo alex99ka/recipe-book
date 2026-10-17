@@ -476,9 +476,9 @@ def test_invite_lets_a_stranger_in_once(client):
     assert r.status_code == 200 and r.json() == {"uid": "alex", "name": "Alex"}
     assert client.get("/api/v1/me", headers=auth("tok-stranger")).json()["book"] == "user:stranger"
     assert client.get("/api/v1/friends", headers=auth("tok-alex")).json() == \
-        [{"uid": "stranger", "name": "Stranger"}]
+        [{"uid": "stranger", "name": "Stranger", "chosen": "Stranger", "alias": ""}]
     assert client.get("/api/v1/friends", headers=auth("tok-stranger")).json() == \
-        [{"uid": "alex", "name": "Alex"}]
+        [{"uid": "alex", "name": "Alex", "chosen": "Alex", "alias": ""}]
     # single use, and nobody else can ride on it
     again = client.post(f"/api/v1/friends/invites/{token}/accept", headers=auth("tok-avital"))
     assert again.status_code == 404 and again.json()["error"] == "invite_invalid"

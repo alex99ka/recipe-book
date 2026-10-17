@@ -67,7 +67,7 @@ def test_a_new_recipe_tells_its_creator_when_its_hebrew_is_ready(client, sent):
                     headers=auth("tok-avital"))
     assert wait_for(lambda: sent)
     [(uid, title, body, data)] = sent
-    assert uid == "avital" and title == "המתכון מוכן בעברית"
+    assert uid == "avital" and title == "המתכון מוכן"
     assert data["recipe"] == r.json()["id"] and body == data["title"]
 
 

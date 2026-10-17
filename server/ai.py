@@ -6,6 +6,7 @@ URL-scraper, etc.) — this module's only job is the Hebrew translation Mealie
 doesn't provide.
 """
 import base64
+import json
 import os
 from typing import List, Literal
 
@@ -283,7 +284,7 @@ def translate_to_hebrew(
 # already metric and already says what the cook needs, so this is a plain
 # translation; Sonnet does it well for a fraction of Opus.
 LANG_MODEL = "claude-sonnet-5-5"
-LANG_NAMES = {"ru": "Russian", "en": "English"}
+LANG_NAMES = {"ru": "Russian", "en": "English", "he": "Hebrew"}
 
 
 class LangTranslation(BaseModel):
@@ -339,6 +340,28 @@ def translate_titles(lang: str, titles: list[str]) -> list[str]:
         output_format=Titles,
     )
     return response.parsed_output.titles
+
+
+class Texts(BaseModel):
+    texts: List[str]
+
+
+def translate_texts(lang: str, texts: list[str]) -> list[str]:
+    """Labels (tags, book names) or longer app text, from any language into
+    [lang]; one result per input, in order. Text already in [lang] comes back as is."""
+    response = client.messages.parse(
+        model=LANG_MODEL,
+        max_tokens=8192,
+        system=(f"Translate each input text into natural {LANG_NAMES[lang]} for a home "
+                "cooking app's interface. They are recipe tags, categories, cookbook and "
+                "household names, or release notes. Return exactly one output per input, in "
+                "the same order. Keep the meaning and length; keep emoji, numbers and line "
+                f"breaks. A text already in {LANG_NAMES[lang]} comes back unchanged. A "
+                "person's name stays as it is."),
+        messages=[{"role": "user", "content": json.dumps(texts, ensure_ascii=False)}],
+        output_format=Texts,
+    )
+    return response.parsed_output.texts
 
 
 # The shopping-list app (separate project, Firebase) groups by exactly these

@@ -164,6 +164,11 @@ def fake_translate_titles(lang, titles):
     return [f"{lang}:{t}" for t in titles]
 
 
+def fake_translate_texts(lang, texts):
+    LANG_CALLS.append(("texts", lang, len(texts)))
+    return [f"{lang}:{t}" for t in texts]
+
+
 def fake_parse(text):
     if "recipe" not in text.lower():
         return _Obj(title="", ingredients=[], steps=[], servings="", total_time="")
@@ -221,6 +226,7 @@ def client(mealie_fake):
     mp.setattr(ai, "translate_to_hebrew", fake_translate)
     mp.setattr(ai, "translate_recipe", fake_translate_recipe)
     mp.setattr(ai, "translate_titles", fake_translate_titles)
+    mp.setattr(ai, "translate_texts", fake_translate_texts)
     mp.setattr(ai, "parse_recipe", fake_parse)
     mp.setattr(ai, "grocery_list", fake_grocery)
     mp.setattr(web, "_prerender_all", lambda: None)   # no Chromium in tests
@@ -234,7 +240,7 @@ def client(mealie_fake):
 @pytest.fixture(autouse=True)
 def clean(client, mealie_fake):
     with db.get_conn() as conn:
-        conn.execute("TRUNCATE books, book_recipes, book_usage, app_users, translations, lang_translations, "
+        conn.execute("TRUNCATE books, book_recipes, book_usage, app_users, translations, lang_translations, term_translations, friend_aliases, "
                      "prices, ratings, state, friend_invites, friendships, recipe_comments, push_tokens CASCADE")
     mealie_fake.recipes.clear()
     mealie_fake.images.clear()
@@ -244,6 +250,7 @@ def clean(client, mealie_fake):
     api._translating_now.clear()
     api._lang_now.clear()
     api._titling.clear()
+    api._terming.clear()
     LANG_CALLS.clear()
     web._bitmap_cache.clear()
     import books
