@@ -492,6 +492,40 @@ def unfriend(x: str, y: str):
         conn.execute("DELETE FROM friendships WHERE uid_a = %s AND uid_b = %s", (a, b))
 
 
+def befriend(uid: str, inviter: accounts.User):
+    """A to-do list invite made them friends (api.friend_from_invite). The
+    inviter may never have opened the recipe book: their row comes from Auth.
+    Being invited lets uid into the recipe book, as a friend invite does."""
+    a, b = sorted((uid, inviter.uid))
+    with db.get_conn() as conn:
+        conn.execute("INSERT INTO app_users (uid, email, name) VALUES (%s, %s, %s) "
+                     "ON CONFLICT (uid) DO NOTHING", (inviter.uid, inviter.email, inviter.name))
+        conn.execute("INSERT INTO friendships (uid_a, uid_b) VALUES (%s, %s) "
+                     "ON CONFLICT DO NOTHING", (a, b))
+        conn.execute("UPDATE app_users SET invited_by = %s WHERE uid = %s AND invited_by IS NULL",
+                     (inviter.uid, uid))
+
+
+def mirror_friends(*uids: str):
+    """Copies each user's friendships to Firestore friends/{uid}.people, which
+    the to-do app reads. Postgres stays the truth: a failure is logged, and
+    the next change (or restart) writes the whole field again."""
+    for uid in uids:
+        try:
+            accounts.write_friends(uid, {f["uid"]: {"name": f["name"] or f["email"] or ""}
+                                         for f in friends_of(uid)})
+        except Exception as e:
+            print(f"friends mirror for {uid} failed: {e}", flush=True)
+
+
+def mirror_all_friends():
+    """Startup backfill: everyone with a friendship."""
+    with db.get_conn() as conn:
+        rows = conn.execute("SELECT uid_a AS uid FROM friendships UNION "
+                            "SELECT uid_b FROM friendships").fetchall()
+    mirror_friends(*(r["uid"] for r in rows))
+
+
 # ---------- inbox ----------
 
 def add_to_inbox(to_uid: str, from_uid: str, book_key: str, title: str,

@@ -2,15 +2,20 @@
 
 Identity and households both come from the to-do app's Firebase project
 (alex-todo-shopping), so one Google account and one household serve both apps.
-This module only ever reads from Firebase:
+This module reads from Firebase, and writes one thing (write_friends):
 
   - Firebase Auth: the app sends a Google-backed ID token; we verify it.
   - Firestore `households/{id}` ({name, ownerUid, memberUids, createdAt}): read
     with the Admin SDK to find the caller's households. Creating, inviting and
     leaving stay in the to-do app, whose security rules own those writes.
 
-The service account (GOOGLE_APPLICATION_CREDENTIALS) needs only
-roles/datastore.viewer for this; FCM is added in phase 3.
+  - Firestore `friends/{uid}.people`: the recipe book's friendships, mirrored
+    for the to-do app (its `mates` field is the to-do notifier's).
+  - Firestore `invites/{id}` and `lists/{id}`: a to-do list invite, read to
+    befriend whoever sent it (api.friend_from_invite).
+
+The service account (GOOGLE_APPLICATION_CREDENTIALS) needs roles/datastore.user
+for the friends mirror, and "Firebase Cloud Messaging API Admin" for push.py.
 """
 import os
 import threading
@@ -134,3 +139,28 @@ def forget(uid: Optional[str] = None):
 
 def is_admin(uid: str) -> bool:
     return uid in ADMIN_UIDS
+
+
+def _db():
+    from firebase_admin import firestore
+    return firestore.client(app=_firebase())
+
+
+def write_friends(uid: str, people: dict[str, dict]):
+    """Replaces friends/{uid}.people, leaving the rest of the doc alone."""
+    _db().collection("friends").document(uid).set({"people": people}, merge=["people"])
+
+
+def read_doc(collection: str, doc_id: str) -> Optional[dict]:
+    snap = _db().collection(collection).document(doc_id).get()
+    return snap.to_dict() if snap.exists else None
+
+
+def auth_user(uid: str) -> Optional[User]:
+    """A Firebase account by uid, for someone who never opened the recipe book."""
+    from firebase_admin import auth
+    try:
+        u = auth.get_user(uid, app=_firebase())
+    except auth.UserNotFoundError:
+        return None
+    return User(uid=u.uid, email=u.email or "", name=u.display_name or "")

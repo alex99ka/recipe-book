@@ -172,6 +172,11 @@ USERS = {
 HOME = accounts.Household("h1", "הבית", "2026-01-01T00:00:00+00:00", "alex", ["alex", "avital"])
 FRIENDS_HOME = accounts.Household("h2", "Friends", "2026-01-02T00:00:00+00:00", "friend", ["friend"])
 HOUSEHOLDS = {"alex": [HOME], "avital": [HOME], "friend": [FRIENDS_HOME]}
+# The to-do app's Firestore, as far as the friends mirror and list invites go:
+# friends/{uid}.people, and the invites and lists docs by id.
+FIRESTORE = {"friends": {}, "invites": {}, "lists": {}}
+# Accounts that exist in Firebase Auth but never opened the recipe book.
+AUTH_ONLY = {"todo": accounts.User("todo", "todo@example.com", "Todo Only")}
 
 
 @pytest.fixture(scope="session")
@@ -195,6 +200,9 @@ def client(mealie_fake):
 
     mp.setattr(accounts, "verify_token", verify)
     mp.setattr(accounts, "households_for", lambda uid: list(HOUSEHOLDS.get(uid, [])))
+    mp.setattr(accounts, "write_friends", lambda uid, people: FIRESTORE["friends"].__setitem__(uid, people))
+    mp.setattr(accounts, "read_doc", lambda coll, doc_id: FIRESTORE[coll].get(doc_id))
+    mp.setattr(accounts, "auth_user", lambda uid: AUTH_ONLY.get(uid))
     mp.setattr(ai, "translate_to_hebrew", fake_translate)
     mp.setattr(ai, "parse_recipe", fake_parse)
     mp.setattr(ai, "grocery_list", fake_grocery)
@@ -214,6 +222,8 @@ def clean(client, mealie_fake):
     mealie_fake.recipes.clear()
     mealie_fake.images.clear()
     api.limiter.reset()
+    for v in FIRESTORE.values():
+        v.clear()
     api._translating_now.clear()
     web._bitmap_cache.clear()
     import books

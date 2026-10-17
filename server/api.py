@@ -46,10 +46,12 @@ MAX_CREATES_PER_MONTH = int(os.environ.get("MAX_CREATES_PER_BOOK_PER_MONTH", "10
 CORS_ORIGINS = [o.strip() for o in os.environ.get(
     "CORS_ORIGINS",
     "https://localhost,capacitor://localhost,http://localhost:8100,"
-    "https://alex-recipe-book.web.app,https://alex-recipe-book.firebaseapp.com",
+    "https://alex-recipe-book.web.app,https://alex-recipe-book.firebaseapp.com,"
+    # The to-do web app: friends (from-invite, removing a friend).
+    "https://alex-todo-shopping.web.app,https://alex-todo-shopping.firebaseapp.com",
 ).split(",") if o.strip()]
-# The Flutter web build's Hosting preview channels (alex-recipe-book--next-xxxx.web.app).
-CORS_ORIGIN_REGEX = r"https://alex-recipe-book--[a-z0-9-]+\.web\.app"
+# Both web apps' Hosting preview channels (alex-recipe-book--next-xxxx.web.app).
+CORS_ORIGIN_REGEX = r"https://alex-(recipe-book|todo-shopping)--[a-z0-9-]+\.web\.app"
 COVERS_DIR = Path(__file__).parent / "static" / "covers"
 
 
@@ -893,11 +895,25 @@ def _name(u: Optional[dict]) -> str:
 
 
 @router.get("/friends")
-def list_friends(ctx: Ctx = Depends(current)):
-    # Household members share the book already, so they're never listed as friends.
-    mates = books.household_mates(ctx.user.uid)
-    return [{"uid": f["uid"], "name": _name(f)} for f in books.friends_of(ctx.user.uid)
-            if f["uid"] not in mates]
+def list_friends(mates: bool = False, ctx: Ctx = Depends(current)):
+    """Friends; with ?mates=1 also the household (marked "mate"), who share the
+    book already: shown, never sent to or removed. Old apps don't ask for them."""
+    housemates = books.household_mates(ctx.user.uid)
+    out = [{"uid": f["uid"], "name": _name(f)} for f in books.friends_of(ctx.user.uid)
+           if f["uid"] not in housemates]
+    if mates:
+        for uid in sorted(housemates):
+            out.append({"uid": uid, "name": _name(books.user(uid)) or _auth_name(uid), "mate": True})
+    return out
+
+
+def _auth_name(uid: str) -> str:
+    """A housemate who never opened the recipe book: their Google name."""
+    try:
+        u = accounts.auth_user(uid)
+    except Exception:
+        return ""
+    return (u.name or u.email) if u else ""
 
 
 @router.post("/friends/invites", status_code=201)
@@ -920,12 +936,52 @@ def accept_invite(token: str, authorization: str = Header("")):
     if not inviter:
         raise ApiError(404, "invite_invalid",
                        "הקישור לא תקף: אולי פג תוקפו או שכבר השתמשו בו. בקשו קישור חדש.")
+    books.mirror_friends(user.uid, inviter)
     return {"uid": inviter, "name": _name(books.user(inviter))}
+
+
+class ListInvite(BaseModel):
+    inviteId: str
+
+
+@router.post("/friends/from-invite")
+def friend_from_invite(body: ListInvite, authorization: str = Header("")):
+    """The to-do app, right after someone joined a list through a link: the
+    two become friends in both apps. Being in the list's members is the proof
+    they really used the link. Open to any signed-in account, like accept."""
+    user = _verified(authorization)
+    _limit(user.uid, "invite")
+    books.touch_user(user)
+    invalid = ApiError(404, "invite_invalid", "ההזמנה לא נמצאה.")
+    try:
+        iid = body.inviteId.strip()
+        inv = accounts.read_doc("invites", iid) if iid and "/" not in iid else None
+        if not inv or inv.get("kind") != "list" or not inv.get("createdBy") or not inv.get("targetId"):
+            raise invalid
+        lst = accounts.read_doc("lists", str(inv["targetId"])) or {}
+        if user.uid not in (lst.get("memberUids") or []):
+            raise invalid
+    except ApiError:
+        raise
+    except Exception:
+        raise ApiError(503, "accounts_unavailable", "לא הצלחתי לבדוק את ההזמנה כרגע. נסו שוב מאוחר יותר.")
+    inviter_uid = str(inv["createdBy"])
+    # Yourself, or a housemate (friends already, through the household): nothing to do.
+    if inviter_uid == user.uid or inviter_uid in books.household_mates(user.uid):
+        return {"uid": inviter_uid, "name": _name(books.user(inviter_uid))}
+    inviter = books.user(inviter_uid)
+    inviter = accounts.User(inviter["uid"], inviter["email"], inviter["name"]) if inviter         else accounts.auth_user(inviter_uid)
+    if not inviter:
+        raise invalid
+    books.befriend(user.uid, inviter)
+    books.mirror_friends(user.uid, inviter_uid)
+    return {"uid": inviter_uid, "name": _name(books.user(inviter_uid))}
 
 
 @router.delete("/friends/{uid}", status_code=204)
 def remove_friend(uid: str, ctx: Ctx = Depends(current)):
     books.unfriend(ctx.user.uid, uid)
+    books.mirror_friends(ctx.user.uid, uid)
     return Response(status_code=204)
 
 
@@ -1412,4 +1468,7 @@ def register(app):
         return JSONResponse(exc.detail, status_code=exc.status_code)
 
     app.add_event_handler("startup", books.init_schema)
+    # Friends made before the mirror existed, and any mirror write that failed.
+    app.add_event_handler("startup", lambda: threading.Thread(
+        target=books.mirror_all_friends, daemon=True).start())
     app.include_router(router)
