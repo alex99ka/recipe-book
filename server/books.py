@@ -141,6 +141,11 @@ CREATE TABLE IF NOT EXISTS push_tokens (
 );
 CREATE INDEX IF NOT EXISTS push_tokens_uid ON push_tokens (uid);
 ALTER TABLE app_users ADD COLUMN IF NOT EXISTS notify JSONB;
+
+-- A cover photo someone chose for a cookbook (webp, already shrunk); without
+-- one, the newest recipe's photo is the cover. cover_v changes with it.
+ALTER TABLE collections ADD COLUMN IF NOT EXISTS cover BYTEA;
+ALTER TABLE collections ADD COLUMN IF NOT EXISTS cover_v TEXT;
 """
 
 
@@ -313,7 +318,7 @@ def collections_in(book_key: str) -> list[dict]:
     recipe (its photo is the cover)."""
     with db.get_conn() as conn:
         return conn.execute(
-            "SELECT c.id, c.title, count(cr.recipe_id) AS count, "
+            "SELECT c.id, c.title, c.cover_v, count(cr.recipe_id) AS count, "
             "  (SELECT recipe_id FROM collection_recipes WHERE collection_id = c.id "
             "   ORDER BY added_at DESC LIMIT 1) AS cover_recipe "
             "FROM collections c LEFT JOIN collection_recipes cr ON cr.collection_id = c.id "
@@ -323,8 +328,9 @@ def collections_in(book_key: str) -> list[dict]:
 
 def collection(collection_id: int) -> Optional[dict]:
     with db.get_conn() as conn:
-        return conn.execute("SELECT * FROM collections WHERE id = %s",
-                            (collection_id,)).fetchone()
+        # Not the cover's bytes: this runs on every cookbook call.
+        return conn.execute("SELECT id, book_key, title, created_by, created_at, cover_v "
+                            "FROM collections WHERE id = %s", (collection_id,)).fetchone()
 
 
 def create_collection(book_key: str, title: str, uid: str) -> dict:
@@ -337,6 +343,19 @@ def create_collection(book_key: str, title: str, uid: str) -> dict:
 def rename_collection(collection_id: int, title: str):
     with db.get_conn() as conn:
         conn.execute("UPDATE collections SET title = %s WHERE id = %s", (title, collection_id))
+
+
+def set_cover(collection_id: int, webp: Optional[bytes]):
+    """None goes back to the newest recipe's photo."""
+    with db.get_conn() as conn:
+        conn.execute("UPDATE collections SET cover = %s, cover_v = %s WHERE id = %s",
+                     (webp, secrets.token_hex(4) if webp else None, collection_id))
+
+
+def cover(collection_id: int) -> Optional[dict]:
+    with db.get_conn() as conn:
+        return conn.execute("SELECT cover, cover_v FROM collections WHERE id = %s",
+                            (collection_id,)).fetchone()
 
 
 def delete_collection(collection_id: int):

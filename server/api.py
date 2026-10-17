@@ -15,6 +15,7 @@ background after a create, exactly as the web pages do it.
 """
 import base64
 import binascii
+import io
 import json
 import os
 import threading
@@ -839,8 +840,63 @@ def list_collections(ctx: Ctx = Depends(current)):
         return []
     by_id = {r["id"]: r for r in _book_items(ctx)[0]}   # for the cover photo's signed URL
     return [{"id": c["id"], "title": c["title"], "count": c["count"],
-             "cover": _image(by_id[c["cover_recipe"]]) if c["cover_recipe"] in by_id else None}
+             "cover": _chosen_cover(c) or (_image(by_id[c["cover_recipe"]])
+                                          if c["cover_recipe"] in by_id else None),
+             "customCover": c["cover_v"] is not None}
             for c in rows]
+
+
+def _chosen_cover(c: dict) -> Optional[str]:
+    if not c["cover_v"]:
+        return None
+    key = f"collection-{c['id']}"
+    return f"{PREFIX}/collections/{c['id']}/cover?v={c['cover_v']}&sig={books.image_sig(key, c['cover_v'])}"
+
+
+COVER_PX = 800                           # a card on the home screen; sharp on any phone
+
+
+@router.put("/collections/{collection_id}/cover")
+async def set_collection_cover(collection_id: int, photo: UploadFile = File(...),
+                               ctx: Ctx = Depends(current)):
+    """A photo of your own for the cookbook's cover, shrunk to a small webp."""
+    c = _collection(ctx, collection_id)
+    data = await _read_upload(photo)
+    if not data:
+        raise ApiError(422, "empty", "לא נבחרה תמונה.")
+
+    def shrink() -> bytes:
+        from PIL import Image, ImageOps, UnidentifiedImageError
+        try:
+            img = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
+            img.thumbnail((COVER_PX, COVER_PX))
+            out = io.BytesIO()
+            img.convert("RGB").save(out, "WEBP", quality=82)
+            return out.getvalue()
+        except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+            raise ApiError(415, "bad_type", "אפשר להעלות רק תמונה (JPG, PNG או WEBP).")
+
+    books.set_cover(c["id"], await run_in_threadpool(shrink))
+    return {"cover": _chosen_cover(books.collection(c["id"]))}
+
+
+@router.delete("/collections/{collection_id}/cover", status_code=204)
+def reset_collection_cover(collection_id: int, ctx: Ctx = Depends(current)):
+    """Back to the newest recipe's photo."""
+    books.set_cover(_collection(ctx, collection_id)["id"], None)
+    return Response(status_code=204)
+
+
+@router.get("/collections/{collection_id}/cover")
+def collection_cover(collection_id: int, v: str = "", sig: str = ""):
+    """Signed like recipe photos: an <img> can't send a token."""
+    if not books.image_sig_ok(f"collection-{collection_id}", v, sig):
+        return Response(status_code=404)
+    row = books.cover(collection_id)
+    if not row or row["cover_v"] != v or row["cover"] is None:
+        return Response(status_code=404)
+    return Response(content=bytes(row["cover"]), media_type="image/webp",
+                    headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
 @router.post("/collections", status_code=201)
