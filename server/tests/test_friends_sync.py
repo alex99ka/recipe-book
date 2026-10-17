@@ -43,15 +43,12 @@ def test_a_firestore_failure_never_fails_the_request(client, monkeypatch):
     assert FIRESTORE["friends"] == {"alex": {}, "friend": {}}
 
 
-def test_joining_a_list_makes_friends_and_lets_a_newcomer_in(client):
-    # stranger is in no household and was never invited to the recipe book
-    assert client.get("/api/v1/me", headers=auth("tok-stranger")).status_code == 403
+def test_joining_a_list_makes_friends(client):
     client.get("/api/v1/me", headers=auth("tok-alex"))
     joined(by="alex", member="stranger")
     r = from_invite(client, "tok-stranger")
     assert r.status_code == 200 and r.json() == {"uid": "alex", "name": "Alex"}
     assert books.are_friends("alex", "stranger")
-    assert client.get("/api/v1/me", headers=auth("tok-stranger")).status_code == 200
     assert wait_for(lambda: FIRESTORE["friends"].get("alex") == {"stranger": {"name": "Stranger"}})
     # twice is fine
     assert from_invite(client, "tok-stranger").status_code == 200

@@ -26,9 +26,12 @@ def test_bad_token_is_401(client):
     assert client.get("/api/v1/me", headers=auth("forged")).status_code == 401
 
 
-def test_stranger_without_household_or_invite_is_403(client):
+def test_anyone_signed_in_gets_a_book_of_their_own(client, mealie_fake):
     r = client.get("/api/v1/me", headers=auth("tok-stranger"))
-    assert r.status_code == 403 and r.json()["error"] == "not_invited"
+    assert r.status_code == 200 and r.json()["book"] == "user:stranger"
+    assert r.json()["createsPerMonth"] is not None          # the cap still holds
+    own(mealie_fake, "Soup")                                 # the household's
+    assert client.get("/api/v1/recipes", headers=auth("tok-stranger")).json() == []
 
 
 def test_household_member_gets_household_book(client):
@@ -47,13 +50,6 @@ def test_household_members_share_a_book(client):
 def test_admin_without_household_gets_personal_book(client):
     r = client.get("/api/v1/me", headers=auth("tok-admin")).json()
     assert r["book"] == "user:admin" and r["admin"] is True and r["createsPerMonth"] is None
-
-
-def test_invited_user_gets_in(client):
-    with db.get_conn() as conn:
-        conn.execute("INSERT INTO app_users (uid, invited_by) VALUES ('stranger', 'alex')")
-    r = client.get("/api/v1/me", headers=auth("tok-stranger"))
-    assert r.status_code == 200 and r.json()["book"] == "user:stranger"
 
 
 def test_x_book_cannot_select_someone_elses_book(client):
@@ -476,7 +472,6 @@ def befriend(client, a="tok-alex", b="tok-friend"):
 
 def test_invite_lets_a_stranger_in_once(client):
     token = invite(client)
-    assert client.get("/api/v1/me", headers=auth("tok-stranger")).status_code == 403
     r = client.post(f"/api/v1/friends/invites/{token}/accept", headers=auth("tok-stranger"))
     assert r.status_code == 200 and r.json() == {"uid": "alex", "name": "Alex"}
     assert client.get("/api/v1/me", headers=auth("tok-stranger")).json()["book"] == "user:stranger"
@@ -759,7 +754,7 @@ def test_report_goes_to_telegram(client, monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "1")
     monkeypatch.setattr(api.requests, "post", lambda url, json, timeout: sent.append(json) or Ok())
-    # A stranger the allowlist turns away can still report.
+    # Someone with no book yet can report too.
     assert client.post("/api/v1/report", json=body, headers=auth("tok-stranger")).status_code == 204
     assert "it broke" in sent[0]["text"] and "s@example.com" in sent[0]["text"]
     assert "X1 boom" in sent[0]["text"]

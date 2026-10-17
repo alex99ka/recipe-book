@@ -143,11 +143,9 @@ def current(authorization: str = Header(""), x_book: str = Header("")) -> Ctx:
     except books.HouseholdsUnavailable:
         raise ApiError(503, "accounts_unavailable",
                        "לא הצלחתי לבדוק את החשבון מול Google כרגע. נסו שוב מאוחר יותר.")
-    if not (households or accounts.is_admin(user.uid) or books.was_invited(user.uid)):
-        # Every new recipe costs a Claude call, so the book is invite-only:
-        # a member of a to-do household, or someone a friend invited.
-        raise ApiError(403, "not_invited",
-                       "הגישה בהזמנה בלבד. בקשו קישור ממי שהזמין אתכם.")
+    # Open to every Google account: one outside any household gets a book of
+    # their own. Claude's cost is held by the monthly cap per book and the
+    # rate limits, not by who may sign in.
     books.touch_user(user)
     all_books = books.books_for(user, households)
     book = next((b for b in all_books if b["key"] == x_book), all_books[0])

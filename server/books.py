@@ -424,12 +424,6 @@ def touch_user(user: accounts.User):
             (user.uid, user.email, user.name))
 
 
-def was_invited(uid: str) -> bool:
-    with db.get_conn() as conn:
-        row = conn.execute("SELECT invited_by FROM app_users WHERE uid = %s", (uid,)).fetchone()
-    return bool(row and row["invited_by"])
-
-
 def user(uid: str) -> Optional[dict]:
     with db.get_conn() as conn:
         return conn.execute("SELECT uid, email, name FROM app_users WHERE uid = %s",
