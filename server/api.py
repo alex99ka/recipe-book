@@ -15,6 +15,7 @@ background after a create, exactly as the web pages do it.
 """
 import base64
 import binascii
+import hashlib
 import io
 import json
 import os
@@ -153,6 +154,14 @@ def current(authorization: str = Header(""), x_book: str = Header("")) -> Ctx:
     return Ctx(user, all_books, book)
 
 
+# The app's language. Hebrew is the master copy; the others are made from it.
+LANGS = ("ru", "en")
+
+
+def lang_of(x_lang: str = Header("")) -> str:
+    return x_lang if x_lang in LANGS else "he"
+
+
 # ---------- Mealie, scoped to books ----------
 
 def _adopt_orphans(items: list[dict]):
@@ -249,18 +258,32 @@ def _translating(slug: str) -> bool:
     return slug in _translating_now
 
 
-def _summary(r: dict, tr: Optional[dict], rating, row: dict) -> dict:
+def _he_hash(tr: dict) -> str:
+    """Which Hebrew a translation was made from: a new one means translate again."""
+    return hashlib.sha256(json.dumps(
+        [tr["title_he"], tr["ingredients_he"], tr["steps_he"], tr["servings"], tr["time_minutes"]],
+        ensure_ascii=False).encode()).hexdigest()[:32]
+
+
+def _fresh(tr: Optional[dict], lt: Optional[dict]) -> Optional[dict]:
+    """[lt] when it was made from the current Hebrew [tr], else None."""
+    return lt if tr and lt and lt["he_hash"] == _he_hash(tr) else None
+
+
+def _summary(r: dict, tr: Optional[dict], rating, row: dict, lt: Optional[dict] = None,
+             lang: str = "he") -> dict:
     source_book, tags = _plain_tags(r)
+    lt = _fresh(tr, lt)
     return {
         "id": r["id"],
-        "title": tr["title_he"] if tr else r.get("name", ""),
+        "title": lt["title"] if lt else tr["title_he"] if tr else r.get("name", ""),
         "name": r.get("name", ""),
         "image": _image(r),
         "rating": rating,
         "tags": tags[:4],
         "categories": mealie_client.names_of(r, "recipeCategory")[:2],
         "sourceBook": source_book,
-        "translated": tr is not None,
+        "translated": lt is not None if lang != "he" else tr is not None,
         "addedBy": row.get("added_by_uid") or None,
         "createdAt": r.get("createdAt"),
     }
@@ -293,6 +316,72 @@ def _translate_bg(slug: str, done_for: Optional[tuple[str, str]] = None):
         finally:
             with _bg_lock:
                 _translating_now.discard(slug)
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+_lang_now: set[tuple[str, str]] = set()
+
+
+def _lang_bg(slug: str, lang: str):
+    """The whole recipe in [lang], once, off the request; the Hebrew first if
+    there is none yet (it is what gets translated)."""
+    with _bg_lock:
+        if (slug, lang) in _lang_now:
+            return
+        _lang_now.add((slug, lang))
+
+    def run():
+        try:
+            for _ in range(120):             # the Hebrew already under way: wait, don't pay twice
+                if not _translating(slug):
+                    break
+                time.sleep(1)
+            tr = _web()._ensure_translated(slug)
+            if _fresh(tr, db.get_lang(slug, lang)) and db.get_lang(slug, lang)["ingredients"] is not None:
+                return
+            ingredients = [x for x in (tr["ingredients_he"] or "").splitlines() if x.strip()]
+            steps = [x for x in (tr["steps_he"] or "").splitlines() if x.strip()]
+            out = _web().ai.translate_recipe(lang, tr["title_he"], ingredients, steps,
+                                             tr["servings"] or "", tr["time_minutes"] or "")
+            if len(out.ingredients) != len(ingredients):
+                return               # prices go by line; a mismatched list would misprice
+            db.upsert_lang(slug, lang, out.title, _he_hash(tr), "\n".join(out.ingredients),
+                           "\n".join(out.steps), out.servings, out.time)
+        except Exception:
+            pass                     # retried on the next open
+        finally:
+            with _bg_lock:
+                _lang_now.discard((slug, lang))
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+_titling: set[tuple[str, str]] = set()
+
+
+def _titles_bg(lang: str, todo: list[dict]):
+    """Names for a list in [lang], 50 to a call; [todo] are Hebrew rows."""
+    with _bg_lock:
+        todo = [tr for tr in todo if (tr["mealie_slug"], lang) not in _titling]
+        _titling.update((tr["mealie_slug"], lang) for tr in todo)
+    if not todo:
+        return
+
+    def run():
+        try:
+            for i in range(0, len(todo), 50):
+                chunk = todo[i:i + 50]
+                titles = _web().ai.translate_titles(lang, [tr["title_he"] for tr in chunk])
+                if len(titles) != len(chunk):
+                    continue
+                for tr, title in zip(chunk, titles):
+                    db.upsert_lang(tr["mealie_slug"], lang, title, _he_hash(tr))
+        except Exception:
+            pass                     # the next list asks again
+        finally:
+            with _bg_lock:
+                _titling.difference_update((tr["mealie_slug"], lang) for tr in todo)
 
     threading.Thread(target=run, daemon=True).start()
 
@@ -477,7 +566,7 @@ def _parse_stars(value: Optional[str]):
 
 @router.get("/recipes")
 def list_recipes(q: str = "", cookbook: str = "", tag: str = "", minStars: str = "",
-                 collection: str = "", ctx: Ctx = Depends(current)):
+                 collection: str = "", ctx: Ctx = Depends(current), lang: str = Depends(lang_of)):
     members = None
     if collection:
         if not collection.isdigit():
@@ -488,6 +577,8 @@ def list_recipes(q: str = "", cookbook: str = "", tag: str = "", minStars: str =
         order = {rid: i for i, rid in enumerate(members)}
         items = sorted((r for r in items if r["id"] in order), key=lambda r: order[r["id"]])
     translations = {t["mealie_slug"]: t for t in db.list_translations()}
+    langs = db.list_lang(lang) if lang != "he" else {}
+    untitled = []
     ratings = db.get_ratings()
     min_stars = _parse_stars(minStars)
     book = cookbooks.BY_SLUG.get(cookbook) if cookbook else None
@@ -497,6 +588,7 @@ def list_recipes(q: str = "", cookbook: str = "", tag: str = "", minStars: str =
     out = []
     for r in items:
         tr = translations.get(r["slug"])
+        lt = _fresh(tr, langs.get(r["slug"]))
         source_book, tags = _plain_tags(r)
         cats = mealie_client.names_of(r, "recipeCategory")
         if book is not None and source_book != book["tag"]:
@@ -506,10 +598,15 @@ def list_recipes(q: str = "", cookbook: str = "", tag: str = "", minStars: str =
         if min_stars and (ratings.get(r["id"]) or 0) < min_stars:
             continue
         if needle:
-            hay = " ".join([r.get("name", ""), tr["title_he"] if tr else ""] + tags + cats).lower()
+            hay = " ".join([r.get("name", ""), tr["title_he"] if tr else "",
+                            lt["title"] if lt else ""] + tags + cats).lower()
             if needle not in hay:
                 continue
-        out.append(_summary(r, tr, ratings.get(r["id"]), mine[r["id"]]))
+        if lang != "he" and tr and not lt:
+            untitled.append(tr)
+        out.append(_summary(r, tr, ratings.get(r["id"]), mine[r["id"]], lt, lang))
+    if untitled:
+        _titles_bg(lang, untitled)
     if book is not None:                     # a cookbook reads in its own page order
         out.sort(key=lambda s: s["createdAt"] or "")
     return out
@@ -527,11 +624,17 @@ def list_tags(ctx: Ctx = Depends(current)):
     return {"tags": sorted(tags), "categories": sorted(cats)}
 
 
-def _detail(r: dict, row: dict) -> dict:
+def _detail(r: dict, row: dict, lang: str = "he") -> dict:
     tr = db.get_translation(r["slug"])
     web = _web()
     ingredients = web._shown_ingredients(r, tr)
-    if tr:
+    lt = _fresh(tr, db.get_lang(r["slug"], lang)) if lang != "he" else None
+    if lt and lt["ingredients"] is None:
+        lt = None                            # only its title so far
+    if lt:
+        steps = [x for x in (lt["steps"] or "").splitlines() if x.strip()]
+        servings, total_time = lt["servings"] or tr["servings"], lt["time_text"] or tr["time_minutes"]
+    elif tr:
         steps = [x for x in (tr["steps_he"] or "").splitlines() if x.strip()]
         servings, total_time = tr["servings"], tr["time_minutes"]
     else:
@@ -539,9 +642,15 @@ def _detail(r: dict, row: dict) -> dict:
         servings = str(r.get("recipeServings") or "")
         total_time = str(r.get("totalTime") or "")
     prices = pricing.match(ingredients, db.get_prices(r["id"]))
+    if lt:
+        # Prices stay keyed to the Hebrew lines; only the words shown change.
+        shown = [x for x in lt["ingredients"].splitlines() if x.strip()]
+        if len(shown) == len(prices):
+            prices = [{**p, "line": line} for p, line in zip(prices, shown)]
+            ingredients = shown
     source_book, tags = _plain_tags(r)
     return {
-        **_summary(r, tr, db.get_ratings().get(r["id"]), row),
+        **_summary(r, tr, db.get_ratings().get(r["id"]), row, lt, lang),
         "ingredients": ingredients,
         "steps": steps,
         "servings": servings,
@@ -551,7 +660,7 @@ def _detail(r: dict, row: dict) -> dict:
         "sourceUrl": r.get("orgURL") or "",
         "prices": prices,
         "cost": pricing.summary(prices, servings),
-        "translating": not tr and _translating(r["slug"]),
+        "translating": (not tr and _translating(r["slug"])) or (r["slug"], lang) in _lang_now,
         "copiedFrom": row.get("copied_from"),
         "book": row["book_key"],
         "collections": books.collections_of(row["recipe_id"]),
@@ -559,9 +668,15 @@ def _detail(r: dict, row: dict) -> dict:
 
 
 @router.get("/recipes/{recipe_id}")
-def get_recipe(recipe_id: str, ctx: Ctx = Depends(current)):
+def get_recipe(recipe_id: str, ctx: Ctx = Depends(current), lang: str = Depends(lang_of)):
     row = _owned(ctx, recipe_id)
     r = _get(row)
+    if lang != "he":
+        d = _detail(r, books.owner_of(recipe_id), lang)
+        if not d["translated"]:
+            _lang_bg(r["slug"], lang)            # the Hebrew too, if that is missing
+            d["translating"] = True
+        return d
     if db.get_translation(r["slug"]) is None:
         _translate_bg(r["slug"])
     return _detail(r, books.owner_of(recipe_id))
@@ -702,7 +817,8 @@ class RecipePatch(BaseModel):
 
 
 @router.patch("/recipes/{recipe_id}")
-def update_recipe(recipe_id: str, body: RecipePatch, ctx: Ctx = Depends(current)):
+def update_recipe(recipe_id: str, body: RecipePatch, ctx: Ctx = Depends(current),
+                  lang: str = Depends(lang_of)):
     row = _owned(ctx, recipe_id)
     r = _get(row)
     slug = r["slug"]
@@ -733,7 +849,7 @@ def update_recipe(recipe_id: str, body: RecipePatch, ctx: Ctx = Depends(current)
         raise ApiError(502, "backend_unavailable", "שגיאה בשמירה.")
     web._clear_cache(slug)
     fresh = mealie_client.get_recipe(slug)
-    return _detail(fresh, books.owner_of(recipe_id))
+    return _detail(fresh, books.owner_of(recipe_id), lang)
 
 
 @router.delete("/recipes/{recipe_id}", status_code=204)
@@ -788,9 +904,9 @@ def set_rating(recipe_id: str, body: Rating, ctx: Ctx = Depends(current)):
 
 
 @router.get("/recipes/{recipe_id}/prices")
-def get_prices(recipe_id: str, ctx: Ctx = Depends(current)):
+def get_prices(recipe_id: str, ctx: Ctx = Depends(current), lang: str = Depends(lang_of)):
     row = _owned(ctx, recipe_id)
-    d = _detail(_get(row), row)
+    d = _detail(_get(row), row, lang)
     return {"prices": d["prices"], "cost": d["cost"]}
 
 
@@ -800,13 +916,21 @@ class PriceLine(BaseModel):
 
 
 @router.put("/recipes/{recipe_id}/prices")
-def put_prices(recipe_id: str, body: list[PriceLine], ctx: Ctx = Depends(current)):
+def put_prices(recipe_id: str, body: list[PriceLine], ctx: Ctx = Depends(current),
+               lang: str = Depends(lang_of)):
     row = _owned(ctx, recipe_id)
     if len(body) > 300:
         raise ApiError(422, "too_many", "יותר מדי שורות.")
-    db.set_prices(recipe_id, [{"line": p.line[:500], "price": pricing.parse_price(p.price or "")}
-                              for p in body])
-    d = _detail(_get(row), books.owner_of(recipe_id))
+    lines = [p.line[:500] for p in body]
+    r = _get(row)
+    if lang != "he":
+        # Sent as shown, in [lang]: saved against the Hebrew line in the same place.
+        he = _detail(r, row)["ingredients"]
+        if len(he) == len(lines) and [p["line"] for p in _detail(r, row, lang)["prices"]] == lines:
+            lines = he
+    db.set_prices(recipe_id, [{"line": line, "price": pricing.parse_price(p.price or "")}
+                              for line, p in zip(lines, body)])
+    d = _detail(r, books.owner_of(recipe_id), lang)
     return {"prices": d["prices"], "cost": d["cost"]}
 
 
@@ -815,7 +939,8 @@ class ShoppingRequest(BaseModel):
 
 
 @router.post("/recipes/{recipe_id}/shopping-list")
-def shopping_list(recipe_id: str, body: ShoppingRequest, ctx: Ctx = Depends(current)):
+def shopping_list(recipe_id: str, body: ShoppingRequest, ctx: Ctx = Depends(current),
+                  lang: str = Depends(lang_of)):
     """A link that opens the to-do app's import screen with this recipe's
     groceries, sorted into aisles. The to-do app writes them as whoever is signed
     in there, so this server holds no write access to Firestore."""
@@ -824,7 +949,7 @@ def shopping_list(recipe_id: str, body: ShoppingRequest, ctx: Ctx = Depends(curr
     if not todo:
         raise ApiError(503, "not_configured", "רשימת הקניות לא מוגדרת בשרת.")
     _limit(ctx.user.uid, "ai")
-    d = _detail(_get(row), row)
+    d = _detail(_get(row), row, lang)
     lines = [str(x) for x in (body.lines or d["ingredients"]) if str(x).strip()][:200]
     try:
         items = _web().ai.grocery_list(lines).items

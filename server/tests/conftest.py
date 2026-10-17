@@ -149,6 +149,21 @@ def fake_translate(title, ingredients, steps, servings="", time_text=""):
                 steps_he=[f"עב:{s}" for s in steps], servings_he="2 מנות", time_he="10 דקות")
 
 
+# What the Russian and English calls cost, so a test can say "only once".
+LANG_CALLS = []
+
+
+def fake_translate_recipe(lang, title, ingredients, steps, servings="", time_text=""):
+    LANG_CALLS.append(("recipe", lang, title))
+    return _Obj(title=f"{lang}:{title}", ingredients=[f"{lang}:{i}" for i in ingredients],
+                steps=[f"{lang}:{s}" for s in steps], servings=servings, time=f"{lang}:{time_text}")
+
+
+def fake_translate_titles(lang, titles):
+    LANG_CALLS.append(("titles", lang, len(titles)))
+    return [f"{lang}:{t}" for t in titles]
+
+
 def fake_parse(text):
     if "recipe" not in text.lower():
         return _Obj(title="", ingredients=[], steps=[], servings="", total_time="")
@@ -204,6 +219,8 @@ def client(mealie_fake):
     mp.setattr(accounts, "read_doc", lambda coll, doc_id: FIRESTORE[coll].get(doc_id))
     mp.setattr(accounts, "auth_user", lambda uid: AUTH_ONLY.get(uid))
     mp.setattr(ai, "translate_to_hebrew", fake_translate)
+    mp.setattr(ai, "translate_recipe", fake_translate_recipe)
+    mp.setattr(ai, "translate_titles", fake_translate_titles)
     mp.setattr(ai, "parse_recipe", fake_parse)
     mp.setattr(ai, "grocery_list", fake_grocery)
     mp.setattr(web, "_prerender_all", lambda: None)   # no Chromium in tests
@@ -217,7 +234,7 @@ def client(mealie_fake):
 @pytest.fixture(autouse=True)
 def clean(client, mealie_fake):
     with db.get_conn() as conn:
-        conn.execute("TRUNCATE books, book_recipes, book_usage, app_users, translations, "
+        conn.execute("TRUNCATE books, book_recipes, book_usage, app_users, translations, lang_translations, "
                      "prices, ratings, state, friend_invites, friendships, recipe_comments, push_tokens CASCADE")
     mealie_fake.recipes.clear()
     mealie_fake.images.clear()
@@ -225,6 +242,9 @@ def clean(client, mealie_fake):
     for v in FIRESTORE.values():
         v.clear()
     api._translating_now.clear()
+    api._lang_now.clear()
+    api._titling.clear()
+    LANG_CALLS.clear()
     web._bitmap_cache.clear()
     import books
     books._image_key = None

@@ -27,6 +27,20 @@ CREATE TABLE IF NOT EXISTS translations (
     translated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- The app in Russian or English: each recipe translated once from its Hebrew
+-- (the master copy: edited, metric, priced), kept until the Hebrew changes.
+CREATE TABLE IF NOT EXISTS lang_translations (
+    mealie_slug TEXT NOT NULL,
+    lang TEXT NOT NULL,             -- 'ru' or 'en'
+    title TEXT NOT NULL,
+    ingredients TEXT,               -- one item per line; NULL while only the title is done (a list asked)
+    steps TEXT,
+    servings TEXT,
+    time_text TEXT,
+    he_hash TEXT NOT NULL,          -- of the Hebrew it was made from; another one means stale
+    PRIMARY KEY (mealie_slug, lang)
+);
+
 CREATE TABLE IF NOT EXISTS state (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -107,6 +121,39 @@ def delete_translation(slug):
     """
     with get_conn() as conn:
         conn.execute("DELETE FROM translations WHERE mealie_slug = %s", (slug,))
+
+
+def get_lang(slug, lang):
+    with get_conn() as conn:
+        return conn.execute(
+            "SELECT * FROM lang_translations WHERE mealie_slug = %s AND lang = %s", (slug, lang)
+        ).fetchone()
+
+
+def list_lang(lang) -> dict:
+    """{slug: row} of every recipe translated (or titled) in [lang]."""
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM lang_translations WHERE lang = %s", (lang,)).fetchall()
+    return {r["mealie_slug"]: r for r in rows}
+
+
+def upsert_lang(slug, lang, title, he_hash, ingredients=None, steps=None, servings=None,
+                time_text=None):
+    """A title-only row (ingredients None) never overwrites a full one made
+    from the same Hebrew."""
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO lang_translations "
+            "(mealie_slug, lang, title, ingredients, steps, servings, time_text, he_hash) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (mealie_slug, lang) DO UPDATE SET "
+            "  title=excluded.title, ingredients=excluded.ingredients, steps=excluded.steps, "
+            "  servings=excluded.servings, time_text=excluded.time_text, he_hash=excluded.he_hash "
+            "WHERE excluded.ingredients IS NOT NULL "
+            "   OR lang_translations.he_hash <> excluded.he_hash "
+            "   OR lang_translations.ingredients IS NULL",
+            (slug, lang, title, ingredients, steps, servings, time_text, he_hash),
+        )
 
 
 def get_prices(recipe_id) -> list[dict]:

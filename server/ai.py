@@ -279,6 +279,68 @@ def translate_to_hebrew(
     return response.parsed_output
 
 
+# The app in Russian or English. The source is the stored Hebrew, which is
+# already metric and already says what the cook needs, so this is a plain
+# translation; Sonnet does it well for a fraction of Opus.
+LANG_MODEL = "claude-sonnet-5-5"
+LANG_NAMES = {"ru": "Russian", "en": "English"}
+
+
+class LangTranslation(BaseModel):
+    title: str
+    ingredients: List[str]
+    steps: List[str]
+    servings: str
+    time: str
+
+
+class Titles(BaseModel):
+    titles: List[str]
+
+
+def _lang_prompt(lang: str) -> str:
+    return (
+        f"You translate recipes from Hebrew into natural, idiomatic {LANG_NAMES[lang]} "
+        "for a home cooking app. Output exactly one ingredient line per input "
+        "ingredient and exactly one step per input step, in the same order: never "
+        "add, remove, split, or merge items. Keep every number and unit's value as "
+        "it is (they are already metric); only translate the words, including unit "
+        "names. Servings: just the count or range ('4', '4-6'). Time: a short "
+        "natural phrase. Return an empty string for any value that is empty."
+    )
+
+
+def translate_recipe(lang: str, title: str, ingredients: list[str], steps: list[str],
+                     servings: str = "", time_text: str = "") -> LangTranslation:
+    prompt = (
+        f"Title: {title}\n\nServings: {servings or '(empty)'}\n\n"
+        f"Total time: {time_text or '(empty)'}\n\n"
+        "Ingredients:\n" + "\n".join(f"- {line}" for line in ingredients) + "\n\n"
+        "Steps:\n" + "\n".join(f"{i + 1}. {line}" for i, line in enumerate(steps))
+    )
+    response = client.messages.parse(
+        model=LANG_MODEL,
+        max_tokens=4096,
+        system=_lang_prompt(lang),
+        messages=[{"role": "user", "content": prompt}],
+        output_format=LangTranslation,
+    )
+    return response.parsed_output
+
+
+def translate_titles(lang: str, titles: list[str]) -> list[str]:
+    """Recipe names for a list, many in one call; same order, same count."""
+    response = client.messages.parse(
+        model=LANG_MODEL,
+        max_tokens=4096,
+        system=(f"Translate each Hebrew recipe name into natural {LANG_NAMES[lang]}. "
+                "Return exactly one title per input line, in the same order."),
+        messages=[{"role": "user", "content": "\n".join(titles)}],
+        output_format=Titles,
+    )
+    return response.parsed_output.titles
+
+
 # The shopping-list app (separate project, Firebase) groups by exactly these
 # strings, in this order — keep them in step with CATEGORIES in its
 # src/app/models/todo-list.model.ts. It files anything else under "Other".
