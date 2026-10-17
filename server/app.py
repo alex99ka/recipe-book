@@ -8,6 +8,7 @@ the e-ink device as a PNG.
 
 Run with: uvicorn app:app --host 0.0.0.0 --port 8000
 """
+import hashlib
 import json
 import os
 import threading
@@ -28,6 +29,7 @@ from playwright.sync_api import Error as PlaywrightError
 import ai
 import ambient
 import battery
+import books
 from battery import battery_percent
 import cookbooks
 import db
@@ -121,18 +123,28 @@ def _prerender_all():
 
 
 def _ensure_translated(slug: str) -> dict:
-    """Fetch a recipe from Mealie and (re)translate it if its content changed
-    since the last translation. Returns the cached translation row."""
+    """Fetch a recipe from Mealie and (re)translate it if what is translated
+    (name, ingredients, steps, servings, time) changed since the last time.
+    Returns the cached translation row.
+
+    The row is stamped with a fingerprint of that content, not Mealie's
+    updatedAt: tags, a photo or a source link move updatedAt too, and must not
+    cost a Claude call. Rows from before the fingerprint carry updatedAt; one
+    that still matches is current and gets the fingerprint instead."""
     mealie_recipe = mealie_client.get_recipe(slug)
     updated_at = mealie_recipe.get("updatedAt") or mealie_recipe.get("dateUpdated")
-    cached = db.get_translation(slug)
-    if cached and cached["source_updated_at"] == updated_at:
-        return cached
-
     ingredients = mealie_client.ingredient_lines(mealie_recipe)
     steps = mealie_client.instruction_lines(mealie_recipe)
     servings = str(mealie_recipe.get("recipeServings") or "")
     time_minutes = str(mealie_recipe.get("totalTime") or mealie_recipe.get("prepTime") or "")
+    stamp = "content:" + hashlib.sha256(json.dumps(
+        [mealie_recipe["name"], ingredients, steps, servings, time_minutes],
+        ensure_ascii=False).encode()).hexdigest()[:32]
+    cached = db.get_translation(slug)
+    if cached and cached["source_updated_at"] in (stamp, updated_at):
+        if cached["source_updated_at"] != stamp:
+            db.restamp_translation(slug, stamp)
+        return cached
 
     translation = ai.translate_to_hebrew(
         mealie_recipe["name"], ingredients, steps, servings, time_minutes
@@ -149,7 +161,7 @@ def _ensure_translated(slug: str) -> dict:
         "\n".join(translation.steps_he),
         translation.servings_he or servings,
         translation.time_he or time_minutes,
-        updated_at,
+        stamp,
     )
     _clear_cache(slug)
     return db.get_translation(slug)
@@ -1170,12 +1182,17 @@ def edit_prices(slug: str, line: list[str] = Form([]), price: list[str] = Form([
 @app.post("/delete/{slug}")
 def delete_recipe(slug: str):
     try:
+        rid = mealie_client.get_recipe(slug).get("id")
         mealie_client.delete_recipe(slug)
     except requests.RequestException as e:
         return RedirectResponse(f"/?err={quote(f'שגיאה במחיקה: {e}')}", status_code=303)
     _clear_cache(slug)
     with db.get_conn() as conn:
         conn.execute("DELETE FROM translations WHERE mealie_slug = %s", (slug,))
+    # Out of its book and its cookbooks too, as the app's delete does: nothing
+    # would ever notice the row otherwise, and cookbooks would keep counting it.
+    if rid:
+        books.remove_recipe(rid)
     # If the deleted recipe was on the panel, fall back to whatever is left
     # rather than leaving a selection pointing at nothing.
     if db.get_state("selected_slug") == slug:

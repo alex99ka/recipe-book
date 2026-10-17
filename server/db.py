@@ -1,14 +1,8 @@
-"""Supabase (hosted Postgres) storage — a Hebrew-translation cache, plus
-small device state. Mealie is the recipe source of truth (title, ingredients,
-steps, tags); this table only stores what Claude produced from it, so a
-recipe never gets re-translated unless its content actually changed.
-
-Connects directly over the Postgres wire protocol using psycopg — see
-mealie_client.py's docstring and the architecture write-up for why this
-server talks to Mealie's REST API but to Supabase's Postgres protocol
-directly (Mealie's API is the product's UI/import surface; Supabase here is
-just a database, with no public consumers of its own).
-"""
+"""Postgres on the Pi (recipe-db): the Hebrew translations, prices, ratings
+and small device state. Mealie is the recipe source of truth (title,
+ingredients, steps, tags); this keeps only what Claude produced from it, so a
+recipe is never translated again unless its content changes. The app's books,
+friends and comments are in books.py, pushes in push.py."""
 import json
 import os
 from contextlib import contextmanager
@@ -29,7 +23,7 @@ CREATE TABLE IF NOT EXISTS translations (
     steps_he TEXT NOT NULL,         -- one step per line
     servings TEXT,
     time_minutes TEXT,
-    source_updated_at TEXT,         -- Mealie's updatedAt as of this translation, to detect staleness
+    source_updated_at TEXT,         -- fingerprint of the translated content (app._ensure_translated); older rows: Mealie's updatedAt
     translated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -90,6 +84,12 @@ def upsert_translation(
             "  translated_at=now()",
             (slug, title_he, ingredients_he, steps_he, servings, time_minutes, source_updated_at),
         )
+
+
+def restamp_translation(slug, stamp):
+    with get_conn() as conn:
+        conn.execute("UPDATE translations SET source_updated_at = %s WHERE mealie_slug = %s",
+                     (stamp, slug))
 
 
 def list_translations():
@@ -157,14 +157,7 @@ def get_state(key, default=None):
 
 
 def get_states(keys: list[str]) -> dict:
-    """Several state values in one round trip.
-
-    The database lives in ap-northeast-1 while this server runs in Israel, so a
-    round trip costs ~880ms. The device's request path touched state five times,
-    which alone accounted for over four seconds of its fifteen-second timeout
-    budget and kept the panel awake burning battery. Batching matters far more
-    here than it would against a local database.
-    """
+    """Several state values in one round trip."""
     with get_conn() as conn:
         rows = conn.execute(
             "SELECT key, value FROM state WHERE key = ANY(%s)", (keys,)

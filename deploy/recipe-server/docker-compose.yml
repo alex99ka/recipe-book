@@ -15,9 +15,10 @@ services:
     env_file:
       - .env
     environment:
-      # The app's API checks Google sign-ins and reads households from the to-do
-      # app's Firebase project with this key (roles: datastore.viewer,
-      # firebaseauth.viewer). Kept beside this file, never in git or the image.
+      # The app's API checks Google sign-ins, reads households and mirrors friends
+      # in the to-do app's Firebase project, and sends pushes, with this key
+      # (roles: datastore.user, firebaseauth.viewer, firebasecloudmessaging.admin).
+      # Kept beside this file, never in git or the image.
       GOOGLE_APPLICATION_CREDENTIALS: /app/service-account.json
     volumes:
       - ./service-account.json:/app/service-account.json:ro
