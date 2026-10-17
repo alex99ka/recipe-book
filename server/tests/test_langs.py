@@ -106,3 +106,12 @@ def test_a_list_does_not_ask_twice_while_titles_are_on_the_way(client, mealie_fa
     assert wait_for(lambda: db.get_lang("soup", "ru") is not None)
     assert calls == [1]
     assert not api._titling
+
+
+def test_the_web_app_may_send_its_language(client):
+    """The site's browser asks first; without X-Lang allowed every call fails as offline."""
+    r = client.options("/api/v1/recipes", headers={
+        "Origin": "https://alex-recipe-book.web.app", "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Headers": "authorization,x-book,x-lang"})
+    assert r.status_code == 200
+    assert "x-lang" in r.headers["access-control-allow-headers"].lower()

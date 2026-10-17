@@ -1846,7 +1846,7 @@ def register(app):
         allow_origins=CORS_ORIGINS,
         allow_origin_regex=CORS_ORIGIN_REGEX,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-        allow_headers=["Authorization", "Content-Type", "X-Book"],
+        allow_headers=["Authorization", "Content-Type", "X-Book", "X-Lang"],
         max_age=3600,
     )
 
