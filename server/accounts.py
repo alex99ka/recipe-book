@@ -81,7 +81,9 @@ def verify_token(token: str) -> User:
             return hit[1]
     from firebase_admin import auth
     try:
-        claims = auth.verify_id_token(token, app=_firebase(), check_revoked=True)
+        # A tablet whose clock runs a little off still gets in (60 s is the SDK's maximum).
+        claims = auth.verify_id_token(token, app=_firebase(), check_revoked=True,
+                                      clock_skew_seconds=60)
     except Exception as e:  # expired, revoked, malformed, wrong project...
         raise AuthError(str(e)) from e
     user = User(uid=claims["uid"], email=claims.get("email", ""),
