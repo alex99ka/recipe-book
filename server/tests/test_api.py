@@ -609,6 +609,25 @@ def test_calendars_are_managed_by_the_panels_book_only(client, monkeypatch):
     assert client.get("/api/v1/calendars", headers=h).json() == []
 
 
+def test_only_the_panels_book_puts_a_recipe_on_it(client, mealie_fake, monkeypatch):
+    import app as web
+    shown = []
+    monkeypatch.setattr(web, "_select", shown.append)
+    r = own(mealie_fake, "Pho")
+    db.set_state("orphan_book", HOME_KEY)
+    assert client.post(f"/api/v1/recipes/{r['id']}/show", headers=auth("tok-alex")).status_code == 204
+    assert shown == [r["slug"]] and db.get_state("recipe_scale") == "1"
+    client.post(f"/api/v1/recipes/{r['id']}/show", json={"scale": 2}, headers=auth("tok-alex"))
+    assert db.get_state("recipe_scale") == "2"
+    shown.clear()
+
+    theirs = own(mealie_fake, "Theirs", key=FRIENDS_KEY)
+    res = client.post(f"/api/v1/recipes/{theirs['id']}/show", headers=auth("tok-friend"))
+    assert res.status_code == 409 and res.json()["error"] == "no_panel"
+    assert client.post(f"/api/v1/recipes/{theirs['id']}/show", headers=auth("tok-alex")).status_code == 404
+    assert shown == []
+
+
 def test_panel_links_to_a_household_with_the_code_it_shows(client, monkeypatch):
     import api
     monkeypatch.setattr(api, "pair_png", lambda: b"PAIR:" + api.pair_code().encode())

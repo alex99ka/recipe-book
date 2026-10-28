@@ -1689,6 +1689,23 @@ def unlink_panel(ctx: Ctx = Depends(current)):
     return Response(status_code=204)
 
 
+class ShowBody(BaseModel):
+    scale: int = 1
+
+
+@router.post("/recipes/{recipe_id}/show", status_code=204)
+def show_on_panel(recipe_id: str, body: ShowBody = ShowBody(), ctx: Ctx = Depends(current)):
+    """Puts a recipe on the panel; the next button press shows it. Only the
+    book the panel is linked to may, so nobody else can draw on it."""
+    row = _owned(ctx, recipe_id)
+    if ctx.book["key"] != panel_owner():
+        raise ApiError(409, "no_panel", "אין מסך שמחובר לספר הזה. מחברים אותו בהגדרות ← המסך.")
+    # Before _select, so its warm-up renders at this scale (as the LAN picker does).
+    db.set_states({"recipe_scale": max(1, min(50, body.scale))})
+    _web()._select(_get(row)["slug"])
+    return Response(status_code=204)
+
+
 def _feeds(ctx: Ctx) -> list[dict]:
     _panel_book(ctx)
     return _web()._calendars()
