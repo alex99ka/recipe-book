@@ -48,7 +48,8 @@ def list_all_recipes(search: str = "") -> list[dict]:
     two-step job with a piece of jargon in the middle. Choosing a recipe in the
     UI replaces that entirely, so the gallery lists everything.
     """
-    params = {"perPage": 200, "orderBy": "createdAt", "orderDirection": "desc"}
+    # -1 = all: a cap of 200 hid the oldest recipes (the scanned cookbooks) once there were more.
+    params = {"perPage": -1, "orderBy": "createdAt", "orderDirection": "desc"}
     if search:
         params["search"] = search
     resp = _session.get(f"{MEALIE_URL}/api/recipes", params=params, timeout=15)
@@ -196,7 +197,7 @@ def rename_recipe(slug: str, name: str) -> str:
 
 def _list_organizer(kind: str) -> list[dict]:
     resp = _session.get(f"{MEALIE_URL}/api/organizers/{kind}",
-                        params={"perPage": 200}, timeout=15)
+                        params={"perPage": -1}, timeout=15)
     resp.raise_for_status()
     body = resp.json()
     return body["items"] if isinstance(body, dict) else body
