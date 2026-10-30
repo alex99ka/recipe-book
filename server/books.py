@@ -119,6 +119,9 @@ ALTER TABLE inbox ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '';
 ALTER TABLE app_users ADD COLUMN IF NOT EXISTS households JSONB;
 -- Who a copy was sent to, for naming the conversation on the original.
 ALTER TABLE book_recipes ADD COLUMN IF NOT EXISTS sent_to TEXT;
+-- "Want to make this week": set by a button or by the shopping list, cleared
+-- by "made it" or by showing it on the panel; older than a week counts as unset.
+ALTER TABLE book_recipes ADD COLUMN IF NOT EXISTS planned_at TIMESTAMPTZ;
 
 -- Comments on a recipe, seen by everyone in its book. On a copy a friend
 -- sent, they are also the conversation with the sender, who sees them on
@@ -311,6 +314,12 @@ def owned_ids() -> set[str]:
     with db.get_conn() as conn:
         return {r["recipe_id"] for r in
                 conn.execute("SELECT recipe_id FROM book_recipes").fetchall()}
+
+
+def set_planned(recipe_id: str, on: bool):
+    with db.get_conn() as conn:
+        conn.execute("UPDATE book_recipes SET planned_at = CASE WHEN %s THEN now() END "
+                     "WHERE recipe_id = %s", (on, recipe_id))
 
 
 def set_slug(recipe_id: str, slug: str):

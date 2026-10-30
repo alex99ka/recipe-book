@@ -293,6 +293,33 @@ def test_shopping_list_link(client, mealie_fake):
     assert "4 tomatoes" in unquote(out["url"])
 
 
+
+def test_want_to_make_this_week(client, mealie_fake, monkeypatch):
+    import app as web
+    monkeypatch.setattr(web, "_select", lambda slug: None)
+    r = own(mealie_fake, "Salad", ingredients=["2 tomatoes"])
+    h = auth("tok-alex")
+    planned = lambda: client.get(f"/api/v1/recipes/{r['id']}", headers=h).json()["plannedAt"]
+    assert planned() is None
+    assert client.put(f"/api/v1/recipes/{r['id']}/plan", headers=h).status_code == 204
+    assert planned() and client.get("/api/v1/recipes", headers=h).json()[0]["plannedAt"]
+    # someone else's book can't mark it
+    assert client.put(f"/api/v1/recipes/{r['id']}/plan", headers=auth("tok-friend")).status_code == 404
+    # "made it" clears it; so does showing it on the panel
+    assert client.delete(f"/api/v1/recipes/{r['id']}/plan", headers=h).status_code == 204
+    assert planned() is None
+    client.post(f"/api/v1/recipes/{r['id']}/shopping-list", json={"lines": ["2 tomatoes"]}, headers=h)
+    assert planned(), "shopping for it marks it"
+    db.set_state("orphan_book", HOME_KEY)
+    assert client.post(f"/api/v1/recipes/{r['id']}/show", headers=h).status_code == 204
+    assert planned() is None
+    # a week later it has lapsed
+    client.put(f"/api/v1/recipes/{r['id']}/plan", headers=h)
+    with db.get_conn() as conn:
+        conn.execute("UPDATE book_recipes SET planned_at = now() - interval '8 days'")
+    assert planned() is None
+
+
 # ---------- the public edge ----------
 
 def test_funnel_requests_only_reach_the_api(client):

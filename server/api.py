@@ -312,6 +312,16 @@ def _fresh(tr: Optional[dict], lt: Optional[dict]) -> Optional[dict]:
     return lt if tr and lt and lt["he_hash"] == _he_hash(tr) else None
 
 
+PLAN_DAYS = 7
+
+
+def _planned(row: dict) -> Optional[str]:
+    """When the recipe was marked "want to make", while that is under a week old."""
+    from datetime import datetime, timedelta, timezone
+    at = row.get("planned_at")
+    return at.isoformat() if at and at > datetime.now(timezone.utc) - timedelta(days=PLAN_DAYS) else None
+
+
 def _summary(r: dict, tr: Optional[dict], rating, row: dict, lt: Optional[dict] = None,
              lang: str = "he") -> dict:
     source_book, tags = _plain_tags(r)
@@ -328,6 +338,7 @@ def _summary(r: dict, tr: Optional[dict], rating, row: dict, lt: Optional[dict] 
         "translated": lt is not None if lang != "he" else tr is not None,
         "addedBy": row.get("added_by_uid") or None,
         "createdAt": r.get("createdAt"),
+        "plannedAt": _planned(row),
     }
 
 
@@ -1097,7 +1108,24 @@ def shopping_list(recipe_id: str, body: ShoppingRequest, ctx: Ctx = Depends(curr
         raise ApiError(422, "nothing_to_buy", "לא נמצאו במתכון מצרכים לקנייה.")
     payload = json.dumps({"recipe": d["title"], "items": [i.model_dump() for i in items]},
                          ensure_ascii=False)
+    books.set_planned(recipe_id, True)          # shopping for it = want to make it
     return {"url": f"{todo}/import#{quote(payload, safe='')}"}
+
+
+@router.put("/recipes/{recipe_id}/plan", status_code=204)
+def plan_recipe(recipe_id: str, ctx: Ctx = Depends(current)):
+    """Want to make it this week: on the home screen's top for 7 days."""
+    _owned(ctx, recipe_id)
+    books.set_planned(recipe_id, True)
+    return Response(status_code=204)
+
+
+@router.delete("/recipes/{recipe_id}/plan", status_code=204)
+def unplan_recipe(recipe_id: str, ctx: Ctx = Depends(current)):
+    """Made it (or changed our mind)."""
+    _owned(ctx, recipe_id)
+    books.set_planned(recipe_id, False)
+    return Response(status_code=204)
 
 
 # ---------- routes: the book's own cookbooks ----------
@@ -1757,6 +1785,7 @@ def show_on_panel(recipe_id: str, body: ShowBody = ShowBody(), ctx: Ctx = Depend
     # Before _select, so its warm-up renders at this scale (as the LAN picker does).
     db.set_states({"recipe_scale": max(1, min(50, body.scale))})
     _web()._select(_get(row)["slug"])
+    books.set_planned(recipe_id, False)          # on the panel = being made now
     return Response(status_code=204)
 
 
