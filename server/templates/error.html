@@ -31,13 +31,21 @@
   }
   .fix b { font-weight: 700; }
   footer { margin-top: 22px; font-size: 15px; opacity: .6; }
+  /* The pairing screen: the text beside a QR code that opens the app. */
+  body.pair { flex-direction: row; gap: 40px; }
+  .pair .text { display: flex; flex-direction: column; align-items: center; }
+  .pair h1 { font-size: 64px; letter-spacing: 6px; direction: ltr; }
+  .qr svg { display: block; shape-rendering: crispEdges; }
 </style>
 </head>
-<body>
-  <div class="mark">!</div>
+<body{% if qr %} class="pair"{% endif %}>
+  <div class="text">
+  {% if not qr %}<div class="mark">!</div>{% endif %}
   <h1>{{ title }}</h1>
   <div class="detail">{{ detail }}</div>
   {% if fix %}<div class="fix">{{ fix }}</div>{% endif %}
   <footer>{{ footer }}</footer>
+  </div>
+  {% if qr %}<div class="qr">{{ qr|safe }}</div>{% endif %}
 </body>
 </html>

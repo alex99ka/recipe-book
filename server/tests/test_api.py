@@ -582,7 +582,7 @@ def test_calendars_are_managed_by_the_panels_book_only(client, monkeypatch):
     db.set_state("orphan_book", HOME_KEY)
     h = auth("tok-alex")
     assert client.get("/api/v1/me", headers=h).json()["panel"] is True
-    assert client.get("/api/v1/panel", headers=h).json() == {"state": "mine"}
+    assert client.get("/api/v1/panel", headers=h).json()["state"] == "mine"
     assert client.get("/api/v1/me", headers=auth("tok-friend")).json()["panel"] is False
 
     r = client.post("/api/v1/calendars", json={"url": "webcal://cal.example/secret.ics", "name": " בית "},
@@ -660,6 +660,63 @@ def test_panel_links_to_a_household_with_the_code_it_shows(client, monkeypatch):
     assert client.get("/api/v1/panel", headers=h).json() == {"state": "taken"}
     assert client.post("/api/v1/panel/link", json={"code": code}, headers=h).status_code == 409
     assert client.get("/api/v1/calendars", headers=h).status_code == 404
+
+
+
+def test_panel_controls_battery_style_and_idle(client, monkeypatch):
+    import app as web
+    styled = []
+    monkeypatch.setattr(web, "_apply_style", lambda font, scale: styled.append((font, scale)))
+    monkeypatch.setattr(web, "_idle_png", lambda *a: None)
+    db.set_state("orphan_book", HOME_KEY)
+    db.set_states({"last_battery_mv": 3950, "last_seen_at": "2026-10-30T08:00:00+00:00"})
+    h = auth("tok-alex")
+    p = client.get("/api/v1/panel", headers=h).json()
+    assert p["battery"]["pct"] == 75 and p["last_seen_at"].startswith("2026-10-30")
+    assert p["font"] in [f["key"] for f in p["fonts"]] and p["idle_queued"] is False
+    assert client.patch("/api/v1/panel", json={"scale": "115"}, headers=h).status_code == 200
+    assert styled == [("", "115")]
+    assert client.patch("/api/v1/panel", json={"font": "comic"}, headers=h).status_code == 422
+    assert client.post("/api/v1/panel/idle", headers=h).status_code == 204
+    assert client.get("/api/v1/panel", headers=h).json()["idle_queued"] is True
+    # another book sees neither the battery nor the controls
+    fh = auth("tok-friend")
+    assert client.get("/api/v1/panel", headers=fh).json() == {"state": "taken"}
+    assert client.patch("/api/v1/panel", json={"scale": "90"}, headers=fh).status_code == 404
+    assert client.post("/api/v1/panel/idle", headers=fh).status_code == 404
+
+
+def test_a_long_press_puts_the_panel_in_pairing_mode_until_linked(client, monkeypatch):
+    import api
+    monkeypatch.setattr(api, "pair_png", lambda: b"PAIR:" + api.pair_code().encode())
+    books.ensure_book(HOME_KEY, "household", "הבית")
+    db.set_state("orphan_book", HOME_KEY)
+    h = auth("tok-alex")
+    assert client.get("/api/v1/panel", headers=h).json()["state"] == "mine"
+    assert client.get("/device/wake?v=2&cause=pair").text == "load.png"
+    assert client.get("/api/v1/panel", headers=h).json() == {"state": "free"}
+    code = client.get("/device/load.png").content.decode().split(":")[1]
+    # every key and the timer keep it on the code; a timer wake redraws only a stale one
+    assert client.get("/device/wake?cause=next").text == "load.png"
+    assert client.get("/device/next.png").content == f"PAIR:{code}".encode()
+    assert client.get("/device/wake?cause=timer").text == "none"
+    with db.get_conn() as conn:
+        conn.execute("UPDATE state SET value = '2000-01-01T00:00:00+00:00' WHERE key = 'panel_pair_until'")
+    assert client.get("/device/wake?cause=timer").text == "load.png"
+    code = client.get("/device/load.png").content.decode().split(":")[1]
+    # the same household links it back, and keeps its calendars
+    assert client.post("/api/v1/panel/link", json={"code": code}, headers=h).json() == {"state": "mine"}
+    assert client.get("/api/v1/calendars", headers=h).status_code == 200
+
+
+def test_the_pairing_screen_carries_a_qr_to_the_app(monkeypatch):
+    import api
+    import app as web
+    seen = {}
+    monkeypatch.setattr(web.render, "render_error_png", lambda *a, **kw: seen.update(kw) or b"png")
+    api._pair_png_cache.clear()
+    assert api.pair_png() == b"png"
+    assert seen["qr"].startswith("<svg") and len(api.pair_code()) == 6
 
 
 # ---------- comments and the conversation with a friend ----------

@@ -769,6 +769,11 @@ async def add_recipe(
         status_code=303)
 
 
+def _queue_idle():
+    db.set_states({"force_idle": "1"})
+    threading.Thread(target=_idle_png, daemon=True).start()  # pre-render it
+
+
 @app.post("/settings/idle")
 def show_idle():
     """Put the idle screen up on the next button press.
@@ -777,8 +782,7 @@ def show_idle():
     the request rather than applying it immediately, the same way choosing a
     recipe does.
     """
-    db.set_states({"force_idle": "1"})
-    threading.Thread(target=_idle_png, daemon=True).start()  # pre-render it
+    _queue_idle()
     return RedirectResponse(
         f"/settings?msg={quote('מסך המנוחה יוצג בלחיצה הבאה על הכפתור')}", status_code=303)
 
@@ -885,6 +889,13 @@ def set_style(font: str = Form(""), scale: str = Form("")):
     when pages are rendered, so choosing a recipe and bumping the size both take
     effect on the next button press rather than fighting each other.
     """
+    _apply_style(font, scale)
+    return RedirectResponse(f"/settings?msg={quote('התצוגה עודכנה — לחצי על הכפתור במסך')}",
+                            status_code=303)
+
+
+def _apply_style(font: str = "", scale: str = ""):
+    """Shared by the settings page and the app's PATCH /panel."""
     updates = {}
     if font and font in fonts.FONTS:
         updates["font_family"] = font
@@ -907,8 +918,6 @@ def set_style(font: str = Form(""), scale: str = Form("")):
             t = threading.Thread(target=_warm, args=(slug,), daemon=True)
             t.start()
             t.join(timeout=25)
-    return RedirectResponse(f"/settings?msg={quote('התצוגה עודכנה — לחצי על הכפתור במסך')}",
-                            status_code=303)
 
 
 def _shown_ingredients(r: dict, tr) -> list[str]:

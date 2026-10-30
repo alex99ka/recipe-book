@@ -134,6 +134,7 @@ wifi:
       #   timer wake  -> the idle screen, but only if the server agrees
       #   KEY2 / KEY3 -> previous / next page
       #   KEY1        -> load the recipe chosen in the app, from page 1
+      #   KEY1 held   -> pairing mode (see wake_cause below)
       #   anything else (power-on, brownout, the reboot after an OTA) -> nothing
       #
       # That last case has to be told apart from KEY1, and used not to be: any
@@ -142,8 +143,7 @@ wifi:
       # Checking the wakeup cause itself rather than only the ext1 mask fixes
       # it — a reset asks for "reset", and e-ink holds its picture without
       # power, so the server can simply say there is nothing to redraw.
-      - http_request.get:
-          url: !lambda |-
+      - lambda: |-
             esp_sleep_wakeup_cause_t wake = esp_sleep_get_wakeup_cause();
             std::string cause = "reset";
             if (wake == ESP_SLEEP_WAKEUP_TIMER) {
@@ -159,13 +159,28 @@ wifi:
               ESP_LOGI("wake", "ext1 mask=0x%llx", (unsigned long long) mask);
             }
             ESP_LOGI("wake", "cause=%s (wakeup_cause=%d)", cause.c_str(), (int) wake);
+            id(wake_cause) = cause;
+      # KEY1 still down once WiFi is up (~1s after the press) and for 7s more (~8s held) is
+      # a long press: the server unlinks the panel and it shows a pairing code
+      # and QR until a household links it again.
+      - if:
+          condition:
+            lambda: 'return id(wake_cause) == "load" && digitalRead(2) == LOW;'
+          then:
+            - wait_until:
+                condition:
+                  lambda: 'return digitalRead(2) == HIGH;'
+                timeout: 7s
+            - lambda: 'if (digitalRead(2) == LOW) id(wake_cause) = "pair";'
+      - http_request.get:
+          url: !lambda |-
             // v=2 says this build understands the "stay" reply. A server that
             // answered "stay" to v=1 firmware would send it after an image
             // called /device/stay, which 404s and draws a failure screen — and
             // v=1 firmware is exactly what is running when you are trying to
             // replace it. Bump this whenever the reply vocabulary grows.
             return std::string("http://${server_host}:${server_port}/device/wake?v=2&cause=")
-                   + cause + "&battery_mv="
+                   + id(wake_cause) + "&battery_mv="
                    + std::to_string(int(id(battery_voltage).state * 1000));
           capture_response: true
           on_response:
@@ -243,6 +258,11 @@ globals:
     type: std::string
     restore_value: false
     initial_value: '""'
+  # What woke us (timer/prev/next/load/pair/reset), decided before the request.
+  - id: wake_cause
+    type: std::string
+    restore_value: false
+    initial_value: '"reset"'
 
 captive_portal:
 
@@ -420,6 +440,20 @@ binary_sensor:
         - online_image.set_url:
             id: recipe_image
             url: "http://${server_host}:${server_port}/device/load.png"
+    # Held 8s while awake: pairing mode, as a long press from sleep is above.
+    on_multi_click:
+      - timing:
+          - ON for at least 8s
+        then:
+          - logger.log: "KEY1 held — pairing mode"
+          - script.execute: sleep_soon
+          - http_request.get:
+              url: "http://${server_host}:${server_port}/device/wake?v=2&cause=pair"
+              on_response:
+                then:
+                  - online_image.set_url:
+                      id: recipe_image
+                      url: "http://${server_host}:${server_port}/device/load.png"
 
   - platform: gpio
     id: key2

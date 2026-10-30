@@ -119,7 +119,7 @@ def render_idle_png(weather: dict, events: list, battery=None,
 
 
 def render_error_png(title: str, detail: str, fix: str = "",
-                     footer: str = "", style: dict | None = None) -> bytes:
+                     footer: str = "", style: dict | None = None, qr: str = "") -> bytes:
     """A screen that says what went wrong.
 
     Until now every failure left the panel showing whatever it had last drawn,
@@ -130,7 +130,7 @@ def render_error_png(title: str, detail: str, fix: str = "",
     """
     st = _style(style)
     html = _env.get_template("error.html").render(
-        title=title, detail=detail, fix=fix,
+        title=title, detail=detail, fix=fix, qr=qr,
         footer=footer or "ספר המתכונים",
         font_regular=st["font"]["regular"],
         font_bold=st["font"]["bold"],

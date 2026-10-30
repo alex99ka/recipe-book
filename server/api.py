@@ -1598,7 +1598,7 @@ def discard(item_id: int, ctx: Ctx = Depends(current)):
 # feed URLs are private addresses.
 
 MAX_CALENDARS = 10
-PAIR_MINUTES = 15
+PAIR_MINUTES = 30
 
 
 def panel_owner() -> str:
@@ -1624,12 +1624,27 @@ def pair_code() -> str:
     return code
 
 
-def _code_ok(given: str) -> bool:
+def _live_code() -> str:
+    """The code on show, or "" when there is none or it has expired."""
     from datetime import datetime, timezone
-    import hmac
     code, until = db.get_state("panel_pair_code"), db.get_state("panel_pair_until")
-    return bool(code and until and datetime.fromisoformat(until) > datetime.now(timezone.utc)
-                and hmac.compare_digest(code, "".join(given.split())))
+    live = code and until and datetime.fromisoformat(until) > datetime.now(timezone.utc)
+    return code if live else ""
+
+
+def _code_ok(given: str) -> bool:
+    import hmac
+    code = _live_code()
+    return bool(code and hmac.compare_digest(code, "".join(given.split())))
+
+
+def start_pairing():
+    """A long press on the panel's KEY1: it leaves its household and shows a
+    fresh code until someone links it again, from this book or another."""
+    owner = panel_owner()
+    if owner:
+        db.set_states({"panel_book": "", "panel_prev_book": owner})
+    db.set_states({"panel_pair_code": "", "panel_pair_until": ""})
 
 
 _pair_png_cache: dict = {}
@@ -1640,10 +1655,13 @@ def pair_png() -> Optional[bytes]:
     if code not in _pair_png_cache:
         web = _web()
         try:
+            import segno
+            qr = segno.make(f"{APP_URL}/panel/{code}", error="m").svg_inline(scale=6, border=2)
             png = web.render.render_error_png(
-                f"{code[:3]} {code[3:]}", "הקוד לחיבור המסך לספר המתכונים",
-                f"באפליקציה: הגדרות ← המסך ← חיבור מסך. הקוד תקף {PAIR_MINUTES} דקות, "
-                "ולחיצה על הכפתור אחרי זה מציגה קוד חדש.", style=web._style())
+                f"{code[:3]} {code[3:]}", "סרקו את הקוד, או הקלידו את המספר באפליקציה: "
+                "הגדרות ← המסך ← חיבור מסך.",
+                f"הקוד תקף {PAIR_MINUTES} דקות, ולחיצה על כפתור אחרי זה מציגה קוד חדש.",
+                style=web._style(), qr=qr)
         except Exception:
             return None
         _pair_png_cache.clear()
@@ -1662,8 +1680,44 @@ class PairBody(BaseModel):
 
 @router.get("/panel")
 def panel(ctx: Ctx = Depends(current)):
+    """Who the panel is linked to; for its own book also the battery, the
+    display style and whether the idle screen is queued (the web settings page's
+    controls)."""
+    import fonts
     owner = panel_owner()
-    return {"state": "mine" if owner == ctx.book["key"] else "taken" if owner else "free"}
+    if owner != ctx.book["key"]:
+        return {"state": "taken" if owner else "free"}
+    web = _web()
+    style = web._style()
+    return {"state": "mine", "battery": web._battery_view(),
+            "last_seen_at": db.get_state("last_seen_at"),
+            "idle_queued": db.get_state("force_idle") == "1",
+            "font": style["font"], "scale": style["scale"],
+            "fonts": [{"key": k, "label": v[0]} for k, v in fonts.FONTS.items()],
+            "scales": [{"key": k, "label": v} for k, v in fonts.SCALES.items()]}
+
+
+class StyleBody(BaseModel):
+    font: str = ""
+    scale: str = ""
+
+
+@router.patch("/panel")
+def set_panel_style(body: StyleBody, ctx: Ctx = Depends(current)):
+    import fonts
+    _panel_book(ctx)
+    if (body.font and body.font not in fonts.FONTS) or (body.scale and body.scale not in fonts.SCALES):
+        raise ApiError(422, "bad_style", "אין גופן או גודל כזה.")
+    _web()._apply_style(body.font, body.scale)
+    return panel(ctx)
+
+
+@router.post("/panel/idle", status_code=204)
+def queue_idle(ctx: Ctx = Depends(current)):
+    """The idle screen on the panel's next wake (it sleeps; nothing can be pushed)."""
+    _panel_book(ctx)
+    _web()._queue_idle()
+    return Response(status_code=204)
 
 
 @router.post("/panel/link")
@@ -1848,10 +1902,16 @@ def register(app):
         # anything else, on whichever screen it asks for.
         path = request.url.path
         # Registered after funnel_guard, so it runs first: never answer proxied calls.
-        if (path.startswith("/device/") and not any(h in request.headers for h in FUNNEL_HEADERS)
-                and not await run_in_threadpool(panel_owner)):
+        if not path.startswith("/device/") or any(h in request.headers for h in FUNNEL_HEADERS):
+            return await call_next(request)
+        cause = request.query_params.get("cause")
+        if path == "/device/wake" and cause == "pair":
+            await run_in_threadpool(start_pairing)
+        if not await run_in_threadpool(panel_owner):
             if path == "/device/wake":
-                return PlainTextResponse("load.png")
+                # A timer wake redraws only once the code on show has expired.
+                live = cause == "timer" and await run_in_threadpool(_live_code)
+                return PlainTextResponse("none" if live else "load.png")
             if path.endswith(".png"):
                 png = await run_in_threadpool(pair_png)
                 if png:
