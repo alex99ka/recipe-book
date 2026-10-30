@@ -17,6 +17,7 @@ import base64
 import binascii
 import hashlib
 import io
+import ipaddress
 import json
 import os
 import re
@@ -493,7 +494,7 @@ def me(ctx: Ctx = Depends(current)):
         "createsPerMonth": None if ctx.admin else MAX_CREATES_PER_MONTH,
         "inbox": len(books.inbox_for(ctx.user.uid)),
         # This book owns the TRMNL panel, so its calendars can be managed here.
-        "panel": ctx.book["key"] == panel_owner(),
+        "panel": book_panel(ctx.book["key"]) is not None,
         # Gets the Flutter app's prereleases first (patient zero).
         "early": (ctx.user.email or "").lower() in _env_list("APP_EARLY_USERS"),
     }
@@ -1620,23 +1621,46 @@ def discard(item_id: int, ctx: Ctx = Depends(current)):
     return Response(status_code=204)
 
 
-# ---------- routes: the panel's calendars ----------
-# The idle screen's calendar feeds. The panel's state is still global (spec
-# section 7), so only the book that owns the panel may see or change them: the
-# feed URLs are private addresses.
+# ---------- routes: the panels and their calendars ----------
+# One server, a few panels (one per household). A panel says which it is with
+# ?panel=<id> (the first one sends none: id ""), and its state lives under that
+# id (db.panel, db.PANEL_KEYS). Only the book a panel is linked to may see or
+# change it: the calendar feed URLs are private addresses.
 
 MAX_CALENDARS = 10
 PAIR_MINUTES = 30
+PANEL_ID = re.compile(r"[a-z0-9-]{1,32}")
 
 
 def panel_owner() -> str:
-    """The book the panel belongs to; "" while it waits to be linked. Before
-    linking existed the panel was the orphan book's, so unset means that."""
+    """The book the current panel belongs to; "" while it waits to be linked.
+    Before linking existed the first panel was the orphan book's, so unset
+    means that for it; any other panel starts unlinked."""
     owner = db.get_state("panel_book")
     if owner is None:
-        owner = db.get_state("orphan_book") or ""
+        owner = "" if db.panel.get() else db.get_state("orphan_book") or ""
         db.set_state("panel_book", owner)
     return owner
+
+
+def panels() -> list[str]:
+    """Every panel that has called in."""
+    return [""] + json.loads(db.get_state("panels") or "[]")
+
+
+def _register(panel_id: str):
+    known = panels()
+    if panel_id not in known:
+        db.set_state("panels", json.dumps(known[1:] + [panel_id]))
+
+
+def book_panel(book_key: str) -> Optional[str]:
+    """The panel linked to this book, if any."""
+    for p in panels():
+        with db.on_panel(p):
+            if panel_owner() == book_key:
+                return p
+    return None
 
 
 def pair_code() -> str:
@@ -1697,9 +1721,11 @@ def pair_png() -> Optional[bytes]:
     return _pair_png_cache[code]
 
 
-def _panel_book(ctx: Ctx):
-    if ctx.book["key"] != panel_owner():
+def _panel_book(ctx: Ctx) -> str:
+    p = book_panel(ctx.book["key"])
+    if p is None:
         raise ApiError(404, "not_found", "המסך לא מחובר לספר הזה.")
+    return p
 
 
 class PairBody(BaseModel):
@@ -1708,13 +1734,17 @@ class PairBody(BaseModel):
 
 @router.get("/panel")
 def panel(ctx: Ctx = Depends(current)):
-    """Who the panel is linked to; for its own book also the battery, the
-    display style and whether the idle screen is queued (the web settings page's
-    controls)."""
+    """Whether this book has a panel; if so also its battery, display style and
+    whether the idle screen is queued (the web settings page's controls)."""
+    p = book_panel(ctx.book["key"])
+    if p is None:
+        return {"state": "free"}
+    with db.on_panel(p):
+        return _panel_view()
+
+
+def _panel_view() -> dict:
     import fonts
-    owner = panel_owner()
-    if owner != ctx.book["key"]:
-        return {"state": "taken" if owner else "free"}
     web = _web()
     style = web._style()
     return {"state": "mine", "battery": web._battery_view(),
@@ -1733,41 +1763,52 @@ class StyleBody(BaseModel):
 @router.patch("/panel")
 def set_panel_style(body: StyleBody, ctx: Ctx = Depends(current)):
     import fonts
-    _panel_book(ctx)
+    p = _panel_book(ctx)
     if (body.font and body.font not in fonts.FONTS) or (body.scale and body.scale not in fonts.SCALES):
         raise ApiError(422, "bad_style", "אין גופן או גודל כזה.")
-    _web()._apply_style(body.font, body.scale)
-    return panel(ctx)
+    with db.on_panel(p):
+        _web()._apply_style(body.font, body.scale)
+        return _panel_view()
 
 
 @router.post("/panel/idle", status_code=204)
 def queue_idle(ctx: Ctx = Depends(current)):
     """The idle screen on the panel's next wake (it sleeps; nothing can be pushed)."""
-    _panel_book(ctx)
-    _web()._queue_idle()
+    with db.on_panel(_panel_book(ctx)):
+        _web()._queue_idle()
     return Response(status_code=204)
 
 
 @router.post("/panel/link")
 def link_panel(body: PairBody, ctx: Ctx = Depends(current)):
-    """Links the waiting panel to the current book, with the code it shows."""
+    """Links the panel showing this code to the current book. A household has
+    one panel: the one it had before goes back to waiting for a code."""
     _limit(ctx.user.uid, "invite")               # a 6-digit code: few guesses allowed
-    if panel_owner():
-        raise ApiError(409, "panel_taken", "המסך כבר מחובר לספר. קודם מנתקים אותו מהספר ההוא.")
-    if not _code_ok(body.code):
+    key = ctx.book["key"]
+
+    def waiting_with_code(p):
+        with db.on_panel(p):
+            return not panel_owner() and _code_ok(body.code)
+    target = next((p for p in panels() if waiting_with_code(p)), None)
+    if target is None:
         raise ApiError(422, "bad_code", "הקוד לא נכון או שפג תוקפו. לחצו על הכפתור במסך לקוד חדש.")
-    if db.get_state("panel_prev_book") != ctx.book["key"]:
-        # Another household's panel: its private calendar addresses and its
-        # chosen recipe don't come along.
-        db.set_states({"calendars": "[]", "selected_slug": "", "page_slug": "", "page_index": 0})
-    db.set_states({"panel_book": ctx.book["key"], "panel_pair_code": "", "panel_pair_until": ""})
+    old = book_panel(key)
+    if old is not None:
+        with db.on_panel(old):
+            db.set_states({"panel_book": "", "panel_prev_book": key})
+    with db.on_panel(target):
+        if db.get_state("panel_prev_book") != key:
+            # Another household's panel: its private calendar addresses and its
+            # chosen recipe don't come along.
+            db.set_states({"calendars": "[]", "selected_slug": "", "page_slug": "", "page_index": 0})
+        db.set_states({"panel_book": key, "panel_pair_code": "", "panel_pair_until": ""})
     return {"state": "mine"}
 
 
 @router.delete("/panel", status_code=204)
 def unlink_panel(ctx: Ctx = Depends(current)):
-    _panel_book(ctx)
-    db.set_states({"panel_book": "", "panel_prev_book": ctx.book["key"]})
+    with db.on_panel(_panel_book(ctx)):
+        db.set_states({"panel_book": "", "panel_prev_book": ctx.book["key"]})
     return Response(status_code=204)
 
 
@@ -1780,18 +1821,25 @@ def show_on_panel(recipe_id: str, body: ShowBody = ShowBody(), ctx: Ctx = Depend
     """Puts a recipe on the panel; the next button press shows it. Only the
     book the panel is linked to may, so nobody else can draw on it."""
     row = _owned(ctx, recipe_id)
-    if ctx.book["key"] != panel_owner():
+    p = book_panel(ctx.book["key"])
+    if p is None:
         raise ApiError(409, "no_panel", "אין מסך שמחובר לספר הזה. מחברים אותו בהגדרות ← המסך.")
-    # Before _select, so its warm-up renders at this scale (as the LAN picker does).
-    db.set_states({"recipe_scale": max(1, min(50, body.scale))})
-    _web()._select(_get(row)["slug"])
+    with db.on_panel(p):
+        # Before _select, so its warm-up renders at this scale (as the LAN picker does).
+        db.set_states({"recipe_scale": max(1, min(50, body.scale))})
+        _web()._select(_get(row)["slug"])
     books.set_planned(recipe_id, False)          # on the panel = being made now
     return Response(status_code=204)
 
 
 def _feeds(ctx: Ctx) -> list[dict]:
-    _panel_book(ctx)
-    return _web()._calendars()
+    with db.on_panel(_panel_book(ctx)):
+        return _web()._calendars()
+
+
+def _save_feeds(ctx: Ctx, cals: list[dict]):
+    with db.on_panel(_panel_book(ctx)):
+        _web()._save_calendars(cals)
 
 
 def _calendar_index(ctx: Ctx, index: int) -> list[dict]:
@@ -1846,7 +1894,7 @@ def add_calendar(body: CalendarBody, ctx: Ctx = Depends(current)):
     except Exception:
         raise ApiError(422, "bad_feed", "לא הצלחתי לקרוא יומן בכתובת הזו. צריך את כתובת ה-ICS.")
     name = " ".join(body.name.split())[:40] or ambient.calendar_name(url)
-    _web()._save_calendars(cals + [{"name": name, "url": url}])
+    _save_feeds(ctx, cals + [{"name": name, "url": url}])
     return {"name": name, "upcoming": upcoming}
 
 
@@ -1857,7 +1905,7 @@ def rename_calendar(index: int, body: CalendarBody, ctx: Ctx = Depends(current))
     if not name:
         raise ApiError(422, "bad_title", "צריך שם ליומן.")
     cals[index]["name"] = name
-    _web()._save_calendars(cals)
+    _save_feeds(ctx, cals)
     return {"index": index, "name": name}
 
 
@@ -1865,7 +1913,7 @@ def rename_calendar(index: int, body: CalendarBody, ctx: Ctx = Depends(current))
 def delete_calendar(index: int, ctx: Ctx = Depends(current)):
     cals = _calendar_index(ctx, index)
     cals.pop(index)
-    _web()._save_calendars(cals)
+    _save_feeds(ctx, cals)
     return Response(status_code=204)
 
 
@@ -1910,6 +1958,19 @@ def health():
 FUNNEL_HEADERS = ("tailscale-funnel-request", "x-forwarded-for", "x-forwarded-host")
 
 
+HOME_LAN = ipaddress.ip_network("192.168.0.0/16")
+
+
+def _outside_lan(request: Request) -> bool:
+    """Whether the caller is not on the home LAN (nor this machine). The test
+    client's "testclient" isn't an address and counts as inside."""
+    try:
+        ip = ipaddress.ip_address(request.client.host if request.client else "")
+    except ValueError:
+        return False
+    return not (ip in HOME_LAN or ip.is_loopback)
+
+
 def register(app):
     """Attach the API to the web app. Called once from app.py."""
 
@@ -1920,8 +1981,15 @@ def register(app):
         # panel's /device/* must still not be served to the internet. Anything
         # that arrived through a proxy is treated as from outside: on the LAN,
         # browsers and the panel talk to this server directly.
-        if not request.url.path.startswith(PREFIX + "/") and any(
+        path = request.url.path
+        if not path.startswith(PREFIX + "/") and any(
                 h in request.headers for h in FUNNEL_HEADERS):
+            return JSONResponse({"error": "not_found"}, status_code=404)
+        # A friend's panel comes in through a relay on Tailscale, which reaches
+        # this container from outside the home LAN. From there only another
+        # panel's own routes: never the LAN pages, nor the first panel's.
+        if (not path.startswith(PREFIX + "/") and _outside_lan(request)
+                and not (path.startswith("/device/") and request.query_params.get("panel"))):
             return JSONResponse({"error": "not_found"}, status_code=404)
         return await call_next(request)
 
@@ -1933,6 +2001,24 @@ def register(app):
         # Registered after funnel_guard, so it runs first: never answer proxied calls.
         if not path.startswith("/device/") or any(h in request.headers for h in FUNNEL_HEADERS):
             return await call_next(request)
+        panel_id = request.query_params.get("panel", "")
+        # Runs before funnel_guard, so its rule again: from outside the LAN
+        # (a relayed friend's panel) only a named panel, never the first one.
+        if (panel_id and not PANEL_ID.fullmatch(panel_id)) or (
+                not panel_id and _outside_lan(request)):
+            return PlainTextResponse("not found", status_code=404)
+        # Everything this request does (here and in the device routes, which
+        # run in a copy of this context) is for that panel's state.
+        token = db.panel.set(panel_id)
+        try:
+            if panel_id:
+                await run_in_threadpool(_register, panel_id)
+            return await _device(request, call_next)
+        finally:
+            db.panel.reset(token)
+
+    async def _device(request: Request, call_next):
+        path = request.url.path
         cause = request.query_params.get("cause")
         if path == "/device/wake" and cause == "pair":
             await run_in_threadpool(start_pairing)

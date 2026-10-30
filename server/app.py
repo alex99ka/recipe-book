@@ -11,6 +11,7 @@ Run with: uvicorn app:app --host 0.0.0.0 --port 8000
 import hashlib
 import json
 import os
+import contextvars
 import threading
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
@@ -228,6 +229,12 @@ def _recipe_scale() -> int:
         return 1
 
 
+def _thread(target, args=(), daemon=True) -> threading.Thread:
+    """A thread that renders for the same panel as the request that started it."""
+    return threading.Thread(target=contextvars.copy_context().run, args=(target, *args),
+                            daemon=daemon)
+
+
 def _get_device_pages(slug: str, low_battery: bool) -> list[bytes]:
     """All screens for a recipe, rendered once and cached.
 
@@ -288,8 +295,9 @@ def _error_png(kind: str) -> Optional[bytes]:
     image, so every fault looked identical from the kitchen. Showing the reason
     costs one render and saves an evening of guessing.
     """
-    if kind in _error_cache:
-        return _error_cache[kind]
+    key = (kind, db.panel.get())                 # drawn in that panel's font
+    if key in _error_cache:
+        return _error_cache[key]
     screens = {
         "no_recipes": (
             "אין מתכונים",
@@ -325,7 +333,7 @@ def _error_png(kind: str) -> Optional[bytes]:
         png = render.render_error_png(title, detail, fix, style=_style())
     except Exception:
         return None
-    _error_cache[kind] = png
+    _error_cache[key] = png
     return png
 
 
@@ -655,7 +663,7 @@ def _select(slug: str):
     # ~4-6s, and waiting closes the window where a button press finds an empty
     # cache and silently does nothing. A recipe that still needs translating
     # blows past the timeout and falls back to the "preparing" banner.
-    _t = threading.Thread(target=_warm, args=(slug,), daemon=True)
+    _t = _thread(_warm, args=(slug,), daemon=True)
     _t.start()
     _t.join(timeout=12)
 
@@ -771,7 +779,7 @@ async def add_recipe(
 
 def _queue_idle():
     db.set_states({"force_idle": "1"})
-    threading.Thread(target=_idle_png, daemon=True).start()  # pre-render it
+    _thread(_idle_png, daemon=True).start()  # pre-render it
 
 
 @app.post("/settings/idle")
@@ -814,7 +822,7 @@ def _calendars() -> list[dict]:
 def _save_calendars(items: list[dict]):
     db.set_state("calendars", json.dumps(
         [{"name": c["name"], "url": c["url"]} for c in items], ensure_ascii=False))
-    _idle_cache.update({"png": None, "at": None})   # the screensaver is now stale
+    _idle_cache.pop(db.panel.get(), None)   # the screensaver is now stale
 
 
 @app.get("/settings/calendars", response_class=HTMLResponse)
@@ -915,7 +923,7 @@ def _apply_style(font: str = "", scale: str = ""):
             # empty cache, got 204, and changed nothing — which reads exactly
             # like the setting being broken. The timeout is the escape hatch for
             # the rare case where the recipe still needs translating (~90s).
-            t = threading.Thread(target=_warm, args=(slug,), daemon=True)
+            t = _thread(_warm, args=(slug,), daemon=True)
             t.start()
             t.join(timeout=25)
 
@@ -948,7 +956,7 @@ def recipe_detail(request: Request, slug: str):
     # for the panel next. If its pages are not cached yet, start rendering them
     # now rather than when the button is pressed.
     if not _cached(slug, False):
-        threading.Thread(target=_warm, args=(slug,), daemon=True).start()
+        _thread(_warm, args=(slug,), daemon=True).start()
     if not r.get("image"):
         threading.Thread(target=_ensure_photo, args=(slug,), daemon=True).start()
 
@@ -1148,7 +1156,7 @@ def edit_save(slug: str, name: str = Form(""), owner: str = Form(""),
             _select(new_slug)
     else:
         _clear_cache(slug)
-        threading.Thread(target=_warm, args=(new_slug,), daemon=True).start()
+        _thread(_warm, args=(new_slug,), daemon=True).start()
     return RedirectResponse(f"/?msg={quote('המתכון עודכן')}", status_code=303)
 
 
@@ -1342,7 +1350,7 @@ def _serve_page(battery_mv: Optional[int], step: int, reset: bool) -> Response:
     # the two waits it is decides which screen — they differ by a factor of ten
     # and only one of them is a translation.
     if not _cached(slug, low_battery):
-        threading.Thread(target=_warm, args=(slug,), daemon=True).start()
+        _thread(_warm, args=(slug,), daemon=True).start()
         return _error_response("preparing" if _has_translation(slug) else "translating")
 
     pages = _get_device_pages(slug, low_battery)
@@ -1419,7 +1427,7 @@ IDLE_AFTER_MINUTES = int(os.environ.get("IDLE_AFTER_MINUTES", "90"))
 # Day columns on the idle screen. Four fits the available width comfortably;
 # more than that and a column gets too narrow for an event title.
 IDLE_CALENDAR_DAYS = int(os.environ.get("IDLE_CALENDAR_DAYS", "5"))
-_idle_cache: dict = {"png": None, "at": None}
+_idle_cache: dict = {}                  # per panel: {"png", "at"}
 # Survives a failed forecast request — see _idle_png.
 _last_weather: dict = {"data": None}
 
@@ -1432,9 +1440,9 @@ def _idle_png(battery_mv=None) -> Optional[bytes]:
     keeps a timer wake cheap.
     """
     now = datetime.now(timezone.utc)
-    if _idle_cache["png"] and _idle_cache["at"] and \
-            (now - _idle_cache["at"]).total_seconds() < 600:
-        return _idle_cache["png"]
+    cached = _idle_cache.get(db.panel.get())
+    if cached and (now - cached["at"]).total_seconds() < 600:
+        return cached["png"]
     # A momentary network blip must not cost the panel its weather for the next
     # ten minutes. The forecast is the slowest-changing thing on the screen, so
     # the last good one is a far better answer than an empty strip — which is
@@ -1452,7 +1460,7 @@ def _idle_png(battery_mv=None) -> Optional[bytes]:
         days=ambient.get_days(IDLE_CALENDAR_DAYS, calendars=cals),
         calendars=cals,
     )
-    _idle_cache.update({"png": png, "at": now})
+    _idle_cache[db.panel.get()] = {"png": png, "at": now}
     return png
 
 

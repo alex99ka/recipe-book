@@ -331,6 +331,26 @@ def test_funnel_requests_only_reach_the_api(client):
     assert client.get("/api/v1/health", headers=proxied).status_code == 200
 
 
+def test_from_outside_the_lan_only_another_panels_routes(client, monkeypatch):
+    import api
+    from types import SimpleNamespace
+    seen = {"host": "100.101.102.103"}
+    monkeypatch.setattr(api, "_outside_lan", lambda request: api.ipaddress.ip_address(
+        seen["host"]) not in api.HOME_LAN)
+    assert client.get("/settings").status_code == 404
+    assert client.get("/device/wake?cause=load").status_code == 404        # the home panel's
+    assert client.get("/device/wake?panel=friend&cause=load").status_code == 200
+    assert client.get("/api/v1/health").status_code == 200
+    seen["host"] = "192.168.1.57"
+    assert client.get("/device/wake?cause=timer").status_code == 200
+    # the real check on addresses
+    req = lambda host: SimpleNamespace(client=SimpleNamespace(host=host))
+    monkeypatch.undo()
+    assert api._outside_lan(req("172.22.0.1")) and api._outside_lan(req("100.64.0.9"))
+    assert not api._outside_lan(req("192.168.1.20")) and not api._outside_lan(req("127.0.0.1"))
+    assert not api._outside_lan(req("testclient"))
+
+
 def test_lan_requests_still_reach_device_routes(client):
     assert client.get("/device/battery?battery_mv=4000").status_code == 204
 
@@ -684,8 +704,9 @@ def test_panel_links_to_a_household_with_the_code_it_shows(client, monkeypatch):
     assert r.status_code == 200 and r.json() == {"state": "mine"}
     # another household's panel: the old private calendars don't come along
     assert client.get("/api/v1/calendars", headers=fh).json() == []
-    assert client.get("/api/v1/panel", headers=h).json() == {"state": "taken"}
-    assert client.post("/api/v1/panel/link", json={"code": code}, headers=h).status_code == 409
+    # the household without a panel now can pair one of its own; the used code is gone
+    assert client.get("/api/v1/panel", headers=h).json() == {"state": "free"}
+    assert client.post("/api/v1/panel/link", json={"code": code}, headers=h).status_code == 422
     assert client.get("/api/v1/calendars", headers=h).status_code == 404
 
 
@@ -708,7 +729,7 @@ def test_panel_controls_battery_style_and_idle(client, monkeypatch):
     assert client.get("/api/v1/panel", headers=h).json()["idle_queued"] is True
     # another book sees neither the battery nor the controls
     fh = auth("tok-friend")
-    assert client.get("/api/v1/panel", headers=fh).json() == {"state": "taken"}
+    assert client.get("/api/v1/panel", headers=fh).json() == {"state": "free"}
     assert client.patch("/api/v1/panel", json={"scale": "90"}, headers=fh).status_code == 404
     assert client.post("/api/v1/panel/idle", headers=fh).status_code == 404
 
@@ -734,6 +755,52 @@ def test_a_long_press_puts_the_panel_in_pairing_mode_until_linked(client, monkey
     # the same household links it back, and keeps its calendars
     assert client.post("/api/v1/panel/link", json={"code": code}, headers=h).json() == {"state": "mine"}
     assert client.get("/api/v1/calendars", headers=h).status_code == 200
+
+
+def test_each_household_has_its_own_panel_on_one_server(client, mealie_fake, monkeypatch):
+    import api
+    import app as web
+    monkeypatch.setattr(api, "pair_png", lambda: b"PAIR:" + api.pair_code().encode())
+    monkeypatch.setattr(web, "_select", lambda slug: db.set_state("selected_slug", slug))
+    import ambient
+    monkeypatch.setattr(ambient, "count_upcoming", lambda url, days_ahead=30: 1)
+    books.ensure_book(HOME_KEY, "household", "הבית")
+    db.set_state("orphan_book", HOME_KEY)
+    h, fh = auth("tok-alex"), auth("tok-friend")
+    # the first panel (no ?panel=) stays the home book's, as before
+    db.set_states({"last_battery_mv": 3950, "calendars": '[{"name": "בית", "url": "https://x/a.ics"}]'})
+    assert client.get("/api/v1/panel", headers=h).json()["battery"]["pct"] == 75
+
+    # a second panel calls in: it waits for a code; the first is untouched
+    assert client.get("/device/wake?panel=friend&cause=timer&battery_mv=3700").text == "load.png"
+    code = client.get("/device/load.png?panel=friend").content.decode().split(":")[1]
+    assert client.get("/api/v1/panel", headers=fh).json() == {"state": "free"}
+    assert client.post("/api/v1/panel/link", json={"code": code}, headers=fh).json() == {"state": "mine"}
+
+    # each book now sees and drives only its own panel
+    mine, theirs = (client.get("/api/v1/panel", headers=x).json() for x in (h, fh))
+    assert mine["state"] == theirs["state"] == "mine"
+    client.get("/device/wake?panel=friend&cause=timer&battery_mv=3700")
+    assert client.get("/api/v1/panel", headers=fh).json()["battery"]["pct"] == 25
+    assert client.get("/api/v1/panel", headers=h).json()["battery"]["pct"] == 75
+    assert client.get("/api/v1/calendars", headers=fh).json() == []
+    assert [c["name"] for c in client.get("/api/v1/calendars", headers=h).json()] == ["בית"]
+    r = own(mealie_fake, "Theirs", key=FRIENDS_KEY)
+    assert client.post(f"/api/v1/recipes/{r['id']}/show", headers=fh).status_code == 204
+    with db.on_panel("friend"):
+        assert db.get_state("selected_slug") == r["slug"]
+    assert db.get_state("selected_slug") != r["slug"]
+
+    # a household pairing another panel lets go of the one it had
+    client.get("/device/wake?panel=kitchen-2&cause=load")
+    code2 = client.get("/device/load.png?panel=kitchen-2").content.decode().split(":")[1]
+    assert client.post("/api/v1/panel/link", json={"code": code2}, headers=fh).status_code == 200
+    with db.on_panel("friend"):
+        assert api.panel_owner() == ""
+    assert client.get("/device/wake?panel=friend&cause=load").text == "load.png"
+    assert client.get("/device/load.png?panel=friend").content.startswith(b"PAIR:")
+    # a made-up panel name is refused
+    assert client.get("/device/wake?panel=../x").status_code == 404
 
 
 def test_the_pairing_screen_carries_a_qr_to_the_app(monkeypatch):

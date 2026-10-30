@@ -3,6 +3,7 @@ and small device state. Mealie is the recipe source of truth (title,
 ingredients, steps, tags); this keeps only what Claude produced from it, so a
 recipe is never translated again unless its content changes. The app's books,
 friends and comments are in books.py, pushes in push.py."""
+import contextvars
 import json
 import os
 from contextlib import contextmanager
@@ -228,9 +229,38 @@ def set_rating(recipe_id, stars):
             )
 
 
+# One server, several panels. Each panel's own state (what it shows, its
+# battery, calendars, style, pairing) is kept under "panel:<id>:<key>"; the
+# first panel, which sends no ?panel=, keeps the plain keys it always had.
+# Which panel a call is for is set per request (api.unlinked_panel) or with
+# on_panel().
+panel = contextvars.ContextVar("panel", default="")
+PANEL_KEYS = {
+    "calendars", "charged_at", "font_family", "font_scale", "force_idle", "idle_shown_date",
+    "last_battery_mv", "last_keypress_at", "last_keypress_pin", "last_loaded_at",
+    "last_press_at", "last_seen_at", "ota_until", "page_index", "page_slug", "panel_book",
+    "panel_pair_code", "panel_pair_until", "panel_prev_book", "recipe_scale", "ref_at",
+    "ref_pct", "selected_at", "selected_slug", "showing",
+}
+
+
+def _k(key: str) -> str:
+    p = panel.get()
+    return f"panel:{p}:{key}" if p and key in PANEL_KEYS else key
+
+
+@contextmanager
+def on_panel(p: str):
+    token = panel.set(p)
+    try:
+        yield
+    finally:
+        panel.reset(token)
+
+
 def get_state(key, default=None):
     with get_conn() as conn:
-        row = conn.execute("SELECT value FROM state WHERE key = %s", (key,)).fetchone()
+        row = conn.execute("SELECT value FROM state WHERE key = %s", (_k(key),)).fetchone()
         return row["value"] if row else default
 
 
@@ -238,17 +268,17 @@ def get_states(keys: list[str]) -> dict:
     """Several state values in one round trip."""
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT key, value FROM state WHERE key = ANY(%s)", (keys,)
+            "SELECT key, value FROM state WHERE key = ANY(%s)", ([_k(k) for k in keys],)
         ).fetchall()
     found = {r["key"]: r["value"] for r in rows}
-    return {k: found.get(k) for k in keys}
+    return {k: found.get(_k(k)) for k in keys}
 
 
 def set_states(values: dict):
     """Write several state values in one round trip. See get_states."""
     if not values:
         return
-    items = list(values.items())
+    items = [(_k(k), v) for k, v in values.items()]
     placeholders = ", ".join(["(%s, %s)"] * len(items))
     params = [str(v) for pair in items for v in pair]
     with get_conn() as conn:
@@ -264,5 +294,5 @@ def set_state(key, value):
         conn.execute(
             "INSERT INTO state (key, value) VALUES (%s, %s) "
             "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            (key, str(value)),
+            (_k(key), str(value)),
         )
