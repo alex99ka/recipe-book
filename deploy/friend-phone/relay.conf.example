@@ -1,0 +1,8 @@
+# Copy to relay.conf (same folder) before running setup-phone.bat.
+
+# The Pi's Tailscale address (100.x.y.z). On the Pi: `tailscale ip -4`.
+PI_TS_IP=100.64.0.1
+
+# What the phone listens on at the friend's home -> port on the Pi.
+#   8001 -> 8001  your recipe server, which drives their panel too (?panel=friend)
+FORWARDS="8001:8001"

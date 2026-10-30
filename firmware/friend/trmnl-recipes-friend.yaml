@@ -1,0 +1,37 @@
+# The friend's TRMNL panel: your own firmware, with only the network bits
+# changed. Everything else (panel model, buttons, sleep, battery) comes from
+# ../trmnl-recipes.yaml, so a fix there reaches this panel on its next flash.
+#
+# It talks to the Note 10 at their home, which relays to their recipe server
+# on your Pi (deploy/friend-phone, deploy/recipe-server-friend).
+#
+# Setup (flash it at your place over USB, before handing it over):
+#   1. cp secrets.yaml.example secrets.yaml   (THIS folder) and put THEIR Wi-Fi in it
+#   2. set server_host below to the phone's fixed IP on their Wi-Fi
+#   3. esphome run trmnl-recipes-friend.yaml
+# OTA password and API key are the same as your own panel (from ../secrets.yaml).
+
+substitutions:
+  # The Note 10's fixed IP on THEIR Wi-Fi (router DHCP reservation or static
+  # IP set on the phone). Must be an IP, not a name: the ESP32 can't resolve .local.
+  server_host: 192.168.0.50
+  # The relay's port on the phone (it forwards to your recipe server on the Pi).
+  server_port: "8001"
+  # Its own state on your server; pair it to the friend's household from their
+  # app (hold KEY1 for 8 seconds, then scan the QR).
+  panel: friend
+
+packages:
+  base: !include ../trmnl-recipes.yaml
+
+esphome:
+  name: trmnl-recipes-friend
+  friendly_name: "Recipe Book (friend)"
+
+wifi:
+  ssid: !secret friend_wifi_ssid
+  password: !secret friend_wifi_password
+  # Your panel skips DHCP with a hard-coded IP on YOUR network (192.168.1.x,
+  # Pi-hole as DNS). Their network is different, so use DHCP there. It costs
+  # ~0.5-1 s per wake; add a manual_ip block here later if you want it back.
+  manual_ip: !remove
