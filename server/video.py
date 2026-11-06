@@ -98,7 +98,9 @@ def fetch_subtitles(url: str) -> str:
     with tempfile.TemporaryDirectory() as tmp:
         proc = _run(["yt-dlp", "--skip-download", "--no-warnings",
                      "--write-auto-subs", "--write-subs",
-                     "--sub-format", "vtt", "--sub-langs", "en,he,.*",
+                     # ".*" would also pull ~150 auto-translated tracks and get rate-limited;
+                     # "-orig" is the video's own spoken language.
+                     "--sub-format", "vtt", "--sub-langs", "en,he,.*-orig",
                      "-o", str(Path(tmp) / "sub"), url])
         if proc.returncode != 0:
             return ""
