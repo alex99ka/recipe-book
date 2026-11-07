@@ -874,6 +874,8 @@ def _from_url(url: str) -> Optional[str]:
                     mealie_client.set_source_url(slug, meta["url"])
                 except requests.RequestException:
                     pass
+                # Before the background stock-photo search, which then skips it.
+                video.attach_thumbnail(slug, meta)
             return slug
         try:
             return mealie_client.create_from_url(url)

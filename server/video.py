@@ -17,6 +17,8 @@ from pathlib import Path
 
 import requests
 
+import mealie_client
+
 # A phone user-agent: short links resolve and pages behave more predictably
 # than they do for an obvious bot.
 _UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
@@ -67,6 +69,7 @@ def tiktok_oembed(url: str) -> dict:
         "uploader": (d.get("author_name") or "").strip(),
         "duration": None,
         "url": full,
+        "thumbnail": d.get("thumbnail_url") or "",
     }
 
 
@@ -90,7 +93,24 @@ def fetch_metadata(url: str) -> dict:
         "uploader": (data.get("uploader") or data.get("channel") or "").strip(),
         "duration": data.get("duration"),
         "url": data.get("webpage_url") or url,
+        "thumbnail": data.get("thumbnail") or "",
     }
+
+
+def attach_thumbnail(slug: str, meta: dict) -> bool:
+    """Make the video's thumbnail the recipe photo. Best-effort: False if the
+    video has none or it can't be fetched or saved."""
+    if not meta.get("thumbnail"):
+        return False
+    try:
+        r = requests.get(meta["thumbnail"], timeout=25, headers={"User-Agent": _UA})
+        r.raise_for_status()
+        ext = {"image/png": "png", "image/webp": "webp"}.get(
+            r.headers.get("Content-Type", "").split(";")[0], "jpg")
+        mealie_client.set_recipe_image(slug, r.content, f"thumbnail.{ext}")
+        return True
+    except requests.RequestException:
+        return False
 
 
 def fetch_subtitles(url: str) -> str:

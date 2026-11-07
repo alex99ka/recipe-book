@@ -178,6 +178,23 @@ def test_create_from_url_lands_in_callers_book(client, mealie_fake):
     assert wait_for(lambda: db.get_translation("from-stew") is not None)
 
 
+def test_create_from_video_uses_its_thumbnail(client, mealie_fake, monkeypatch):
+    import video
+
+    class Resp:
+        content, headers = b"jpegbytes", {"Content-Type": "image/jpeg"}
+
+        def raise_for_status(self):
+            pass
+
+    meta = {"url": "https://www.youtube.com/watch?v=x", "thumbnail": "https://i.ytimg.com/x.jpg"}
+    monkeypatch.setattr(video, "gather_text", lambda url: ("recipe: boil water " * 20, meta))
+    monkeypatch.setattr(video.requests, "get", lambda *a, **k: Resp())
+    r = client.post("/api/v1/recipes", json={"url": "https://youtu.be/x"}, headers=auth("tok-alex"))
+    assert r.status_code == 202
+    assert mealie_fake.images[r.json()["id"]] == b"jpegbytes"
+
+
 def test_create_from_text(client):
     r = client.post("/api/v1/recipes", json={"text": "my recipe: boil water"},
                     headers=auth("tok-alex"))
