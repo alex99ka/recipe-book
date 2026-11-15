@@ -808,6 +808,9 @@ def _detail(r: dict, row: dict, lang: str = "he") -> dict:
         "tags": tags,
         "categories": mealie_client.names_of(r, "recipeCategory"),
         "sourceUrl": r.get("orgURL") or "",
+        # what the edit screen changes: the lines as stored, not their translation
+        "sourceIngredients": mealie_client.ingredient_lines(r),
+        "sourceSteps": mealie_client.instruction_lines(r),
         "prices": prices,
         "cost": pricing.summary(prices, servings),
         "translating": (not tr and _translating(r["slug"])) or (r["slug"], lang) in _lang_now,
@@ -966,6 +969,8 @@ class RecipePatch(BaseModel):
     tags: Optional[list[str]] = None
     categories: Optional[list[str]] = None
     sourceUrl: Optional[str] = None
+    ingredients: Optional[list[str]] = None   # in the source language, one line each
+    steps: Optional[list[str]] = None
 
 
 @router.patch("/recipes/{recipe_id}")
@@ -997,6 +1002,13 @@ def update_recipe(recipe_id: str, body: RecipePatch, ctx: Ctx = Depends(current)
             mealie_client.set_organizers(slug, tags + kept, [c.strip() for c in cats if c.strip()])
         if body.sourceUrl is not None:
             mealie_client.set_source_url(slug, body.sourceUrl.strip())
+        if body.ingredients is not None or body.steps is not None:
+            clean = lambda xs: [x.strip() for x in xs if x.strip()]
+            mealie_client.fill_recipe(
+                slug,
+                clean(body.ingredients) if body.ingredients is not None else mealie_client.ingredient_lines(r),
+                clean(body.steps) if body.steps is not None else mealie_client.instruction_lines(r))
+            db.delete_translation(slug)   # re-made from the new lines on next open
     except requests.RequestException:
         raise ApiError(502, "backend_unavailable", "שגיאה בשמירה.")
     web._clear_cache(slug)

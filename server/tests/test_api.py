@@ -265,6 +265,19 @@ def test_patch_tags_keeps_hidden_and_source_book(client, mealie_fake):
     assert names == {"new", "סדנת תאילנד", "אלכס"}
 
 
+def test_patch_ingredients_and_steps_rewrite_the_body(client, mealie_fake):
+    r = own(mealie_fake, "Soup", ingredients=("1 onion", "2 carrots"), steps=("Chop.", "Boil."))
+    db.upsert_translation("soup", "מרק", "", "", "", "", "x")
+    d = client.patch(f"/api/v1/recipes/{r['id']}", json={"ingredients": ["1 onion", " ", "salt"]},
+                     headers=auth("tok-alex")).json()
+    assert d["sourceIngredients"] == ["1 onion", "salt"]
+    assert d["sourceSteps"] == ["Chop.", "Boil."]          # untouched when not sent
+    assert db.get_translation("soup") is None
+    client.patch(f"/api/v1/recipes/{r['id']}", json={"steps": ["Cook."]}, headers=auth("tok-alex"))
+    assert mealie_fake.recipes["soup"]["recipeInstructions"] == [{"text": "Cook."}]
+    assert [i["display"] for i in mealie_fake.recipes["soup"]["recipeIngredient"]] == ["1 onion", "salt"]
+
+
 def test_delete_removes_everywhere(client, mealie_fake):
     r = own(mealie_fake, "Bye")
     db.upsert_translation("bye", "ביי", "", "", "", "", "x")
