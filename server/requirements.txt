@@ -11,6 +11,8 @@ pypdf==5.1.0
 python-multipart==0.0.12
 icalendar==6.1.0
 recurring-ical-events==3.3.3
-yt-dlp[default]==2026.10.26
+yt-dlp[default,curl-cffi]==2026.10.26
+# YouTube needs a JS runtime for yt-dlp; TikTok needs curl-cffi to impersonate a browser
+deno==2.9.8
 firebase-admin==7.7.0
 segno==1.6.6

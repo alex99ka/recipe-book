@@ -9,6 +9,6 @@ RUN playwright install --with-deps chromium
 COPY . .
 
 EXPOSE 8000
-# YouTube and TikTok break old yt-dlp within weeks, so refresh it on every start;
-# offline, the pinned one from requirements.txt still runs.
-CMD ["sh", "-c", "pip install -q --no-cache-dir -U 'yt-dlp[default]' || true; exec uvicorn app:app --host 0.0.0.0 --port 8000"]
+# YouTube and TikTok break old yt-dlp within weeks, so refresh it in the background,
+# retrying until the network is up (it isn't yet at boot); the pinned one runs meanwhile.
+CMD ["sh", "-c", "(for i in 1 2 3 4 5 6 7 8 9 10; do pip install -q --no-cache-dir -U 'yt-dlp[default,curl-cffi]' && break; sleep 30; done) & exec uvicorn app:app --host 0.0.0.0 --port 8000"]
