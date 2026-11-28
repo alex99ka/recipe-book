@@ -7,6 +7,22 @@ library;
 extension type Book(Map<String, dynamic> j) {
   String get key => j['key'] as String;
   String get title => j['title'] as String? ?? '';
+
+  /// 'household', 'user' (someone in no household) or 'shared' (across households).
+  String get kind => j['kind'] as String? ?? 'household';
+  bool get shared => kind == 'shared';
+
+  /// A shared book's people, first in first.
+  List<Member> get members => [
+    for (final m in j['members'] as List? ?? const [])
+      Member(m as Map<String, dynamic>),
+  ];
+}
+
+extension type Member(Map<String, dynamic> j) {
+  String get uid => j['uid'] as String;
+  String get name => j['name'] as String? ?? '';
+  int? get avatar => j['avatar'] as int?;
 }
 
 extension type Summary(Map<String, dynamic> j) {
@@ -22,6 +38,9 @@ extension type Summary(Map<String, dynamic> j) {
   List<String> get tags => _strings(j['tags']);
   List<String> get categories => _strings(j['categories']);
   bool get translated => j['translated'] == true;
+
+  /// The uid of whoever put it in the book; null for old ones.
+  String? get addedBy => j['addedBy'] as String?;
 
   /// Marked "want to make this week" (the server drops it after 7 days).
   DateTime? get plannedAt => DateTime.tryParse(j['plannedAt'] as String? ?? '')?.toLocal();
@@ -82,7 +101,10 @@ extension type Comment(Map<String, dynamic> j) {
   String get author => j['author'] as String? ?? '';
   String get body => j['body'] as String? ?? '';
   bool get mine => j['mine'] == true;
-  DateTime? get createdAt => DateTime.tryParse(j['createdAt'] as String? ?? '')?.toLocal();
+  String get uid => j['uid'] as String? ?? '';
+  int? get avatar => j['avatar'] as int?;
+  DateTime? get createdAt =>
+      DateTime.tryParse(j['createdAt'] as String? ?? '')?.toLocal();
 }
 
 extension type Thread(Map<String, dynamic> j) {
@@ -112,6 +134,7 @@ extension type Friend(Map<String, dynamic> j) {
 
   /// In the household: shares the book already, so never sent to or removed.
   bool get mate => j['mate'] as bool? ?? false;
+  int? get avatar => j['avatar'] as int?;
 }
 
 /// An account, on the admin screen.
@@ -173,6 +196,16 @@ extension type PanelInfo(Map<String, dynamic> j) {
   String get scale => j['scale'] as String? ?? '';
   List<({String key, String label})> get fonts => _choices(j['fonts']);
   List<({String key, String label})> get scales => _choices(j['scales']);
+
+  /// The screen settings, {key: value}, and the values each key allows.
+  Map<String, String> get display => {
+    for (final e in (j['display'] as Map? ?? const {}).entries)
+      '${e.key}': '${e.value}',
+  };
+  Map<String, List<String>> get displayOptions => {
+    for (final e in (j['displayOptions'] as Map? ?? const {}).entries)
+      '${e.key}': [for (final v in e.value as List) '$v'],
+  };
 }
 
 List<({String key, String label})> _choices(Object? v) => [

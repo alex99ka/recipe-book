@@ -8,6 +8,7 @@ import '../core/errors.dart';
 import '../core/home_widgets.dart';
 import '../core/notifications.dart';
 import '../core/remote_config.dart';
+import '../core/settings_store.dart';
 import '../core/share_in.dart';
 import '../core/tour.dart';
 import '../core/update.dart';
@@ -15,6 +16,8 @@ import '../core/web_update.dart';
 import '../recipes/api.dart';
 import '../recipes/offline.dart';
 import 'add_recipe_screen.dart';
+import 'avatar.dart';
+import 'cook_together_screen.dart';
 import 'recipe_screen.dart';
 import 'cookbook_screen.dart';
 import 'inbox_screen.dart';
@@ -22,6 +25,7 @@ import 'pick.dart';
 import 'recipe_widgets.dart';
 import 'send_dialog.dart';
 import 'settings_page.dart';
+import 'shared_book.dart';
 import 'skeleton.dart';
 import 'update_banner.dart';
 import '../core/i18n.dart';
@@ -53,6 +57,23 @@ class _HomeScreenState extends State<HomeScreen> {
   int _loads = 0;
 
   List<Summary>? _recipes;
+
+  /// In a shared book: only what this person added; null for everyone's.
+  String? _by;
+
+  Future<void> _switchBook() async {
+    if (await switchBook(context)) _bookChanged();
+  }
+
+  void _bookChanged() {
+    if (!mounted) return;
+    setState(() {
+      _by = null;
+      _recipes = null;
+      _tags = null;
+    });
+    _load();
+  }
 
   /// The home screen shows the latest 30 until "all recipes" is tapped.
   bool _all = false;
@@ -100,6 +121,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _afterFirstLoad() async {
     if (!mounted || _error != null) return;
+    await askAvatarOnce(context);
+    if (!mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     // The whole tour on a new device; after an update, what it brought.
     final steps = await tourForThisLaunch(AppInfo.version);
@@ -254,9 +277,18 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final recipes = _recipes;
-    final shown =
-        recipes == null ? null : (_browsing && !_all ? recipes.take(30).toList() : recipes);
+    final book = Api.openBook;
+    final shared = book != null && book.shared;
+    final all = _recipes;
+    final recipes = all == null || _by == null
+        ? all
+        : [
+            for (final r in all)
+              if (r.addedBy == _by) r,
+          ];
+    final shown = recipes == null
+        ? null
+        : (_browsing && !_all ? recipes.take(30).toList() : recipes);
     final cols = MediaQuery.sizeOf(context).width >= 720 ? 2 : 1;
     // Want to make this week, latest marked first.
     final planned = !_browsing || recipes == null
@@ -288,7 +320,29 @@ class _HomeScreenState extends State<HomeScreen> {
                 decoration: InputDecoration(hintText: t('חיפוש מתכון'), border: InputBorder.none),
                 onChanged: _onSearch,
               )
-            : Text(t(AppConfig.name)),
+            : ListenableBuilder(
+                listenable: RemoteConfig.instance,
+                builder: (context, _) => InkWell(
+                  onTap: _switchBook,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          Api.books.length > 1 && Api.openBook != null
+                              ? Api.label(Api.openBook!.title)
+                              : t(AppConfig.name),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      Icon(
+                        Icons.arrow_drop_down,
+                        semanticLabel: t('החלפת ספר'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
         actions: [
           TourTarget(
             'home.search',
@@ -360,6 +414,38 @@ class _HomeScreenState extends State<HomeScreen> {
                       onRefresh: _load,
                       child: ListView(children: [
                         if (_error != null) LoadError(_error!, retry: _load),
+                        if (shared)
+                          SharedBookBar(
+                            book,
+                            addedBy: _by,
+                            onFilter: (uid) => setState(() => _by = uid),
+                            changed: _bookChanged,
+                          ),
+                        ListenableBuilder(
+                          listenable: SettingsStore.instance,
+                          builder: (context, _) =>
+                              !SettingsStore.instance.cookTogether ||
+                                  all!.length < 2
+                              ? const SizedBox.shrink()
+                              : Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    16,
+                                    8,
+                                    16,
+                                    0,
+                                  ),
+                                  child: FilledButton.tonalIcon(
+                                    icon: const Icon(Icons.checklist_rtl),
+                                    label: Text(t('מבשלים כמה מתכונים יחד')),
+                                    onPressed: () => Navigator.push(
+                                      context,
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => CookPickScreen(all),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                        ),
                         if (_searching && (_tags?.isNotEmpty ?? false))
                           TourTarget(
                             'home.tags',

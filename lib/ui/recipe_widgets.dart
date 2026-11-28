@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import '../core/errors.dart';
 import '../core/photo_cache.dart';
 import '../recipes/api.dart';
+import 'avatar.dart';
 import 'edit_recipe_screen.dart';
 import 'recipe_screen.dart';
 import 'send_dialog.dart';
+import 'shared_book.dart';
 import 'theme.dart';
 import '../core/i18n.dart';
 
@@ -71,6 +73,7 @@ class RecipeTile extends StatelessWidget {
       (Icons.open_in_new, t('פתיחה')),
       (Icons.edit_outlined, t('עריכה')),
       (Icons.send_outlined, t('שליחה לחבר')),
+      if (Api.books.length > 1) (Icons.copy_all_outlined, t('העתקה לספר אחר')),
     ]);
     if (!context.mounted) return;
     switch (pick) {
@@ -79,22 +82,54 @@ class RecipeTile extends StatelessWidget {
       case 1:
         await _edit(context);
       case 2:
-        await sendToFriend(context, title: r.title, send: (to, note) => Api.send(r.id, to, note));
+        await sendToFriend(
+          context,
+          title: r.title,
+          send: (to, note) => Api.send(r.id, to, note),
+        );
+      case 3:
+        await copyToBook(context, r);
     }
   }
 
   @override
   Widget build(BuildContext context) => ListTile(
-        onLongPress: () => _menu(context),
-        leading: ClipRRect(
-          borderRadius: BorderRadius.circular(6),
-          child: NetImage(r.image, width: 56, height: 56),
+    onLongPress: () => _menu(context),
+    leading: ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: NetImage(r.image, width: 56, height: 56),
+    ),
+    title: Text(r.title),
+    subtitle: r.tags.isEmpty ? null : Text(r.tags.map(Api.label).join(' · ')),
+    trailing: _trailing(),
+    onTap: () => _open(context),
+  );
+
+  /// The rating, and in a shared book who added it.
+  Widget? _trailing() {
+    final book = Api.openBook;
+    final by = book != null && book.shared && r.addedBy != null
+        ? book.members.where((m) => m.uid == r.addedBy).firstOrNull
+        : null;
+    final stars = r.rating == null ? null : Text('★ ${pretty1(r.rating!)}');
+    if (by == null) return stars;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ?stars,
+        const SizedBox(width: 8),
+        Tooltip(
+          message: t('נוסף ע״י {0}', [by.name]),
+          child: PersonAvatar(
+            by.uid,
+            by.avatar,
+            radius: 12,
+            name: t('נוסף ע״י {0}', [by.name]),
+          ),
         ),
-        title: Text(r.title),
-        subtitle: r.tags.isEmpty ? null : Text(r.tags.map(Api.label).join(' · ')),
-        trailing: r.rating == null ? null : Text('★ ${pretty1(r.rating!)}'),
-        onTap: () => _open(context),
-      );
+      ],
+    );
+  }
 }
 
 /// A long-press menu: a sheet titled [title] with these actions; the index

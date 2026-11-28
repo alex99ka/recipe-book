@@ -104,10 +104,18 @@ class _PanelScreenState extends State<PanelScreen> {
     }
   }
 
-  Future<void> _style({String? font, String? scale}) async {
+  Future<void> _style({
+    String? font,
+    String? scale,
+    Map<String, String>? display,
+  }) async {
     setState(() => _busy = true);
     try {
-      final p = await Api.setPanelStyle(font: font, scale: scale);
+      final p = await Api.setPanelStyle(
+        font: font,
+        scale: scale,
+        display: display,
+      );
       if (mounted) setState(() => _panel = p);
       _messenger.showSnackBar(SnackBar(content: Text(t('התצוגה עודכנה. היא תופיע בלחיצה הבאה על כפתור במסך.'))));
     } catch (e) {
@@ -169,126 +177,302 @@ class _PanelScreenState extends State<PanelScreen> {
     }
   }
 
+  /// Each screen setting: its name, icon and how each value reads.
+  static Map<String, (String, IconData, Map<String, String>)> get _settings => {
+    'layout': (
+      t('סידור המתכון'),
+      Icons.view_column_outlined,
+      {'columns': t('מצרכים לצד ההוראות'), 'stacked': t('מצרכים מעל ההוראות')},
+    ),
+    'spacing': (
+      t('מרווח בין השורות'),
+      Icons.format_line_spacing,
+      {'compact': t('צפוף'), 'normal': t('רגיל'), 'airy': t('מרווח')},
+    ),
+    'meta': (
+      t('שורת מנות וזמן'),
+      Icons.timer_outlined,
+      {'on': t('מוצגת'), 'off': t('מוסתרת')},
+    ),
+    'numbers': (
+      t('מספור הצעדים'),
+      Icons.format_list_numbered,
+      {'on': t('צעדים ממוספרים'), 'off': t('נקודות')},
+    ),
+    'idle_after': (
+      t('מעבר למסך המנוחה'),
+      Icons.bedtime_outlined,
+      {
+        '30': t('אחרי חצי שעה'),
+        '60': t('אחרי שעה'),
+        '90': t('אחרי שעה וחצי'),
+        '120': t('אחרי שעתיים'),
+        '180': t('אחרי שלוש שעות'),
+        'never': t('אף פעם, רק בבקשה'),
+      },
+    ),
+    'days': (
+      t('ימים ביומן'),
+      Icons.date_range_outlined,
+      {
+        for (final d in ['1', '2', '3', '4', '5', '6', '7'])
+          d: d == '1' ? t('היום בלבד') : t('{0} ימים', [d]),
+      },
+    ),
+    'weather': (
+      t('מזג האוויר במסך המנוחה'),
+      Icons.wb_sunny_outlined,
+      {'on': t('מוצג'), 'off': t('מוסתר')},
+    ),
+    'battery': (
+      t('הסוללה במסך המנוחה'),
+      Icons.battery_std_outlined,
+      {'on': t('מוצגת'), 'off': t('מוסתרת')},
+    ),
+  };
+
+  /// The second tab: how the screen draws a recipe and its rest page.
+  List<Widget> _displayTab(PanelInfo panel) {
+    final sections = [
+      (t('המתכון'), ['layout', 'spacing', 'meta', 'numbers']),
+      (t('מסך המנוחה'), ['idle_after', 'days', 'weather', 'battery']),
+    ];
+    final options = panel.displayOptions;
+    return [
+      ListTile(
+        leading: const Icon(Icons.font_download_outlined),
+        title: Text(t('גופן')),
+        trailing: DropdownButton<String>(
+          value: panel.fonts.any((f) => f.key == panel.font)
+              ? panel.font
+              : null,
+          items: [
+            for (final f in panel.fonts)
+              DropdownMenuItem(value: f.key, child: Text(f.label)),
+          ],
+          onChanged: _busy ? null : (v) => _style(font: v),
+        ),
+      ),
+      ListTile(
+        leading: const Icon(Icons.format_size),
+        title: Text(t('גודל הטקסט במסך')),
+        trailing: DropdownButton<String>(
+          value: panel.scales.any((f) => f.key == panel.scale)
+              ? panel.scale
+              : null,
+          items: [
+            for (final f in panel.scales)
+              DropdownMenuItem(value: f.key, child: Text(f.label)),
+          ],
+          onChanged: _busy ? null : (v) => _style(scale: v),
+        ),
+      ),
+      for (final (title, keys) in sections) ...[
+        const Divider(),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+        ),
+        for (final key in keys)
+          if (_settings[key] case (final name, final icon, final labels)?
+              when options.containsKey(key))
+            ListTile(
+              leading: Icon(icon),
+              title: Text(name),
+              trailing: DropdownButton<String>(
+                value: panel.display[key],
+                items: [
+                  for (final v in options[key]!)
+                    DropdownMenuItem(value: v, child: Text(labels[v] ?? v)),
+                ],
+                onChanged: _busy ? null : (v) => _style(display: {key: v!}),
+              ),
+            ),
+      ],
+      Padding(
+        padding: const EdgeInsets.all(16),
+        child: Text(
+          t('השינויים מופיעים בלחיצה הבאה על כפתור במסך.'),
+          style: TextStyle(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final panel = _panel;
-    final muted = TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant);
-    Widget note(String text) =>
-        Padding(padding: const EdgeInsets.all(16), child: Text(text, style: muted));
+    if (panel != null &&
+        panel.state == PanelState.mine &&
+        panel.displayOptions.isNotEmpty) {
+      return DefaultTabController(
+        length: 2,
+        child: Scaffold(
+          appBar: AppBar(
+            title: Text(t('המסך')),
+            bottom: TabBar(
+              tabs: [
+                Tab(text: t('המסך')),
+                Tab(text: t('הגדרות תצוגה')),
+              ],
+            ),
+          ),
+          body: TabBarView(
+            children: [
+              _body(panel, withStyle: false),
+              RefreshIndicator(
+                onRefresh: _load,
+                child: ListView(children: _displayTab(panel)),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return Scaffold(
       appBar: AppBar(title: Text(t('המסך'))),
-      body: _error != null && panel == null
-          ? Center(child: LoadError(_error!, retry: _load))
-          : panel == null
-              ? const SkeletonList(rows: 3)
-              : RefreshIndicator(
-                  onRefresh: _load,
-                  child: ListView(children: [
-                    if (panel.state == PanelState.mine) ...[
-                      note(t('המסך מחובר לספר הזה. היומנים מופיעים במסך המנוחה שלו.')),
-                      ListTile(
-                        leading: Icon(_batteryIcon(panel.batteryPct)),
-                        title: Text(panel.batteryPct == null
-                            ? t('סוללה: עוד לא דווחה')
-                            : t('סוללה: {0}%', [panel.batteryPct])),
-                        subtitle: Text([
-                          if (panel.chargedAt case final c?) t('נטען לאחרונה ב-{0}', [_day(c)]),
-                          switch ((panel.daysLeft, panel.emptyAt)) {
-                            (final d?, final e?) => t('לטעון בעוד כ-{0} ימים (בסביבות {1})', [d.round(), _day(e)]),
-                            _ => t('עוד אין מספיק קריאות כדי להעריך מתי לטעון'),
-                          },
-                          if (panel.lastSeen case final l?) t('התעורר לאחרונה ב-{0}', [_when(l)]),
-                        ].join('\n')),
-                        isThreeLine: true,
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.font_download_outlined),
-                        title: Text(t('גופן')),
-                        trailing: DropdownButton<String>(
-                          value: panel.fonts.any((f) => f.key == panel.font) ? panel.font : null,
-                          items: [
-                            for (final f in panel.fonts) DropdownMenuItem(value: f.key, child: Text(f.label)),
-                          ],
-                          onChanged: _busy ? null : (v) => _style(font: v),
-                        ),
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.format_size),
-                        title: Text(t('גודל הטקסט במסך')),
-                        trailing: DropdownButton<String>(
-                          value: panel.scales.any((f) => f.key == panel.scale) ? panel.scale : null,
-                          items: [
-                            for (final f in panel.scales) DropdownMenuItem(value: f.key, child: Text(f.label)),
-                          ],
-                          onChanged: _busy ? null : (v) => _style(scale: v),
-                        ),
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.event_note_outlined),
-                        title: Text(t('להציג את מסך המנוחה')),
-                        subtitle: Text(panel.idleQueued
-                            ? t('יוצג כשהמסך יתעורר בפעם הבאה')
-                            : t('השעה, היומנים ומזג האוויר, במקום המתכון')),
-                        onTap: panel.idleQueued ? null : _showIdle,
-                      ),
-                      const Divider(),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: Text(t('יומנים'), style: Theme.of(context).textTheme.titleMedium),
-                      ),
-                      for (final c in _calendars ?? <CalendarFeed>[])
-                        ListTile(
-                          leading: const Icon(Icons.calendar_month_outlined),
-                          title: Text(c.name),
-                          subtitle: Text(switch (c.upcoming) {
-                            null => c.error.isEmpty ? t('לא הצלחתי לקרוא את היומן') : c.error,
-                            0 => t('אין אירועים בחודש הקרוב · {0}', [c.host]),
-                            final n => t('{0} אירועים בחודש הקרוב · {1}', [n, c.host]),
-                          }),
-                          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                            IconButton(
-                                tooltip: t('שינוי שם {0}', [c.name]),
-                                icon: const Icon(Icons.edit_outlined),
-                                onPressed: () => _rename(c)),
-                            IconButton(
-                                tooltip: t('הסרת {0}', [c.name]),
-                                icon: const Icon(Icons.delete_outline),
-                                onPressed: () => _remove(c)),
-                          ]),
-                        ),
-                      if (_calendars?.isEmpty ?? false) note(t('עוד אין יומנים.')),
-                      ListTile(
-                        leading: _busy
-                            ? const SizedBox.square(
-                                dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                            : const Icon(Icons.add),
-                        title: Text(t('הוספת יומן')),
-                        onTap: _busy ? null : _addCalendar,
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: OutlinedButton.icon(
-                          icon: const Icon(Icons.link_off),
-                          label: Text(t('ניתוק המסך מהספר')),
-                          onPressed: _unlink,
-                        ),
-                      ),
-                    ] else ...[
-                      note(panel.state == PanelState.taken
-                          ? t('המסך מחובר כרגע לספר אחר. כדי לחבר אותו לכאן, לוחצים על הכפתור הראשון במסך 8 שניות: הוא עובר למצב חיבור.')
-                          : t('המסך במצב חיבור: הוא מציג קוד QR וקוד בן 6 ספרות, שתקפים לחצי שעה. סורקים את הקוד במצלמה, או מקלידים את המספר כאן. מסך מחובר עובר למצב חיבור בלחיצה של 8 שניות על הכפתור הראשון.')),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: FilledButton.icon(
-                          icon: const Icon(Icons.link),
-                          label: Text(t('חיבור מסך עם קוד')),
-                          onPressed: _link,
-                        ),
-                      ),
-                    ],
-                  ]),
-                ),
+      body: _body(panel, withStyle: true),
     );
+  }
+
+  /// The first tab (or the whole screen on a server without screen settings).
+  Widget _body(PanelInfo? panel, {required bool withStyle}) {
+    final muted = TextStyle(
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    );
+    Widget note(String text) => Padding(
+      padding: const EdgeInsets.all(16),
+      child: Text(text, style: muted),
+    );
+    return _error != null && panel == null
+        ? Center(child: LoadError(_error!, retry: _load))
+        : panel == null
+        ? const SkeletonList(rows: 3)
+        : RefreshIndicator(
+            onRefresh: _load,
+            child: ListView(
+              children: [
+                if (panel.state == PanelState.mine) ...[
+                  note(
+                    t('המסך מחובר לספר הזה. היומנים מופיעים במסך המנוחה שלו.'),
+                  ),
+                  ListTile(
+                    leading: Icon(_batteryIcon(panel.batteryPct)),
+                    title: Text(
+                      panel.batteryPct == null
+                          ? t('סוללה: עוד לא דווחה')
+                          : t('סוללה: {0}%', [panel.batteryPct]),
+                    ),
+                    subtitle: Text(
+                      [
+                        if (panel.chargedAt case final c?)
+                          t('נטען לאחרונה ב-{0}', [_day(c)]),
+                        switch ((panel.daysLeft, panel.emptyAt)) {
+                          (final d?, final e?) => t(
+                            'לטעון בעוד כ-{0} ימים (בסביבות {1})',
+                            [d.round(), _day(e)],
+                          ),
+                          _ => t('עוד אין מספיק קריאות כדי להעריך מתי לטעון'),
+                        },
+                        if (panel.lastSeen case final l?)
+                          t('התעורר לאחרונה ב-{0}', [_when(l)]),
+                      ].join('\n'),
+                    ),
+                    isThreeLine: true,
+                  ),
+                  if (withStyle) ..._displayTab(panel).take(2),
+                  ListTile(
+                    leading: const Icon(Icons.event_note_outlined),
+                    title: Text(t('להציג את מסך המנוחה')),
+                    subtitle: Text(
+                      panel.idleQueued
+                          ? t('יוצג כשהמסך יתעורר בפעם הבאה')
+                          : t('השעה, היומנים ומזג האוויר, במקום המתכון'),
+                    ),
+                    onTap: panel.idleQueued ? null : _showIdle,
+                  ),
+                  const Divider(),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Text(
+                      t('יומנים'),
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  for (final c in _calendars ?? <CalendarFeed>[])
+                    ListTile(
+                      leading: const Icon(Icons.calendar_month_outlined),
+                      title: Text(c.name),
+                      subtitle: Text(switch (c.upcoming) {
+                        null =>
+                          c.error.isEmpty
+                              ? t('לא הצלחתי לקרוא את היומן')
+                              : c.error,
+                        0 => t('אין אירועים בחודש הקרוב · {0}', [c.host]),
+                        final n => t('{0} אירועים בחודש הקרוב · {1}', [
+                          n,
+                          c.host,
+                        ]),
+                      }),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: t('שינוי שם {0}', [c.name]),
+                            icon: const Icon(Icons.edit_outlined),
+                            onPressed: () => _rename(c),
+                          ),
+                          IconButton(
+                            tooltip: t('הסרת {0}', [c.name]),
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: () => _remove(c),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (_calendars?.isEmpty ?? false) note(t('עוד אין יומנים.')),
+                  ListTile(
+                    leading: _busy
+                        ? const SizedBox.square(
+                            dimension: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.add),
+                    title: Text(t('הוספת יומן')),
+                    onTap: _busy ? null : _addCalendar,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.link_off),
+                      label: Text(t('ניתוק המסך מהספר')),
+                      onPressed: _unlink,
+                    ),
+                  ),
+                ] else ...[
+                  note(
+                    panel.state == PanelState.taken
+                        ? t(
+                            'המסך מחובר כרגע לספר אחר. כדי לחבר אותו לכאן, לוחצים על הכפתור הראשון במסך 8 שניות: הוא עובר למצב חיבור.',
+                          )
+                        : t(
+                            'המסך במצב חיבור: הוא מציג קוד QR וקוד בן 6 ספרות, שתקפים לחצי שעה. סורקים את הקוד במצלמה, או מקלידים את המספר כאן. מסך מחובר עובר למצב חיבור בלחיצה של 8 שניות על הכפתור הראשון.',
+                          ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: FilledButton.icon(
+                      icon: const Icon(Icons.link),
+                      label: Text(t('חיבור מסך עם קוד')),
+                      onPressed: _link,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          );
   }
 }
 

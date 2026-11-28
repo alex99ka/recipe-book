@@ -34,6 +34,45 @@ abstract final class Api {
       ];
   static String? get book => RemoteConfig.instance.me?['book'] as String?;
 
+  /// The open book, as /me last said.
+  static Book? get openBook => books.where((b) => b.key == book).firstOrNull;
+  static String get uid => RemoteConfig.instance.me?['uid'] as String? ?? '';
+  static int? get avatar => RemoteConfig.instance.me?['avatar'] as int?;
+
+  /// [avatar] -1 goes back to the default.
+  static Future<void> setAvatar(int avatar) async {
+    RemoteConfig.instance.me = await server('PATCH', '/me', {
+      'avatar': avatar,
+    }) as Map<String, dynamic>;
+  }
+
+  // ---- shared books ----
+
+  /// A new shared book with just me in it; opens it.
+  static Future<void> createSharedBook(String title) async => setBook(
+    (await server('POST', '/books', {'title': title}) as Map)['key'] as String,
+  );
+
+  static Future<void> renameBook(String key, String title) async {
+    await server('PATCH', '/books/${_q(key)}', {'title': title});
+    await RemoteConfig.instance.checkAccess(null);
+  }
+
+  static Future<void> addMember(String key, String uid) async {
+    await server('POST', '/books/${_q(key)}/members', {'uid': uid});
+    await RemoteConfig.instance.checkAccess(null);
+  }
+
+  /// Leaves a shared book and goes back to the first one.
+  static Future<void> leaveBook(String key) async {
+    await server('DELETE', '/books/${_q(key)}/members/me');
+    await setBook(books.first.key);
+  }
+
+  /// A copy of a recipe in another of my books (a shared one, or back).
+  static Future<void> copyTo(String id, String book) =>
+      server('POST', '/recipes/${_q(id)}/copy', {'book': book});
+
   /// Waiting inbox items, from the last /me.
   static int get inboxCount => RemoteConfig.instance.me?['inbox'] as int? ?? 0;
 
@@ -248,8 +287,18 @@ abstract final class Api {
   static Future<PanelInfo> panel() async => PanelInfo(await server('GET', '/panel') as Map<String, dynamic>);
 
   /// The font or size of what the screen draws, from its next wake.
-  static Future<PanelInfo> setPanelStyle({String? font, String? scale}) async => PanelInfo(
-      await server('PATCH', '/panel', {'font': ?font, 'scale': ?scale}) as Map<String, dynamic>);
+  /// [display]: only the screen settings that change ({'layout': 'stacked'}).
+  static Future<PanelInfo> setPanelStyle({
+    String? font,
+    String? scale,
+    Map<String, String>? display,
+  }) async => PanelInfo(
+    await server('PATCH', '/panel', {
+      'font': ?font,
+      'scale': ?scale,
+      'display': ?display,
+    }) as Map<String, dynamic>,
+  );
 
   /// The idle screen (calendars) on the screen's next wake.
   static Future<void> showIdle() => server('POST', '/panel/idle');

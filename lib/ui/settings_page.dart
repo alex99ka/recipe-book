@@ -21,6 +21,8 @@ import '../core/web_update.dart';
 import '../recipes/api.dart';
 import '../recipes/links.dart';
 import 'admin_screen.dart';
+import 'avatar.dart';
+import 'shared_book.dart';
 import 'export_dialog.dart';
 import 'duplicate_review.dart';
 import 'friends_screen.dart';
@@ -91,6 +93,9 @@ class _SettingsPageState extends State<SettingsPage> {
     'ניהול משתמשים',
     'החשבון שלך',
     'השם שלי',
+    'הדמות שלי',
+    'מצב ADHD',
+    'ספר משותף חדש',
     'החלפת חשבון',
     'יציאה',
   ].map((term) => t(term)).toSet().toList();
@@ -305,6 +310,17 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  Future<void> _myAvatar() async {
+    final pick = await pickAvatar(context, Api.uid, Api.avatar);
+    if (pick == null || !mounted) return;
+    try {
+      await Api.setAvatar(pick);
+      _updateSettings(() {});
+    } catch (e) {
+      showError(_messenger, e, t('הדמות לא נשמרה'));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = FirebaseAuth.instance.currentUser;
@@ -325,12 +341,34 @@ class _SettingsPageState extends State<SettingsPage> {
           MaterialPageRoute<void>(builder: (_) => const PreferencesPage()),
         ),
       ),
-      if (Api.books.length > 1) ...[
-        _Section(
-          t('הבית והספר'),
-          icon: Icons.home_outlined,
-          searchTerms: ['הספר'],
+      _Section(
+        t('הבית והספר'),
+        icon: Icons.home_outlined,
+        searchTerms: ['הספר', 'מצב ADHD', 'ספר משותף חדש'],
+      ),
+      ListenableBuilder(
+        listenable: SettingsStore.instance,
+        builder: (context, _) => SwitchListTile(
+          secondary: const Icon(Icons.checklist_rtl),
+          title: Text(t('מצב ADHD')),
+          subtitle: Text(
+            t(
+              'בוחרים כמה מתכונים ומבשלים אותם יחד לפי רשימה אחת של צעדים קטנים',
+            ),
+          ),
+          value: SettingsStore.instance.cookTogether,
+          onChanged: SettingsStore.instance.setCookTogether,
         ),
+      ),
+      ListTile(
+        leading: const Icon(Icons.group_add_outlined),
+        title: Text(t('ספר משותף חדש')),
+        subtitle: Text(
+          t('ספר מתכונים עם חברים: כולם מוסיפים, עורכים ומזמינים'),
+        ),
+        onTap: () => newSharedBook(context),
+      ),
+      if (Api.books.length > 1) ...[
         ListenableBuilder(
           listenable: RemoteConfig.instance,
           builder: (context, _) => RadioGroup<String>(
@@ -640,6 +678,12 @@ class _SettingsPageState extends State<SettingsPage> {
         t('החשבון שלך'),
         icon: Icons.account_circle_outlined,
         searchTerms: ['השם שלי', 'החלפת חשבון', 'יציאה'],
+      ),
+      ListTile(
+        leading: PersonAvatar(Api.uid, Api.avatar, radius: 16),
+        title: Text(t('הדמות שלי')),
+        subtitle: Text(t('כך מזהים אותך בספרים המשותפים ובמשימות')),
+        onTap: _myAvatar,
       ),
       ListTile(
         leading: const Icon(Icons.badge_outlined),

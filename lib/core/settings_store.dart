@@ -17,6 +17,9 @@ class SettingsStore extends ChangeNotifier {
   /// Off: the screen stays upright even when the phone or tablet is turned.
   bool rotate = true;
 
+  /// ADHD mode: pick several recipes and cook them together from one checklist.
+  bool cookTogether = false;
+
   /// 'he', 'ru' or 'en': the app's words, and the recipes the server sends.
   String lang = 'he';
 
@@ -34,6 +37,7 @@ class SettingsStore extends ChangeNotifier {
           orElse: () => ThemeMode.system);
       beta = prefs.getBool('beta') ?? true;
       rotate = prefs.getBool('rotate') ?? true;
+      cookTogether = prefs.getBool('cookTogether') ?? false;
       lang = prefs.getString('lang') ?? 'he';
       textScale = prefs.getDouble('textScale') ?? 1;
       font = prefs.getString('font') ?? 'Rubik';
@@ -80,6 +84,14 @@ class SettingsStore extends ChangeNotifier {
     _applyRotate();
     try {
       await (await SharedPreferences.getInstance()).setBool('rotate', on);
+    } catch (_) {}
+  }
+
+  Future<void> setCookTogether(bool on) async {
+    cookTogether = on;
+    notifyListeners();
+    try {
+      await (await SharedPreferences.getInstance()).setBool('cookTogether', on);
     } catch (_) {}
   }
 

@@ -1,7 +1,7 @@
 name: recipe_book
 description: "ספר מתכונים: the recipe book app, on the make-an-app core."
 publish_to: 'none'
-version: 5.18.0
+version: 5.19.0
 
 environment:
   sdk: ^3.13.3
@@ -42,6 +42,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/fonts/licenses/
+    - assets/avatars/
   fonts:
     # Hebrew sans, bundled (works offline, no runtime font fetch). OFL:
     # assets/fonts/Rubik-OFL.txt.
