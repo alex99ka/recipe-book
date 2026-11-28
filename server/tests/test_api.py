@@ -553,9 +553,9 @@ def test_invite_lets_a_stranger_in_once(client):
     assert r.status_code == 200 and r.json() == {"uid": "alex", "name": "Alex"}
     assert client.get("/api/v1/me", headers=auth("tok-stranger")).json()["book"] == "user:stranger"
     assert client.get("/api/v1/friends", headers=auth("tok-alex")).json() == \
-        [{"uid": "stranger", "name": "Stranger", "chosen": "Stranger", "alias": ""}]
+        [{"uid": "stranger", "name": "Stranger", "chosen": "Stranger", "alias": "", "avatar": None}]
     assert client.get("/api/v1/friends", headers=auth("tok-stranger")).json() == \
-        [{"uid": "alex", "name": "Alex", "chosen": "Alex", "alias": ""}]
+        [{"uid": "alex", "name": "Alex", "chosen": "Alex", "alias": "", "avatar": None}]
     # single use, and nobody else can ride on it
     again = client.post(f"/api/v1/friends/invites/{token}/accept", headers=auth("tok-avital"))
     assert again.status_code == 404 and again.json()["error"] == "invite_invalid"
@@ -744,7 +744,7 @@ def test_panel_links_to_a_household_with_the_code_it_shows(client, monkeypatch):
 def test_panel_controls_battery_style_and_idle(client, monkeypatch):
     import app as web
     styled = []
-    monkeypatch.setattr(web, "_apply_style", lambda font, scale: styled.append((font, scale)))
+    monkeypatch.setattr(web, "_apply_style", lambda font, scale, display=None: styled.append((font, scale)))
     monkeypatch.setattr(web, "_idle_png", lambda *a: None)
     db.set_state("orphan_book", HOME_KEY)
     db.set_states({"last_battery_mv": 3950, "last_seen_at": "2026-10-30T08:00:00+00:00"})
@@ -755,6 +755,9 @@ def test_panel_controls_battery_style_and_idle(client, monkeypatch):
     assert client.patch("/api/v1/panel", json={"scale": "115"}, headers=h).status_code == 200
     assert styled == [("", "115")]
     assert client.patch("/api/v1/panel", json={"font": "comic"}, headers=h).status_code == 422
+    assert p["display"]["layout"] == "columns" and "never" in p["displayOptions"]["idle_after"]
+    for bad in ({"layout": "sideways"}, {"colour": "on"}):
+        assert client.patch("/api/v1/panel", json={"display": bad}, headers=h).status_code == 422
     assert client.post("/api/v1/panel/idle", headers=h).status_code == 204
     assert client.get("/api/v1/panel", headers=h).json()["idle_queued"] is True
     # another book sees neither the battery nor the controls
@@ -1001,3 +1004,107 @@ def test_cors_allows_hosting_preview_channels_only(client):
     assert allowed("https://alex-recipe-book--next-a1b2c3d4.web.app")
     assert not allowed("https://evil.web.app")
     assert not allowed("https://alex-recipe-book--next.web.app.evil.com")
+
+
+# ---------- shared books ----------
+
+def _shared(client, title="Family"):
+    r = client.post("/api/v1/books", json={"title": title}, headers=auth("tok-alex"))
+    assert r.status_code == 201
+    return r.json()["key"]
+
+
+def test_shared_book_members_add_people_they_know(client, mealie_fake):
+    key = _shared(client)
+    me = client.get("/api/v1/me", headers=auth("tok-alex")).json()
+    assert me["book"] == HOME_KEY                                 # still opens on the household
+    b = next(b for b in me["books"] if b["key"] == key)
+    assert b["kind"] == "shared" and [m["uid"] for m in b["members"]] == ["alex"]
+    # strangers can't be added, nor can a non-member open or add to it
+    client.get("/api/v1/me", headers=auth("tok-stranger"))
+    assert client.post(f"/api/v1/books/{key}/members", json={"uid": "stranger"},
+                       headers=auth("tok-alex")).status_code == 404
+    assert client.post(f"/api/v1/books/{key}/members", json={"uid": "alex"},
+                       headers=auth("tok-friend")).status_code == 404
+    assert client.get("/api/v1/me", headers=auth("tok-friend", key)).json()["book"] == FRIENDS_KEY
+    befriend(client)
+    assert client.post(f"/api/v1/books/{key}/members", json={"uid": "friend"},
+                       headers=auth("tok-alex")).status_code == 204
+    client.get("/api/v1/me", headers=auth("tok-avital"))
+    # the new member invites someone from their own side: the household mate is not theirs
+    assert client.post(f"/api/v1/books/{key}/members", json={"uid": "avital"},
+                       headers=auth("tok-friend")).status_code == 404
+    assert client.post(f"/api/v1/books/{key}/members", json={"uid": "avital"},
+                       headers=auth("tok-alex")).status_code == 204
+    fme = client.get("/api/v1/me", headers=auth("tok-friend", key)).json()
+    assert fme["book"] == key
+    assert {m["uid"] for m in fme["books"][-1]["members"]} == {"alex", "friend", "avital"}
+
+
+def test_shared_book_recipes_say_who_added_them(client, mealie_fake):
+    key = _shared(client)
+    befriend(client)
+    client.post(f"/api/v1/books/{key}/members", json={"uid": "friend"}, headers=auth("tok-alex"))
+    mine = own(mealie_fake, "Soup")["id"]
+    r = client.post(f"/api/v1/recipes/{mine}/copy", json={"book": key}, headers=auth("tok-alex"))
+    assert r.status_code == 201
+    copy = r.json()["id"]
+    listed = client.get("/api/v1/recipes", headers=auth("tok-friend", key)).json()
+    assert [(x["id"], x["addedBy"]) for x in listed] == [(copy, "alex")]
+    # a plain recipe, not a conversation with whoever copied it
+    assert client.get(f"/api/v1/recipes/{copy}/comments", headers=auth("tok-friend", key)).json()["sentBy"] is None
+    # every member edits; the original stays in the household
+    assert client.patch(f"/api/v1/recipes/{copy}", json={"name": "Soup 2"},
+                        headers=auth("tok-friend", key)).status_code == 200
+    assert client.get(f"/api/v1/recipes/{mine}", headers=auth("tok-friend")).status_code == 404
+    # a book the caller isn't in, or the one it's already in, is refused
+    assert client.post(f"/api/v1/recipes/{mine}/copy", json={"book": FRIENDS_KEY},
+                       headers=auth("tok-alex")).status_code == 404
+    assert client.post(f"/api/v1/recipes/{copy}/copy", json={"book": key},
+                       headers=auth("tok-alex")).status_code == 404
+    import push
+    assert push.readers(key) == {"alex", "friend"}
+
+
+def test_leaving_a_shared_book(client):
+    key = _shared(client)
+    assert client.delete(f"/api/v1/books/{key}/members/me", headers=auth("tok-alex")).status_code == 204
+    assert all(b["key"] != key for b in client.get("/api/v1/me", headers=auth("tok-alex")).json()["books"])
+    assert client.delete(f"/api/v1/books/{key}/members/me", headers=auth("tok-alex")).status_code == 404
+
+
+def test_creates_in_a_shared_book_count_against_your_own(client):
+    key = _shared(client)
+    books.count_create(HOME_KEY)
+    assert client.get("/api/v1/me", headers=auth("tok-alex", key)).json()["createsThisMonth"] == 1
+
+
+def test_avatar_is_picked_and_shown_to_friends(client):
+    h = auth("tok-alex")
+    assert client.get("/api/v1/me", headers=h).json()["avatar"] is None
+    assert client.patch("/api/v1/me", json={"avatar": 19}, headers=h).status_code == 422
+    assert client.patch("/api/v1/me", json={"avatar": 5}, headers=h).json()["avatar"] == 5
+    befriend(client)
+    assert client.get("/api/v1/friends", headers=auth("tok-friend")).json()[0]["avatar"] == 5
+    assert client.patch("/api/v1/me", json={"avatar": -1}, headers=h).json()["avatar"] is None
+
+
+def test_screen_settings_are_kept_and_shape_the_panel(client):
+    import app as web
+    import render
+    db.set_state("orphan_book", HOME_KEY)
+    h = auth("tok-alex")
+    r = client.patch("/api/v1/panel", json={"display": {"layout": "stacked", "idle_after": "never",
+                                                         "days": "3", "meta": "off"}}, headers=h)
+    assert r.status_code == 200
+    d = r.json()["display"]
+    assert (d["layout"], d["idle_after"], d["days"], d["spacing"]) == ("stacked", "never", "3", "normal")
+    # one change keeps the others
+    d = client.patch("/api/v1/panel", json={"display": {"spacing": "airy"}}, headers=h).json()["display"]
+    assert d["layout"] == "stacked" and d["spacing"] == "airy"
+    st = render._style(web._style())
+    assert st["line_height"] == 1.75
+    assert render._meta_line({"servings": "4", "time_minutes": "30"}, 1, web._style()) == ""
+    # never: a panel on a recipe stays on it
+    db.set_states({"showing": "recipe", "last_press_at": "2020-01-01T00:00:00+00:00"})
+    assert web._idle_due() is False

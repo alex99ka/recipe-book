@@ -214,11 +214,38 @@ def _is_ready(slug: str) -> bool:
     return _cached(slug, False)
 
 
+# What the app's screen settings can change, each with its allowed values;
+# the first is the default (the panel as it always looked).
+DISPLAY = {
+    "layout": ("columns", "stacked"),        # ingredients beside the steps, or above them
+    "spacing": ("normal", "compact", "airy"),
+    "meta": ("on", "off"),                   # the servings and time line
+    "numbers": ("on", "off"),                # numbered steps, or bullets
+    "idle_after": ("90", "30", "60", "120", "180", "never"),  # minutes untouched before the rest screen
+    "days": ("5", "1", "2", "3", "4", "6", "7"),              # calendar days on the rest screen
+    "weather": ("on", "off"),
+    "battery": ("on", "off"),
+}
+LINE_HEIGHT = {"compact": 1.3, "normal": 1.5, "airy": 1.75}
+
+
+def _display() -> dict:
+    """This panel's screen settings, every key filled in."""
+    try:
+        saved = json.loads(db.get_state("panel_display") or "{}")
+    except ValueError:
+        saved = {}
+    # Until someone picks, the .env values the panel always used.
+    env = {"idle_after": str(IDLE_AFTER_MINUTES), "days": str(IDLE_CALENDAR_DAYS)}
+    return {k: saved[k] if saved.get(k) in v else env.get(k, v[0]) for k, v in DISPLAY.items()}
+
+
 def _style() -> dict:
     """Current display style (font family and size) from saved settings."""
     s = db.get_states(["font_family", "font_scale"])
     return {"font": s["font_family"] or fonts.DEFAULT_FONT,
-            "scale": s["font_scale"] or fonts.DEFAULT_SCALE}
+            "scale": s["font_scale"] or fonts.DEFAULT_SCALE,
+            "display": _display()}
 
 
 def _recipe_scale() -> int:
@@ -904,13 +931,17 @@ def set_style(font: str = Form(""), scale: str = Form("")):
                             status_code=303)
 
 
-def _apply_style(font: str = "", scale: str = ""):
-    """Shared by the settings page and the app's PATCH /panel."""
+def _apply_style(font: str = "", scale: str = "", display: Optional[dict] = None):
+    """Shared by the settings page and the app's PATCH /panel. [display]: only
+    the keys that change, already checked against DISPLAY."""
     updates = {}
     if font and font in fonts.FONTS:
         updates["font_family"] = font
     if scale and scale in fonts.SCALES:
         updates["font_scale"] = scale
+    if display:
+        updates["panel_display"] = json.dumps({**_display(), **display})
+        _idle_cache.pop(db.panel.get(), None)   # the rest screen changes too
     if updates:
         db.set_states(updates)
         slug = db.get_state("selected_slug")
@@ -1459,7 +1490,7 @@ def _idle_png(battery_mv=None) -> Optional[bytes]:
         weather, [],
         battery=battery_percent(battery_mv or db.get_state("last_battery_mv")),
         style=_style(),
-        days=ambient.get_days(IDLE_CALENDAR_DAYS, calendars=cals),
+        days=ambient.get_days(int(_display()["days"]), calendars=cals),
         calendars=cals,
     )
     _idle_cache[db.panel.get()] = {"png": png, "at": now}
@@ -1478,11 +1509,14 @@ def _idle_due() -> bool:
     on yesterday until the next button press, possibly days later.
     """
     state = db.get_states(["last_press_at", "showing", "idle_shown_date"])
+    after = _display()["idle_after"]
+    if after == "never" and state["showing"] != "idle":
+        return False
     last = state["last_press_at"]
-    if last:
+    if last and after != "never":
         try:
             idle_for = datetime.now(timezone.utc) - datetime.fromisoformat(last)
-            if idle_for.total_seconds() < IDLE_AFTER_MINUTES * 60:
+            if idle_for.total_seconds() < int(after) * 60:
                 return False
         except ValueError:
             pass

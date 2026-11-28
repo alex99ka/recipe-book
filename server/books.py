@@ -11,6 +11,8 @@ Book keys:
                                a household recreated under a deleted one's id
                                does not inherit its book.
   user:<uid>                   someone in no household.
+  shared:<random>              a book people share across households; its
+                               members are in book_members.
 """
 import dataclasses
 import hashlib
@@ -157,6 +159,19 @@ ALTER TABLE app_users ADD COLUMN IF NOT EXISTS display_name TEXT NOT NULL DEFAUL
 -- The app's language as last used, for the pushes sent to them.
 ALTER TABLE app_users ADD COLUMN IF NOT EXISTS lang TEXT NOT NULL DEFAULT 'he';
 -- A name for a friend that only [owner_uid] sees ("Mom"); it beats the friend's own.
+-- Who is in a shared book (kind 'shared'). Any member may add another, from
+-- their friends or household; a member leaves on their own.
+CREATE TABLE IF NOT EXISTS book_members (
+    book_key   TEXT NOT NULL REFERENCES books(book_key),
+    uid        TEXT NOT NULL,
+    added_by   TEXT NOT NULL DEFAULT '',
+    added_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (book_key, uid)
+);
+CREATE INDEX IF NOT EXISTS book_members_uid ON book_members (uid);
+-- The avatar someone picked (0-18, the images both apps ship); NULL = the
+-- default each app works out from the uid.
+ALTER TABLE app_users ADD COLUMN IF NOT EXISTS avatar SMALLINT;
 CREATE TABLE IF NOT EXISTS friend_aliases (
     owner_uid TEXT NOT NULL,
     uid       TEXT NOT NULL,
@@ -220,7 +235,8 @@ def books_for(user: accounts.User, households_: Optional[list] = None) -> list[d
                     "title": user.name or "הספר שלי"})
     for b in out:
         ensure_book(b["key"], b["kind"], b["title"])
-    return out
+    # Shared books after: a friend's copy still lands in the first, own book.
+    return out + shared_books_of(user.uid)
 
 
 def ensure_book(key: str, kind: str, title: str):
@@ -229,6 +245,54 @@ def ensure_book(key: str, kind: str, title: str):
             "INSERT INTO books (book_key, kind, title) VALUES (%s, %s, %s) "
             "ON CONFLICT (book_key) DO UPDATE SET title = excluded.title",
             (key, kind, title))
+
+
+# ---------- shared books ----------
+
+def create_shared(title: str, uid: str) -> str:
+    key = f"shared:{secrets.token_hex(8)}"
+    with db.get_conn() as conn:
+        conn.execute("INSERT INTO books (book_key, kind, title) VALUES (%s, 'shared', %s)",
+                     (key, title))
+        conn.execute("INSERT INTO book_members (book_key, uid, added_by) VALUES (%s, %s, %s)",
+                     (key, uid, uid))
+    return key
+
+
+def shared_books_of(uid: str) -> list[dict]:
+    """The shared books uid is in, oldest first, each with its members."""
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            "SELECT b.book_key, b.title, m2.uid, u.avatar, "
+            "  coalesce(nullif(u.display_name, ''), nullif(u.name, ''), u.email, '') AS name "
+            "FROM book_members m JOIN books b ON b.book_key = m.book_key "
+            "JOIN book_members m2 ON m2.book_key = m.book_key "
+            "LEFT JOIN app_users u ON u.uid = m2.uid "
+            "WHERE m.uid = %s ORDER BY b.created_at, b.book_key, m2.added_at", (uid,)).fetchall()
+    out: dict[str, dict] = {}
+    for r in rows:
+        b = out.setdefault(r["book_key"], {"key": r["book_key"], "kind": "shared",
+                                           "title": r["title"], "members": []})
+        b["members"].append({"uid": r["uid"], "name": r["name"], "avatar": r["avatar"]})
+    return list(out.values())
+
+
+def add_member(book_key: str, uid: str, by: str):
+    with db.get_conn() as conn:
+        conn.execute("INSERT INTO book_members (book_key, uid, added_by) VALUES (%s, %s, %s) "
+                     "ON CONFLICT DO NOTHING", (book_key, uid, by))
+
+
+def remove_member(book_key: str, uid: str):
+    """shortcut: the last one out leaves the book and its recipes in place, unseen;
+    delete them here if empty shared books start to pile up."""
+    with db.get_conn() as conn:
+        conn.execute("DELETE FROM book_members WHERE book_key = %s AND uid = %s", (book_key, uid))
+
+
+def rename_book(book_key: str, title: str):
+    with db.get_conn() as conn:
+        conn.execute("UPDATE books SET title = %s WHERE book_key = %s", (title, book_key))
 
 
 # ---------- ownership ----------
@@ -273,7 +337,7 @@ def comments_on(recipe_ids: list[str]) -> list[dict]:
         return []
     with db.get_conn() as conn:
         return conn.execute(
-            "SELECT c.id, c.recipe_id, c.uid, c.body, c.created_at, "
+            "SELECT c.id, c.recipe_id, c.uid, c.body, c.created_at, u.avatar, "
             "  coalesce(nullif(u.display_name, ''), nullif(u.name, ''), u.email, '') AS author "
             "FROM recipe_comments c LEFT JOIN app_users u ON u.uid = c.uid "
             "WHERE c.recipe_id = ANY(%s) ORDER BY c.created_at, c.id", (recipe_ids,)).fetchall()
@@ -455,6 +519,11 @@ def shown_name(u: Optional[dict]) -> str:
     return u.get("display_name") or u.get("name") or u.get("email") or ""
 
 
+def set_avatar(uid: str, avatar: Optional[int]):
+    with db.get_conn() as conn:
+        conn.execute("UPDATE app_users SET avatar = %s WHERE uid = %s", (avatar, uid))
+
+
 def set_display_name(uid: str, name: str):
     with db.get_conn() as conn:
         conn.execute("UPDATE app_users SET display_name = %s WHERE uid = %s", (name, uid))
@@ -509,7 +578,7 @@ def set_blocked(uid: str, blocked: bool) -> bool:
 def user(uid: str) -> Optional[dict]:
     with db.get_conn() as conn:
         return conn.execute(
-            "SELECT uid, email, name, display_name, lang FROM app_users WHERE uid = %s",
+            "SELECT uid, email, name, display_name, lang, avatar FROM app_users WHERE uid = %s",
             (uid,)).fetchone()
 
 
@@ -571,7 +640,7 @@ def household_mates(uid: str) -> set[str]:
 def friends_of(uid: str) -> list[dict]:
     with db.get_conn() as conn:
         return conn.execute(
-            "SELECT u.uid, u.name, u.email, u.display_name FROM friendships f "
+            "SELECT u.uid, u.name, u.email, u.display_name, u.avatar FROM friendships f "
             "JOIN app_users u ON u.uid = CASE WHEN f.uid_a = %s THEN f.uid_b ELSE f.uid_a END "
             "WHERE %s IN (f.uid_a, f.uid_b) ORDER BY f.created_at", (uid, uid)).fetchall()
 

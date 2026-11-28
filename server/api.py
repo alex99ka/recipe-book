@@ -122,6 +122,12 @@ class Ctx:
         self.keys = {b["key"] for b in books_}
 
     @property
+    def quota_key(self) -> str:
+        """Whose monthly cap a new recipe counts against: in a shared book, the
+        caller's own book's, or every new shared book would be a fresh cap."""
+        return self.books[0]["key"] if self.book["kind"] == "shared" else self.book["key"]
+
+    @property
     def admin(self) -> bool:
         return accounts.is_admin(self.user.uid)
 
@@ -488,9 +494,11 @@ def me(ctx: Ctx = Depends(current)):
         "uid": ctx.user.uid, "email": ctx.user.email, "name": ctx.user.name,
         # The name friends see; '' = the Google name above.
         "displayName": (books.user(ctx.user.uid) or {}).get("display_name") or "",
+        # 0-18, or None for the default the apps work out from the uid.
+        "avatar": (books.user(ctx.user.uid) or {}).get("avatar"),
         "admin": ctx.admin,
         "books": ctx.books, "book": ctx.book["key"],
-        "createsThisMonth": books.creates_this_month(ctx.book["key"]),
+        "createsThisMonth": books.creates_this_month(ctx.quota_key),
         "createsPerMonth": None if ctx.admin else MAX_CREATES_PER_MONTH,
         "inbox": len(books.inbox_for(ctx.user.uid)),
         # This book owns the TRMNL panel, so its calendars can be managed here.
@@ -506,6 +514,10 @@ class PushToken(BaseModel):
 
 class MePatch(BaseModel):
     displayName: Optional[str] = None
+    avatar: Optional[int] = None             # 0-18; -1 goes back to the default
+
+
+AVATARS = 19                         # twelve foods, then pictures Alex supplied (the apps ship them)
 
 
 @router.patch("/me")
@@ -513,6 +525,10 @@ def update_me(body: MePatch, ctx: Ctx = Depends(current)):
     """The name friends see; '' goes back to the Google name."""
     if body.displayName is not None:
         books.set_display_name(ctx.user.uid, " ".join(body.displayName.split())[:40])
+    if body.avatar is not None:
+        if not -1 <= body.avatar < AVATARS:
+            raise ApiError(422, "bad_avatar", "הדמות לא קיימת.")
+        books.set_avatar(ctx.user.uid, None if body.avatar < 0 else body.avatar)
     return me(ctx)
 
 
@@ -845,7 +861,7 @@ class NewRecipe(BaseModel):
 
 def _check_quota(ctx: Ctx):
     _limit(ctx.user.uid, "create")
-    if not ctx.admin and books.creates_this_month(ctx.book["key"]) >= MAX_CREATES_PER_MONTH:
+    if not ctx.admin and books.creates_this_month(ctx.quota_key) >= MAX_CREATES_PER_MONTH:
         raise ApiError(429, "monthly_cap",
                        f"הגעתם למכסה של {MAX_CREATES_PER_MONTH} מתכונים חדשים החודש.")
 
@@ -854,7 +870,7 @@ def _created(ctx: Ctx, slug: str, with_photo: bool = False,
              collection_ids: tuple[int, ...] = ()) -> JSONResponse:
     r = mealie_client.get_recipe(slug)
     books.add_recipe(r["id"], r["slug"], ctx.book["key"], ctx.user.uid)
-    books.count_create(ctx.book["key"])
+    books.count_create(ctx.quota_key)
     for cid in collection_ids:
         books.add_to_collection(cid, r["id"])
     _after_create(r["slug"], with_photo, (ctx.user.uid, r["id"]))
@@ -1284,10 +1300,10 @@ def _name(u: Optional[dict]) -> str:
     return books.shown_name(u)
 
 
-def _person(uid: str, chosen: str, aliases: dict) -> dict:
+def _person(uid: str, chosen: str, aliases: dict, avatar: Optional[int] = None) -> dict:
     """How [uid] shows to the caller: their alias for them, else the name they chose."""
     return {"uid": uid, "name": aliases.get(uid) or chosen, "chosen": chosen,
-            "alias": aliases.get(uid, "")}
+            "alias": aliases.get(uid, ""), "avatar": avatar}
 
 
 @router.get("/friends")
@@ -1296,11 +1312,12 @@ def list_friends(mates: bool = False, ctx: Ctx = Depends(current)):
     book already: shown, never sent to or removed. Old apps don't ask for them."""
     housemates = books.household_mates(ctx.user.uid)
     aliases = books.aliases_of(ctx.user.uid)
-    out = [_person(f["uid"], _name(f), aliases) for f in books.friends_of(ctx.user.uid)
+    out = [_person(f["uid"], _name(f), aliases, f["avatar"]) for f in books.friends_of(ctx.user.uid)
            if f["uid"] not in housemates]
     if mates:
         for uid in sorted(housemates):
-            out.append({**_person(uid, _name(books.user(uid)) or _auth_name(uid), aliases),
+            u = books.user(uid)
+            out.append({**_person(uid, _name(u) or _auth_name(uid), aliases, (u or {}).get("avatar")),
                         "mate": True})
     return out
 
@@ -1421,15 +1438,17 @@ def _friend_book(ctx: Ctx, to_uid: str) -> str:
         raise ApiError(503, "accounts_unavailable", "לא הצלחתי לבדוק את החשבון של החבר כרגע. נסו שוב מאוחר יותר.")
 
 
-def _copy(row: dict, dest_key: str, from_uid: str, to_uid: str) -> tuple[str, str]:
+def _copy(row: dict, dest_key: str, from_uid: str, to_uid: Optional[str]) -> tuple[str, str]:
     """Copies a recipe into another book with its photo, Hebrew and prices, so
-    the copy costs no Claude call. Returns (new id, Hebrew title)."""
+    the copy costs no Claude call. Returns (new id, Hebrew title). [to_uid]
+    None: a copy into one of the caller's own books, not sent to anyone."""
     r = _get(row)
     try:
         new = mealie_client.get_recipe(mealie_client.duplicate_recipe(r["slug"], r["name"]))
     except requests.RequestException:
         raise ApiError(502, "backend_unavailable", "שגיאה בהעתקת המתכון.")
-    books.claim_copy(new["id"], new["slug"], dest_key, from_uid, row["recipe_id"], to_uid)
+    books.claim_copy(new["id"], new["slug"], dest_key, from_uid,
+                     row["recipe_id"] if to_uid else None, to_uid)
     tr = db.get_translation(r["slug"])
     if tr:
         # Stamped with the copy's own updatedAt, or it would look stale and be redone.
@@ -1444,6 +1463,68 @@ def _copy(row: dict, dest_key: str, from_uid: str, to_uid: str) -> tuple[str, st
     if prices:
         db.set_prices(new["id"], prices)
     return new["id"], tr["title_he"] if tr else r.get("name", "")
+
+
+class CopyBody(BaseModel):
+    book: str
+
+
+@router.post("/recipes/{recipe_id}/copy", status_code=201)
+def copy_recipe(recipe_id: str, body: CopyBody, ctx: Ctx = Depends(current)):
+    """A copy into another book the caller is in (a shared one, or back)."""
+    row = _owned(ctx, recipe_id)
+    if body.book not in ctx.keys or body.book == row["book_key"]:
+        raise ApiError(404, "not_found", "הספר לא נמצא.")
+    _limit(ctx.user.uid, "send")
+    new_id, _ = _copy(row, body.book, ctx.user.uid, None)
+    return {"id": new_id}
+
+
+# ---------- routes: shared books ----------
+
+class BookBody(BaseModel):
+    title: str
+
+
+class MemberBody(BaseModel):
+    uid: str
+
+
+def _shared(ctx: Ctx, key: str) -> dict:
+    b = next((b for b in ctx.books if b["key"] == key and b["kind"] == "shared"), None)
+    if not b:
+        raise ApiError(404, "not_found", "הספר לא נמצא.")
+    return b
+
+
+@router.post("/books", status_code=201)
+def create_book(body: BookBody, ctx: Ctx = Depends(current)):
+    _limit(ctx.user.uid, "invite")
+    return {"key": books.create_shared(_title(body.title), ctx.user.uid)}
+
+
+@router.patch("/books/{key}", status_code=204)
+def rename_book(key: str, body: BookBody, ctx: Ctx = Depends(current)):
+    books.rename_book(_shared(ctx, key)["key"], _title(body.title))
+    return Response(status_code=204)
+
+
+@router.post("/books/{key}/members", status_code=204)
+def add_member(key: str, body: MemberBody, ctx: Ctx = Depends(current)):
+    """Any member adds someone they know: a friend or someone in their household."""
+    b = _shared(ctx, key)
+    if not (books.user(body.uid) and (books.are_friends(ctx.user.uid, body.uid)
+                                      or body.uid in books.household_mates(ctx.user.uid))):
+        raise ApiError(404, "not_friend", "החבר לא נמצא.")
+    _limit(ctx.user.uid, "invite")
+    books.add_member(b["key"], body.uid, ctx.user.uid)
+    return Response(status_code=204)
+
+
+@router.delete("/books/{key}/members/me", status_code=204)
+def leave_book(key: str, ctx: Ctx = Depends(current)):
+    books.remove_member(_shared(ctx, key)["key"], ctx.user.uid)
+    return Response(status_code=204)
 
 
 @router.post("/recipes/{recipe_id}/send", status_code=201)
@@ -1517,6 +1598,7 @@ def _comment_out(c: dict, ctx: Ctx, aliases: Optional[dict] = None) -> dict:
     if aliases is None:
         aliases = books.aliases_of(ctx.user.uid)
     return {"id": c["id"], "author": aliases.get(c["uid"]) or c["author"], "body": c["body"],
+            "uid": c["uid"], "avatar": c.get("avatar"),
             "mine": c["uid"] == ctx.user.uid, "createdAt": c["created_at"].isoformat()}
 
 
@@ -1765,6 +1847,9 @@ def _panel_view() -> dict:
             "last_seen_at": db.get_state("last_seen_at"),
             "idle_queued": db.get_state("force_idle") == "1",
             "font": style["font"], "scale": style["scale"],
+            # The screen settings: {key: value}; what each key allows is in app.DISPLAY.
+            "display": style["display"],
+            "displayOptions": {k: list(v) for k, v in web.DISPLAY.items()},
             "fonts": [{"key": k, "label": v[0]} for k, v in fonts.FONTS.items()],
             "scales": [{"key": k, "label": v} for k, v in fonts.SCALES.items()]}
 
@@ -1772,6 +1857,7 @@ def _panel_view() -> dict:
 class StyleBody(BaseModel):
     font: str = ""
     scale: str = ""
+    display: dict[str, str] = {}            # only the keys that change
 
 
 @router.patch("/panel")
@@ -1780,8 +1866,11 @@ def set_panel_style(body: StyleBody, ctx: Ctx = Depends(current)):
     p = _panel_book(ctx)
     if (body.font and body.font not in fonts.FONTS) or (body.scale and body.scale not in fonts.SCALES):
         raise ApiError(422, "bad_style", "אין גופן או גודל כזה.")
+    allowed = _web().DISPLAY
+    if any(body.display.get(k) not in allowed.get(k, ()) for k in body.display):
+        raise ApiError(422, "bad_style", "אין הגדרה כזו למסך.")
     with db.on_panel(p):
-        _web()._apply_style(body.font, body.scale)
+        _web()._apply_style(body.font, body.scale, body.display)
         return _panel_view()
 
 

@@ -60,7 +60,7 @@
   }
   ul, ol {
     font-size: calc(17px * var(--scale));
-    line-height: 1.5;
+    line-height: {{ line_height }};
     padding-inline-start: 22px;
   }
   ol { flex: 1.4; }
@@ -69,12 +69,14 @@
 </head>
 <body>
   <h1>{{ title }}</h1>
+  {% if display.meta == 'on' or (qty_scale and qty_scale > 1) or low_battery %}
   <div class="meta">
     {% if qty_scale and qty_scale > 1 %}<span class="scaled-by">כמות ×{{ qty_scale }}</span>{% endif %}
-    {% if servings %}<span>מנות: {{ servings }}</span>{% endif %}
-    {% if time_minutes %}<span>זמן הכנה: {{ time_minutes }}</span>{% endif %}
+    {% if display.meta == 'on' and servings %}<span>מנות: {{ servings }}</span>{% endif %}
+    {% if display.meta == 'on' and time_minutes %}<span>זמן הכנה: {{ time_minutes }}</span>{% endif %}
     {% if low_battery %}<span class="low-battery">🔋 סוללה חלשה</span>{% endif %}
   </div>
+  {% endif %}
   <div class="columns">
     <div class="col">
       <h2>מצרכים</h2>
@@ -84,9 +86,9 @@
     </div>
     <div class="col" style="flex: 1.4;">
       <h2>הוראות הכנה</h2>
-      <ol>
+      {% if display.numbers == 'on' %}<ol>{% else %}<ul>{% endif %}
         {% for step in steps %}<li>{{ step }}</li>{% endfor %}
-      </ol>
+      {% if display.numbers == 'on' %}</ol>{% else %}</ul>{% endif %}
     </div>
   </div>
 </body>

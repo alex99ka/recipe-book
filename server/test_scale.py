@@ -1,80 +1,101 @@
-"""Check both ingredient scalers against one shared table of cases.
+"""Check scaling.py against the app's table of cases.
 
-The rules exist twice — static/js/scale.js for instant feedback in the app, and
-scaling.py because the e-ink render happens server-side. Two copies drift unless
-something holds them together, so both are tested here against the same
-expectations: change one and this fails until the other follows.
+The same parser is in the app (lib/recipes/scaling.dart) for the recipe page and
+here for the screen. These cases are copied from the app's
+test/scaling_test.dart: change one table, change both, or the app and the
+screen will show different amounts. They are the quantity formats these
+recipes actually use; a silent error changes what someone puts in a pot.
 
-The cases are the quantity formats these recipes actually use. A silent error
-changes what someone puts in a pot.
-
-    docker exec recipe-server python test_scale.py
+    docker exec recipe-server python -m pytest test_scale.py
 """
-from playwright.sync_api import sync_playwright
+import pytest
 
 import scaling
 
-# (input, expected at x2)
+# (line, x2, x3)
 CASES = [
-    ("2 קילו אסאדו", "4 קילו אסאדו"),
-    ("1/2 כפית סודה", "1 כפית סודה"),
-    ("¹/₂ כוס קמח", "1 כוס קמח"),                      # superscript, from PDFs
-    ("½ כוס חלב", "1 כוס חלב"),                        # vulgar fraction
-    ("240 מל רוטב", "480 מל רוטב"),
-    ("1 1/2 כפיות טימין", "3 כפיות טימין"),             # mixed number
-    ("2-3 שיני שום", "4-6 שיני שום"),                   # range: both ends scale
-    ("1/4 כוס (60 מל) מים", "1/2 כוס (120 מל) מים"),    # two amounts on one line
-    ("0.5 ליטר חלב", "1 ליטר חלב"),
-    ("3/4 כוס סוכר", "1 1/2 כוס סוכר"),                 # fraction -> mixed
-    ("1/3 כוס שמן", "2/3 כוס שמן"),
-    ("כף מלח גס", "×2 כף מלח גס"),                      # nothing to multiply
+    ("2 קילו אסאדו", "4 קילו אסאדו", "6 קילו אסאדו"),
+    ("1/2 כפית סודה", "1 כפית סודה", "1 1/2 כפיות סודה"),
+    ("¹/₂ כוס קמח", "1 כוס קמח", "1 1/2 כוסות קמח"),
+    ("½ כוס חלב", "1 כוס חלב", "1 1/2 כוסות חלב"),
+    ("240 מל רוטב", "480 מל רוטב", "720 מל רוטב"),
+    ("1 1/2 כפיות טימין", "3 כפיות טימין", "4 1/2 כפיות טימין"),
+    ("2-3 שיני שום", "4-6 שיני שום", "6-9 שיני שום"),
+    ("1/4 כוס (60 מל) מים", "1/2 כוס (120 מל) מים", "3/4 כוס (180 מל) מים"),
+    ("0.5 ליטר חלב", "1 ליטר חלב", "1 1/2 ליטר חלב"),
+    ("3/4 כוס סוכר", "1 1/2 כוסות סוכר", "2 1/4 כוסות סוכר"),
+    ("1/3 כוס שמן", "2/3 כוס שמן", "1 כוס שמן"),
+    ("כף מלח גס", "2 כפות מלח גס", "3 כפות מלח גס"),
+    ("לבלילה: כוס חד-פעמית (200 מ\"ל) קמח רגיל", "לבלילה: 2 כוסות חד-פעמיות (400 מ\"ל) קמח רגיל", "לבלילה: 3 כוסות חד-פעמיות (600 מ\"ל) קמח רגיל"),
+    ("לבלילה: כוס חד-פעמית (200 מ\"ל) קמח תופח (או 2 כוסות קמח רגיל וחצי שקית אבקת אפייה)", "לבלילה: 2 כוסות חד-פעמיות (400 מ\"ל) קמח תופח (או 4 כוסות קמח רגיל ושקית אבקת אפייה)", "לבלילה: 3 כוסות חד-פעמיות (600 מ\"ל) קמח תופח (או 6 כוסות קמח רגיל ו-1 1/2 שקיות אבקת אפייה)"),
+    ("לבלילה: 2 ביצים", "לבלילה: 4 ביצים", "לבלילה: 6 ביצים"),
+    ("לבלילה: 4 כפות חומץ", "לבלילה: 8 כפות חומץ", "לבלילה: 12 כפות חומץ"),
+    ("לבלילה: 100 מ\"ל סודה (מים מוגזים)", "לבלילה: 200 מ\"ל סודה (מים מוגזים)", "לבלילה: 300 מ\"ל סודה (מים מוגזים)"),
+    ("לבלילה: כף חרדל", "לבלילה: 2 כפות חרדל", "לבלילה: 3 כפות חרדל"),
+    ("לבלילה: מלח ופלפל", "לבלילה: מלח ופלפל", "לבלילה: מלח ופלפל"),
+    ("חזה עוף פרוס לשניצלים", "×2 חזה עוף פרוס לשניצלים", "×3 חזה עוף פרוס לשניצלים"),
+    ("שמן לטיגון", "שמן לטיגון", "שמן לטיגון"),
+    ("כוס וחצי קמח", "3 כוסות קמח", "4 1/2 כוסות קמח"),
+    ("שתי כפות סוכר", "4 כפות סוכר", "6 כפות סוכר"),
+    ("מיץ מחצי לימון", "מיץ מלימון", "מיץ מ-1 1/2 לימונים"),
+    ("1 בצל גדול", "2 בצלים גדולים", "3 בצלים גדולים"),
+    ("שן שום", "2 שיני שום", "3 שיני שום"),
+    ("קורט מלח", "2 קורטים מלח", "3 קורטים מלח"),
+    ("תבנית 26 ס\"מ", "×2 תבנית 26 ס\"מ", "×3 תבנית 26 ס\"מ"),
+    ("2 תפוחי אדמה", "4 תפוחי אדמה", "6 תפוחי אדמה"),
+    ("1 תפוח אדמה", "2 תפוחי אדמה", "3 תפוחי אדמה"),
+    ("לציר:", "לציר:", "לציר:"),
+    ("750 מ״ל חלב סויה", "1500 מ״ל חלב סויה", "2250 מ״ל חלב סויה"),
+    ("2–3 שיני שום", "4–6 שיני שום", "6–9 שיני שום"),
+    ("כפית מלח גדושה 1", "כפית מלח גדושה 2", "כפית מלח גדושה 3"),
+    ("כוס קשיו 1/4 (40 גרם)", "כוס קשיו 1/2 (80 גרם)", "כוס קשיו 3/4 (120 גרם)"),
+    ("1 פטריית מלך היער – פרוסה דק", "2 פטריית מלך היער – פרוסה דק", "3 פטריית מלך היער – פרוסה דק"),
+    ("1 בטטה חתוכה לקוביות", "2 בטטות חתוכות לקוביות", "3 בטטות חתוכות לקוביות"),
+    ("פרוסת לחם", "2 פרוסות לחם", "3 פרוסות לחם"),
+    ("כחצי כוס מים קרים", "ככוס מים קרים", "כ-1 1/2 כוסות מים קרים"),
+    ("שלושת רבעי כפית חרדל", "1 1/2 כפיות חרדל", "2 1/4 כפיות חרדל"),
+    ("לכל ליטר מים רותחים: 2 כפות מלח", "לכל ליטר מים רותחים: 4 כפות מלח", "לכל ליטר מים רותחים: 6 כפות מלח"),
+    ("200 גרם (1.5 כוס פחות כף) קמח", "400 גרם (3 כוסות פחות 2 כפות) קמח", "600 גרם (4 1/2 כוסות פחות 3 כפות) קמח"),
+    ("10 ס\"מ בצל ירוק", "20 ס\"מ בצל ירוק", "30 ס\"מ בצל ירוק"),
+    ("חתיכת ג'ינג'ר בגודל 2.5 ס\"מ", "2 חתיכות ג'ינג'ר בגודל 2.5 ס\"מ", "3 חתיכות ג'ינג'ר בגודל 2.5 ס\"מ"),
+    ("חצי קופסת חלב מרוכז", "קופסת חלב מרוכז", "1 1/2 קופסאות חלב מרוכז"),
+    ("1% מהמסה של סודיום אלגינט", "1% מהמסה של סודיום אלגינט", "1% מהמסה של סודיום אלגינט"),
+    ("לתוספות: תפוח אחד", "לתוספות: 2 תפוחים", "לתוספות: 3 תפוחים"),
+    ("להברשה: ביצה עם מעט שמן", "להברשה: ביצה עם מעט שמן", "להברשה: ביצה עם מעט שמן"),
+    ("מעל: פירורי לחם — לפי הרצון", "מעל: פירורי לחם — לפי הרצון", "מעל: פירורי לחם — לפי הרצון"),
+    ("Кляр: 4 ст. л. уксуса", "Кляр: 8 ст. л. уксуса", "Кляр: 12 ст. л. уксуса"),
+    ("Кляр: 0,5 стакана содовой", "Кляр: 1 стакан содовой", "Кляр: 1 1/2 стакана содовой"),
+    ("Кляр: 2 яйца", "Кляр: 4 яйца", "Кляр: 6 яиц"),
+    ("Кляр: 1 одноразовый стакан обычной муки", "Кляр: 2 одноразовых стакана обычной муки", "Кляр: 3 одноразовых стакана обычной муки"),
+    ("полпакета разрыхлителя", "1 пакет разрыхлителя", "1 1/2 пакета разрыхлителя"),
+    ("соль и перец", "соль и перец", "соль и перец"),
+    ("1 tbsp mustard", "2 tbsp mustard", "3 tbsp mustard"),
+    ("1 cup flour", "2 cups flour", "3 cups flour"),
+    ("1 Cup flour", "2 cups flour", "3 cups flour"),
+    ("a pinch of salt", "2 pinches of salt", "3 pinches of salt"),
+    ("half a cup of milk", "1 cup of milk", "1 1/2 cups of milk"),
+    ("2 large eggs", "4 large eggs", "6 large eggs"),
+    ("1 can chopped tomatoes", "2 cans chopped tomatoes", "3 cans chopped tomatoes"),
+    ("salt and pepper to taste", "salt and pepper to taste", "salt and pepper to taste"),
 ]
 
 
-def check_python():
-    fails = []
-    for src, want in CASES:
-        got = scaling.scale_ingredients([src], 2)[0]
-        if got != want:
-            fails.append((src, want, got))
-    return fails
+@pytest.mark.parametrize("line,x2,x3", CASES)
+def test_scales_like_the_app(line, x2, x3):
+    assert scaling.scale_ingredients([line], 2) == [x2]
+    assert scaling.scale_ingredients([line], 3) == [x3]
 
 
-def check_js():
-    lis = "".join(f"<li>{src}</li>" for src, _ in CASES)
-    html = (
-        "<ul class='ing' id='ingList'>" + lis + "</ul>"
-        "<div class='scalebar'><button class='scalebtn' data-factor='2'>x2</button></div>"
-        "<input id='scaleCustom' type='number' value='1'>"
-        "<div id='scaleBadge' hidden></div>"
-    )
-    with sync_playwright() as p:
-        b = p.chromium.launch()
-        pg = b.new_page()
-        pg.goto("http://localhost:8000/")      # same origin so the script loads
-        pg.set_content(html)
-        pg.add_script_tag(url="/static/js/scale.js")
-        # set_content fires DOMContentLoaded before the script attaches.
-        pg.evaluate("() => document.dispatchEvent(new Event('DOMContentLoaded'))")
-        pg.click(".scalebtn")
-        got = pg.evaluate(
-            "() => [...document.querySelectorAll('#ingList li')].map(l => l.textContent.trim())")
-        b.close()
-    return [(src, want, have) for (src, want), have in zip(CASES, got) if have != want]
+def test_x1_leaves_every_line_exactly_as_written():
+    lines = [line for line, _, _ in CASES]
+    assert scaling.scale_ingredients(lines, 1) == lines
 
 
-def main():
-    failed = 0
-    for name, fails in (("python", check_python()), ("javascript", check_js())):
-        if fails:
-            failed += len(fails)
-            print(f"{name}: {len(fails)} failure(s)")
-            for src, want, got in fails:
-                print(f"  {src}\n     want: {want}\n     got : {got}")
-        else:
-            print(f"{name}: {len(CASES)}/{len(CASES)} passed")
-    return 1 if failed else 0
+def test_amounts_are_values_not_text():
+    line = scaling.parse_ingredient('לבלילה: כוס חד-פעמית (200 מ"ל) קמח רגיל')
+    assert [(a.value, a.noun.forms[0]) for a in line.amounts] == [(1.0, "כוס"), (200.0, 'מ"ל')]
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+def test_servings_still_scale():
+    assert scaling.scale_servings("4 מנות", 2) == "8 מנות"
+    assert scaling.scale_servings("מגש", 2) == "מגש ×2"

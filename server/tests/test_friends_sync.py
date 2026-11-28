@@ -85,9 +85,9 @@ def test_friends_lists_the_household_only_when_asked(client):
     befriend(client)
     h = auth("tok-alex")
     client.get("/api/v1/me", headers=auth("tok-avital"))
-    assert client.get("/api/v1/friends", headers=h).json() == [{"uid": "friend", "name": "Friend", "chosen": "Friend", "alias": ""}]
+    assert client.get("/api/v1/friends", headers=h).json() == [{"uid": "friend", "name": "Friend", "chosen": "Friend", "alias": "", "avatar": None}]
     assert client.get("/api/v1/friends?mates=1", headers=h).json() == [
-        {"uid": "friend", "name": "Friend", "chosen": "Friend", "alias": ""}, {"uid": "avital", "name": "Avital", "chosen": "Avital", "alias": "", "mate": True}]
+        {"uid": "friend", "name": "Friend", "chosen": "Friend", "alias": "", "avatar": None}, {"uid": "avital", "name": "Avital", "chosen": "Avital", "alias": "", "avatar": None, "mate": True}]
 
 
 def test_cors_allows_the_todo_web_app(client):

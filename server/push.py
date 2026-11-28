@@ -52,6 +52,10 @@ def readers(book_key: str) -> set[str]:
     (books.households keeps them; only people who used the app have tokens)."""
     if book_key.startswith("user:"):
         return {book_key[5:]}
+    if book_key.startswith("shared:"):
+        with db.get_conn() as conn:
+            return {r["uid"] for r in conn.execute(
+                "SELECT uid FROM book_members WHERE book_key = %s", (book_key,)).fetchall()}
     hid = book_key.split(":")[1]
     with db.get_conn() as conn:
         rows = conn.execute("SELECT uid FROM app_users WHERE households @> %s::jsonb",

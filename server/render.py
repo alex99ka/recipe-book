@@ -30,7 +30,12 @@ def _style(style: dict | None) -> dict:
     """Font family + size multiplier for a render, with defaults filled in."""
     style = style or {}
     font = fonts.resolve(style.get("font", fonts.DEFAULT_FONT))
-    return {"font": font, "scale": fonts.scale_factor(style.get("scale", fonts.DEFAULT_SCALE))}
+    # The app's screen settings (app.DISPLAY); missing keys look as the panel always did.
+    display = {"layout": "columns", "spacing": "normal", "meta": "on", "numbers": "on",
+               "weather": "on", "battery": "on", **(style.get("display") or {})}
+    return {"font": font, "scale": fonts.scale_factor(style.get("scale", fonts.DEFAULT_SCALE)),
+            "display": display,
+            "line_height": {"compact": 1.3, "airy": 1.75}.get(display["spacing"], 1.5)}
 
 
 def _render_html(recipe: dict, low_battery: bool = False, style: dict | None = None,
@@ -51,6 +56,8 @@ def _render_html(recipe: dict, low_battery: bool = False, style: dict | None = N
         font_bold=st["font"]["bold"],
         font_variable=st["font"]["variable"],
         scale=st["scale"],
+        display=st["display"],
+        line_height=st["line_height"],
     )
 
 
@@ -103,7 +110,8 @@ def render_idle_png(weather: dict, events: list, battery=None,
         events=events or [],
         days=days or [],
         calendars=calendars or [],
-        battery=battery,
+        battery=battery if st["display"]["battery"] == "on" else None,
+        show_weather=st["display"]["weather"] == "on",
         font_regular=st["font"]["regular"],
         font_bold=st["font"]["bold"],
         font_variable=st["font"]["variable"],
@@ -168,8 +176,10 @@ def _lines(value: str) -> list[str]:
     return [line for line in (value or "").splitlines() if line.strip()]
 
 
-def _meta_line(recipe, scale: int = 1) -> str:
+def _meta_line(recipe, scale: int = 1, style=None) -> str:
     parts = []
+    if _style(style)["display"]["meta"] == "off":
+        return f"כמות ×{scale}" if scale and scale > 1 else ""
     if scale and scale > 1:
         parts.append(f"כמות ×{scale}")
     if recipe.get("servings"):
@@ -188,7 +198,7 @@ def _page_html(recipe, section, items, ordered, start_number, pager, low_battery
         section=section,
         meta=meta,
         items=items,
-        ordered=ordered,
+        ordered=ordered and st["display"]["numbers"] == "on",
         start_number=start_number,
         pager=pager,
         low_battery=low_battery,
@@ -196,6 +206,7 @@ def _page_html(recipe, section, items, ordered, start_number, pager, low_battery
         font_bold=st["font"]["bold"],
         font_variable=st["font"]["variable"],
         scale=st["scale"],
+        line_height=st["line_height"],
     )
 
 
@@ -249,7 +260,10 @@ def _pack(page, recipe, section, items, ordered, low_battery, columns=1, style=N
 
 def _fits_on_one_page(page, recipe, low_battery, style=None, scale=1) -> bool:
     """True if the original two-column layout holds the whole recipe. Short
-    recipes keep that denser look; only long ones get paginated."""
+    recipes keep that denser look; only long ones get paginated, and every one
+    when the screen settings say ingredients above the steps."""
+    if _style(style)["display"]["layout"] == "stacked":
+        return False
     page.set_content(_render_html(recipe, low_battery=low_battery, style=style, scale=scale),
                      wait_until="networkidle")
     return page.evaluate(
@@ -290,7 +304,7 @@ def render_recipe_pages(recipe: dict, low_battery: bool = False, style: dict | N
                 page.set_content(
                     _page_html(recipe, "מצרכים", group, False, 1,
                                f"{n}/{total}", low_battery,
-                               meta=_meta_line(recipe, scale) if n == 1 else "",
+                               meta=_meta_line(recipe, scale, style) if n == 1 else "",
                                columns=2, style=style),
                     wait_until="networkidle",
                 )
