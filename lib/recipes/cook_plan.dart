@@ -5,7 +5,10 @@
 /// clean kitchen. Rules only, no AI call: it reads the recipes' own lines.
 library;
 
+import 'dart:math';
+
 import '../core/i18n.dart';
+import 'scaling.dart';
 
 class CookRecipe {
   const CookRecipe(
@@ -228,19 +231,340 @@ List<String> smallSteps(List<String> steps) => [
         if (part.trim().isNotEmpty) part.trim(),
 ];
 
+/// One ingredient line that names a vegetable, and where it goes.
+class _Use {
+  const _Use(this.line, this.title, this.section);
+  final String line;
+  final String title;
+
+  /// The recipe's own part, "לרוטב" or "עוף"; '' when it has none.
+  final String section;
+  String get bowl => section.isEmpty ? title : '$title ($section)';
+}
+
+// "לרוטב: 2 צרורות מנגולד", a lone "עוף:", a step's "הרוטב: באותה מחבת…".
+final _head = RegExp(r'^((?:[^\s:：\d()]+\s?){1,3})[:：]\s*');
+
+/// "לרוטב" and "הרוטב" are the same part.
+String _bare(String section) => section.trim().replaceFirst(RegExp(r'^[הל]'), '');
+
+/// The ingredient lines without their headings, each with the part it belongs to.
+List<(String section, String line)> sectioned(List<String> lines) {
+  var section = '';
+  final out = <(String, String)>[];
+  for (final raw in lines) {
+    var l = raw.trim();
+    if (RegExp(r'^[^\d]+[:：]$').hasMatch(l)) {
+      section = l.substring(0, l.length - 1).trim(); // "תוספות לגבינת שום ובצל:", however long
+      continue;
+    }
+    if (_head.firstMatch(l) case final m?) {
+      section = m[1]!.trim();
+      l = l.substring(m.end).trim();
+    }
+    if (l.isNotEmpty) out.add((section, l));
+  }
+  return out;
+}
+
+/// How much of a thing a line asks for; "בצל" alone is one onion. Null when it says no amount.
+Amount? _amountOf(String line) =>
+    parseIngredient(line).amounts.firstOrNull ??
+    switch (parseIngredient('1 $line').amounts.firstOrNull) {
+      final a? when a.noun != null => a,
+      _ => null,
+    };
+
+/// The line with its count written out: "בצל" → "1 בצל".
+String _counted(String line) =>
+    parseIngredient(line).amounts.isEmpty && _amountOf(line) != null ? '1 $line' : line;
+
+/// Amounts of one noun added up; null when they differ or one is missing.
+Amount? _total(Iterable<Amount?> amounts) {
+  final all = amounts.toList();
+  if (all.any((a) => a?.noun == null)) return null;
+  if (all.map((a) => a!.noun!.forms.first).toSet().length != 1) return null;
+  var low = 0.0, high = 0.0;
+  var range = false;
+  for (final a in all.cast<Amount>()) {
+    low += a.value;
+    high += a.upTo ?? a.value;
+    range |= a.upTo != null;
+  }
+  return Amount(low, upTo: range ? high : null, noun: all.first!.noun);
+}
+
+/// What to take out for a recipe: every line, the same thing asked twice added up.
+List<String> takeOut(List<String> ingredients) {
+  final groups = <String, List<ParsedIngredient>>{};
+  for (final (_, line) in sectioned(ingredients)) {
+    final p = parseIngredient(_counted(line));
+    (groups[p.parts.map((x) => x is Amount ? '#' : x).join()] ??= []).add(p);
+  }
+  return [
+    for (final same in groups.values)
+      if (same.length == 1 || !_addsUp(same))
+        for (final p in same) p.source
+      else
+        _added(same),
+  ];
+}
+
+/// Every amount of the lines is in one unit: "כף מלח" and "כפית מלח" are not added up.
+bool _addsUp(List<ParsedIngredient> same) => [
+  for (var i = 0; i < same.first.amounts.length; i++) i,
+].every((i) => _total(same.map((p) => p.amounts.elementAt(i))) != null);
+
+/// Lines alike but for their amounts, as one: two "כפית מלח" are "2 כפיות מלח".
+String _added(List<ParsedIngredient> same) {
+  var n = 0;
+  return same.first.parts.map((x) {
+    if (x is! Amount) return x;
+    final i = n++;
+    return _total(same.map((p) => p.amounts.elementAt(i)))?.render(1) ?? x.render(1);
+  }).join();
+}
+
+/// One vegetable for every recipe: how much in all, and a bowl for each part that uses it.
+String _cutStep(_Produce p, List<_Use> uses) {
+  final verb = p.squeeze ? t('סוחטים') : t('חותכים');
+  final bowls = <String, List<String>>{};
+  for (final u in uses) {
+    (bowls[u.bowl] ??= []).add(_counted(u.line));
+  }
+  if (bowls.length == 1) {
+    return t('{0} {1} ל{2}, ושמים בצד בקערה', [verb, bowls.values.single.join(' + '), bowls.keys.single]);
+  }
+  final sum = _total(uses.map((u) => _amountOf(u.line)))?.render(1);
+  final all = sum == null || p.re.hasMatch(sum)
+      ? sum
+      : '$sum ${p.squeeze ? t('מיץ {0}', [t(p.name)]) : t(p.name)}';
+  var i = 0;
+  return (all == null
+          ? t('{0} {1} ל־{2} קערות נפרדות:', [verb, t(p.name), bowls.length])
+          : t('{0} {1}: {2} בסך הכל, ל־{3} קערות נפרדות:', [verb, t(p.name), all, bowls.length])) +
+      bowls.entries.map((b) => '\n${t('• קערה {0}, {1}: {2}', [++i, b.key, b.value.join(' + ')])}').join();
+}
+
+// Words in an ingredient line that are not the ingredient itself.
+const _notNames = {
+  'מה', 'שנותר', 'ריסוס', 'קל', 'קלה', 'של', 'או', 'עם', 'לפי', 'הטעם', 'טעם', 'טרי', 'טרייה',
+  'טריים', 'טריות', 'גדול', 'גדולה', 'גדולים', 'בינוני', 'בינונית', 'קטן', 'קטנה', 'קטנים',
+  'חתוך', 'חתוכה', 'קצוץ', 'קצוצה', 'קצוצים', 'גס', 'דק', 'דקה', 'שימורים', 'אריזת', 'חבילת',
+  'קופסת', 'צנצנת', 'חתיכת', 'עלי', 'גבעולי', 'בגודל', 'מגורר', 'מגוררת', 'מגוררות', 'טחון',
+  'טחונה', 'כתוש', 'ללא', 'עצם', 'עור', 'לבישול', 'לטיגון', 'לקישוט', 'מעט',
+  'of', 'or', 'and', 'fresh', 'large', 'small', 'medium', 'chopped', 'to', 'taste', 'the', 'a',
+  'для', 'или', 'по', 'вкусу', 'свежий', 'свежая', 'крупный', 'мелко',
+};
+
+/// The ingredient's own words in a line, as a step would name it: "4-5 שיני שום מגוררות" → שום.
+List<String> _names(String line) {
+  final words = _words(line);
+  // "2 ביצים", "1 луковица": the noun is the ingredient
+  return words.isNotEmpty ? words : [...?parseIngredient(line).amounts.firstOrNull?.noun?.forms];
+}
+
+List<String> _words(String line) => parseIngredient(line).parts
+    .map((x) => x is Amount ? ' ' : x)
+    .join()
+    .replaceAll(RegExp(r'\([^)]*\)?|[^(]*\)'), ' ')
+    .split(RegExp(r"[^א-תa-zA-Zа-яёА-ЯЁ'׳]+"))
+    .map((w) => w.startsWith('מה') && w.length > 5 ? w.substring(2) : w) // "מהפטרוזיליה"
+    .where((w) => w.length > 1 && !_notNames.contains(w.toLowerCase()))
+    .take(2)
+    .toList();
+
+/// [step] names [word], with a joined Hebrew ה / ו / ב / ל / מ / ש before it and a plural
+/// after it, but not inside a longer word: "סוכר" is not "סוכריות". Russian keeps its endings.
+bool _mentions(String step, String word) => RegExp(
+  '(?<![א-תa-zа-яё])[והבלמשכ]{0,2}${RegExp.escape(word)}'
+  '${RegExp(r'[а-яё]', caseSensitive: false).hasMatch(word) ? '' : r'(?:ים|ות|s|es)?(?![א-תa-z])'}',
+  caseSensitive: false,
+).hasMatch(step);
+
+// "כל רכיבי", "המצרכים", and "הכל" where it is the ingredients: "הכל לבלנדר", "הכל חוץ מהקמח"
+final _allOf = RegExp(
+  r'רכיבי|מצרכי|(?:^|\s)(?:את )?הכו?ל (?=ל|ב|חוץ|פרט|יחד|למעט)|all (?:the )?ingredients|все ингредиенты|все продукты',
+  caseSensitive: false,
+);
+final _except = RegExp(r'פרט ל|חוץ מ|למעט|\bexcept\b|кроме', caseSensitive: false);
+
+/// [s] with joined Hebrew letters taken off its words: "השום" → "שום", for patterns that
+/// want the bare word. The original is matched too, so "בצל" losing its ב does no harm.
+String _unjoined(String s) => s.replaceAll(RegExp(r'(?<![א-ת])(?:ו?[הבלמש]|ו)(?=[א-ת]{3})'), '');
+final _rest = RegExp(
+  r'שאר ה(?:רכיבים|מרכיבים|מצרכים)|(?:the )?rest of the ingredients|remaining ingredients|остальн',
+  caseSensitive: false,
+);
+
+/// The words a step may call a part by: "בצק נפוליטני" is "הבצק", "משחת קארי מסמאן" is "משחת הקארי".
+Iterable<String> _partWords(String section) => section
+    .replaceAll(RegExp('["״׳\'()]'), '')
+    .split(RegExp(r'\s+'))
+    .map(_bare)
+    .where((w) => w.length > 2 && !const {'כנת', 'עבור', 'אופציונלי'}.contains(w));
+
+bool _namesPart(String text, String section) => _partWords(section).any((w) => _mentions(text, w));
+
+/// Words that stand for a kind of ingredient, and what that kind is.
+final _kinds = [
+  (
+    RegExp(r'תבלינ|spices|специ', caseSensitive: false),
+    RegExp(
+      r'מלח|פלפל (?:שחור|לבן|אנגלי)|כמון|כורכום|פפריקה|מסאלה|ראס אל|קינמון|(?<![א-ת])הל(?![א-ת])|בהרט|'
+      r'זעתר|אורגנו|טימין|רוזמרין|חילבה|צ.ילי|ציפורן|מוסקט|קארי|סומק|טחונה|טחון|עלי דפנה|קאלה|'
+      r'salt|pepper|cumin|turmeric|paprika|cinnamon|oregano|thyme|chili|spice|'
+      r'соль|перец|специ|паприк|куркум|корица|тмин',
+      caseSensitive: false,
+    ),
+  ),
+  (
+    RegExp(r'יבשים|dry ingredients|сухие', caseSensitive: false),
+    RegExp(
+      r'קמח|סוכר|אבקת|מלח|קקאו|קורנפלור|עמילן|שיבולת|סודה|שמרים|'
+      r'flour|sugar|baking|cocoa|salt|starch|oats|мука|сахар|разрыхл|соль|какао|крахмал',
+      caseSensitive: false,
+    ),
+  ),
+  (
+    RegExp(r'רטובים|נוזלים|wet ingredients|liquids|жидк', caseSensitive: false),
+    RegExp(
+      r'מים|חלב|שמן|מיץ|ציר|יין|חומץ|סויה|מייפל|סילאן|דבש|תמצית|יוגורט|שמנת|קרם|'
+      r'water|milk|oil|juice|stock|broth|vinegar|syrup|honey|вода|молок|масл|сок|бульон|уксус',
+      caseSensitive: false,
+    ),
+  ),
+  (
+    RegExp(r'(?<![א-ת])ה?ירקות|vegetables|овощ', caseSensitive: false),
+    RegExp(_produce.map((p) => p.pattern).join('|'), caseSensitive: false),
+  ),
+];
+
+// Parts served on the side: what the recipe never places goes to its last step.
+final _sideParts = RegExp(r'קישוט|הגשה|תוספ|garnish|serv|topping|укра|подач', caseSensitive: false);
+
+/// For each of [r]'s small steps, the ingredient lines it uses with their amounts, each line
+/// once. A step finds a line by its name ("השום"), by its part ("כל רכיבי הבצק", "שאר
+/// הרכיבים") or by its kind ("התבלינים", "היבשים"); a line no step finds is set out at the
+/// start, or at the end when it is for serving. [cut] are the lines already in a bowl from
+/// the cutting round.
+// shortcut: names are the ingredient's first words; a step that calls it something else
+// ("הירוקים") finds it only through the leftovers note. Grow _notNames and _kinds when a
+// recipe shows a wrong match.
+List<List<String>> _amountsFor(CookRecipe r, Map<String, _Produce> cut) {
+  final pool = sectioned(r.ingredients);
+  final parts = pool.map((x) => x.$1).toSet();
+  // each sentence with its step's heading ("הרוטב"), the heading itself taken off
+  final sentences = <(String?, String)>[
+    for (final step in r.steps.map((s) => s.trim().replaceFirst(_number, '')))
+      if (!_notes.hasMatch(step))
+        for (final s in step.split(_sentence))
+          if (s.trim().isNotEmpty) (_head.firstMatch(step)?[1], s.trim().replaceFirst(_head, '')),
+  ];
+  // a vegetable is found the way the cutting round finds it: "בצל" is not "בצל ירוק"
+  int score(String s, String line) => switch (cut[line]) {
+    final p? => p.re.hasMatch(s) || p.re.hasMatch(_unjoined(s)) ? 1 : 0,
+    null => _names(line).where((w) => _mentions(s, w)).length,
+  };
+  // "קופסת עגבניות מרוסקות" goes with "העגבניות המרוסקות", not an earlier "רסק העגבניות"
+  final best = [for (final (_, line) in pool) sentences.fold(0, (m, x) => max(m, score(x.$2, line)))];
+  final used = <int>{};
+  final found = <List<int>>[];
+  String? current; // the part the last step worked on
+  for (final (head, whole) in sentences) {
+    // "כל הרכיבים, פרט לריבה": what follows "פרט ל" is left out
+    final cut2 = whole.indexOf(_except);
+    final s = cut2 < 0 ? whole : whole.substring(0, cut2);
+    final but = cut2 < 0 ? '' : whole.substring(cut2);
+    bool leftOut(int i) =>
+        but.isNotEmpty &&
+        (_namesPart(but, pool[i].$1) || _names(pool[i].$2).any((w) => _mentions(but, w)));
+    final mine = <int>{};
+    final inHead = {if (head != null) ...parts.where((p) => p.isNotEmpty && _namesPart(head, p))};
+    // the step's own part when it has one, else the part it is working on
+    Iterable<int> preferred(Iterable<int> ids) {
+      for (final want in [inHead, {?current}]) {
+        final hit = ids.where((i) => want.contains(pool[i].$1));
+        if (hit.isNotEmpty) return hit;
+      }
+      return ids.where((i) => pool[i].$1 == pool[ids.first].$1);
+    }
+
+    // "כל רכיבי הבצק", "מערבבים את כל הרכיבים", "שאר הרכיבים"
+    if (_allOf.hasMatch(s)) {
+      final named = {for (final p in parts) if (p.isNotEmpty && _namesPart(s, p)) p};
+      final these = named.isNotEmpty
+          ? named
+          : inHead.isNotEmpty
+          ? inHead
+          : _rest.hasMatch(s) && current != null
+          ? {current}
+          : {for (final p in parts) if (!_sideParts.hasMatch(p)) p}; // all but what is served on the side
+      for (final (i, (p, _)) in pool.indexed) {
+        if (!used.contains(i) && these.contains(p) && !leftOut(i)) mine.add(i);
+      }
+    }
+    final byName = <String, List<int>>{};
+    for (final (i, (_, line)) in pool.indexed) {
+      if (used.contains(i) || mine.contains(i)) continue;
+      final name = cut[line]?.name ?? _names(line).where((w) => _mentions(s, w)).firstOrNull;
+      if (score(s, line) > 0 && score(s, line) == best[i]) (byName[name!] ??= []).add(i);
+    }
+    // the same thing in two parts (garlic for the chicken and for the sauce): pick one part
+    for (final ids in byName.values) {
+      mine.addAll(preferred(ids));
+    }
+    // "התבלינים", "היבשים": lines of that kind that no step names
+    for (final (word, kind) in _kinds) {
+      if (!word.hasMatch(s)) continue;
+      // a recipe with a part called "רטובים" means that part, whatever is in it
+      final part = parts.where(word.hasMatch).toSet();
+      final ids = [
+        for (final (i, (p, line)) in pool.indexed)
+          if (!used.contains(i) &&
+              !mine.contains(i) &&
+              (part.isNotEmpty ? part.contains(p) : best[i] == 0 && kind.hasMatch(line)))
+            i,
+      ];
+      if (ids.isNotEmpty) mine.addAll(preferred(ids));
+    }
+    used.addAll(mine);
+    if (mine.isNotEmpty) current = pool[mine.reduce(max)].$1;
+    found.add(mine.toList()..sort());
+  }
+
+  String shown(int i) => switch (cut[pool[i].$2]?.squeeze) {
+    null => _counted(pool[i].$2),
+    true => '${_counted(pool[i].$2)} ${t('(סחוט, מהקערה)')}',
+    false => '${_counted(pool[i].$2)} ${t('(חתוך, מהקערה)')}',
+  };
+  final out = [for (final ids in found) ids.map(shown).toList()];
+  if (out.isEmpty) return out;
+  final left = [for (var i = 0; i < pool.length; i++) if (!used.contains(i)) i];
+  final atStart = left.where((i) => !_sideParts.hasMatch(pool[i].$1)).toList();
+  final atEnd = left.where((i) => _sideParts.hasMatch(pool[i].$1)).toList();
+  if (atStart.isNotEmpty) {
+    out.first.add(t('שמים ליד, ההוראות לא אומרות מתי: {0}', [atStart.map(shown).join(' · ')]));
+  }
+  if (atEnd.isNotEmpty) {
+    out.last.add(t('להגשה: {0}', [atEnd.map(shown).join(' · ')]));
+  }
+  return out;
+}
+
 /// [ninja]: no oven, a Ninja (or another air fryer / multi-cooker) on BAKE.
 List<CookStage> cookPlan(List<CookRecipe> recipes, {bool ninja = false}) {
   final oven = ninja ? t('הנינג׳ה על BAKE') : t('התנור');
   final stages = <CookStage>[];
 
   // ---- what each recipe needs ----
-  final needs = <_Produce, List<(String line, String title)>>{};
+  final needs = <_Produce, List<_Use>>{};
   for (final r in recipes) {
-    for (final line in r.ingredients) {
+    for (final (section, line) in sectioned(r.ingredients)) {
       if (_notFresh.hasMatch(line)) continue;
       for (final p in _produce) {
         if (p.re.hasMatch(line)) {
-          (needs[p] ??= []).add((line, r.title));
+          (needs[p] ??= []).add(_Use(line, r.title, section));
           break; // "בצל ירוק" is not also "בצל"
         }
       }
@@ -256,9 +580,9 @@ List<CookStage> cookPlan(List<CookRecipe> recipes, {bool ninja = false}) {
   stages.add(
     CookStage(t('התארגנות'), [
       t('מרוקנים את הכיור ואת מתקן הייבוש, שיהיה איפה לשטוף תוך כדי'),
-      t('מוציאים את כל המצרכים של: {0}', [
-        recipes.map((r) => r.title).join(', '),
-      ]),
+      for (final r in recipes)
+        if (takeOut(r.ingredients) case final lines when lines.isNotEmpty)
+          t('מוציאים את המצרכים של {0}:', [r.title]) + lines.map((l) => '\n• $l').join(),
       t('מוציאים: קרש חיתוך, סכין{0}', [
         tools.isEmpty ? '' : ', ${tools.join(', ')}',
       ]),
@@ -279,17 +603,7 @@ List<CookStage> cookPlan(List<CookRecipe> recipes, {bool ninja = false}) {
           : t('חיתוך מראש'),
     );
     for (final MapEntry(key: p, value: uses) in needs.entries) {
-      final verb = p.squeeze ? t('סוחטים') : t('חותכים');
-      if (uses.length == 1 || recipes.length == 1) {
-        for (final (line, title) in uses) {
-          cut.steps.add(t('{0} {1} ל{2}, ושמים בצד', [verb, line, title]));
-        }
-      } else {
-        cut.steps.add(
-          t('{0} {1} בבת אחת לכל המתכונים ומחלקים:', [verb, t(p.name)]) +
-              uses.map((u) => '\n• ${u.$1} → ${u.$2}').join(),
-        );
-      }
+      cut.steps.add(_cutStep(p, uses));
     }
     cut.steps.add(t('שוטפים את הקרש והסכין ומחזירים למקום'));
     stages.add(cut);
@@ -303,6 +617,14 @@ List<CookStage> cookPlan(List<CookRecipe> recipes, {bool ninja = false}) {
 
   final order = [...recipes]..sort((a, b) => length(b).compareTo(length(a)));
   final queues = {for (final r in order) r: smallSteps(r.steps)};
+  final amounts = {
+    for (final r in order)
+      r: _amountsFor(r, {
+        for (final MapEntry(key: p, value: uses) in needs.entries)
+          for (final u in uses)
+            if (u.title == r.title) u.line: p,
+      }),
+  };
   final cutAlready = needs.keys.toList();
   final started = <CookRecipe>{};
   final preheated = <CookRecipe>{};
@@ -420,8 +742,9 @@ List<CookStage> cookPlan(List<CookRecipe> recipes, {bool ninja = false}) {
     var waited = 0;
     while (q.isNotEmpty) {
       final raw = q.removeAt(0); // the oven checks read the recipe's own words
+      final uses = amounts[r]!.removeAt(0);
       var s = ninja ? _toNinja(raw) : raw;
-      if (_chopVerb.hasMatch(s) && cutAlready.any((p) => p.re.hasMatch(s))) {
+      if (_chopVerb.hasMatch(s) && uses.isEmpty && cutAlready.any((p) => p.re.hasMatch(s))) {
         s = '$s ${t('(כבר חתוך מהחיתוך המרוכז)')}';
       }
       if (_ovenUse.hasMatch(raw)) {
@@ -434,8 +757,8 @@ List<CookStage> cookPlan(List<CookRecipe> recipes, {bool ninja = false}) {
       }
       // it heats or uses the oven itself from here on
       if (_oven.hasMatch(raw)) preheated.add(r);
-      stage.steps.add(s);
       waited = waitIn(s);
+      stage.steps.add(s + uses.map((l) => '\n• $l').join());
       if (waited >= waitMinutes) {
         stage.steps.add(t('מכוונים טיימר ל־{0} דקות', [waited]));
         readyAt[r] = clock + waited;

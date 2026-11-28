@@ -67,7 +67,7 @@ void main() {
   test('each vegetable is cut once and split between the recipes', () {
     final cut = plan[1].steps;
     final onion = cut.singleWhere(
-      (s) => s.contains('בצל') && s.contains('מחלקים'),
+      (s) => s.startsWith('חותכים בצל') && s.contains('קערות נפרדות'),
     );
     expect(onion, contains('קציצות טופו'));
     expect(onion, contains('צלי סייטן'));
@@ -90,7 +90,7 @@ void main() {
 
   test('notes are not steps; cutting again is marked as done already', () {
     expect(all.join(), isNot(contains('הערות')));
-    expect(all.where((s) => s.contains('כבר חתוך')), isNotEmpty);
+    expect(all.where((s) => s.contains('(חתוך, מהקערה)')), isNotEmpty);
     // both heat the oven themselves: no second "preheat"
     expect(all.where((s) => s.contains('לחימום מראש')), isEmpty);
     final bake = cookPlan([

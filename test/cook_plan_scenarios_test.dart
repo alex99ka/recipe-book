@@ -164,7 +164,8 @@ final _ovenWord = RegExp(
 /// Which recipe a plan line is a step of, if any.
 CookRecipe? ownerOf(String line, List<CookRecipe> mix) {
   for (final r in mix) {
-    if (smallSteps(r.steps).any((s) => line == s || line.startsWith('$s '))) {
+    final step = line.split('\n').first; // without the amounts it lists
+    if (smallSteps(r.steps).any((s) => step == s || step.startsWith('$s '))) {
       return r;
     }
   }
@@ -192,17 +193,17 @@ void main() {
         final all = stepsOf(cookPlan([soup, salad]));
         expect(
           all.firstWhere((s) => s.startsWith('חותכים את העגבניות')),
-          contains('כבר חתוך'),
+          contains('מהקערה'),
         );
         expect(
           all.firstWhere((s) => s.startsWith('קוצצים את הבצל')),
-          contains('כבר חתוך'),
+          contains('מהקערה'),
         );
         expect(
           all.firstWhere(
             (s) => s.startsWith('מערבבים בקערה') || s.startsWith('טוחנים'),
           ),
-          isNot(contains('כבר חתוך')),
+          isNot(contains('כבר חתוך')), // no cutting verb: only its amounts, no "already cut" note
         );
       },
     );
@@ -214,8 +215,13 @@ void main() {
       final plan = cookPlan([borsch, soup]);
       expect(plan[2].title, 'מתחילים: Борщ');
       expect(plan[2].steps.take(2), [
-        'Нарежьте лук и морковь, обжарьте 10 минут. (כבר חתוך מהחיתוך המרוכז)',
-        'Добавьте картофель и варите 25 минут.',
+        'Нарежьте лук и морковь, обжарьте 10 минут.\n'
+            '• 1 луковица (חתוך, מהקערה)\n'
+            '• 1 морковь (חתוך, מהקערה)\n'
+            // the steps never name them: set out from the start
+            '• שמים ליד, ההוראות לא אומרות מתי: 2 свёклы (חתוך, מהקערה) · зелёный лук (חתוך, מהקערה)',
+        'Добавьте картофель и варите 25 минут.\n'
+            '• 3 картофелины (חתוך, מהקערה)',
       ]);
     });
 
@@ -333,7 +339,7 @@ void main() {
       final all = stepsOf(cookPlan([mash, soup]));
       expect(
         all.firstWhere((s) => s.startsWith('קולפים את תפוחי האדמה')),
-        contains('כבר חתוך'),
+        contains('מהקערה'),
       );
     });
 
@@ -377,6 +383,7 @@ void main() {
                 for (final (i, a) in all.indexed)
                   if (a == s ||
                       a.startsWith('$s ') ||
+                      a.startsWith('$s\n') || // with the amounts it uses
                       // with a Ninja the oven word is swapped, so match on the opening verb
                       (ninja &&
                           (a.contains('Ninja') || a.contains('נינג׳ה')) &&
