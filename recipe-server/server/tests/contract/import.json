@@ -1,5 +1,6 @@
 {
   "recipe": "מרק",
+  "recipeUrl": "https://alex-recipe-book.web.app/recipe/<id>",
   "items": [
     {
       "name": "עגבניות",

@@ -75,8 +75,6 @@ abstract final class Errors {
   static const tooManyRequests = AppError('S4', 'יותר מדי בקשות בזמן קצר',
       'מחכים כמה דקות ומנסים שוב');
 
-  static const noBiometrics = AppError('P1', 'אין טביעת אצבע מוגדרת בטלפון',
-      'מגדירים טביעת אצבע בהגדרות הטלפון וחוזרים');
   static const notificationsBlocked = AppError('P2', 'ההתראות חסומות',
       'מאשרים התראות לאפליקציה בהגדרות המכשיר');
   static const notificationsNeedHomeScreen = AppError('P3',
@@ -89,7 +87,7 @@ abstract final class Errors {
     tooManyTries, googleCancelled, googleNotSetUp, googleFailed, noPermission,
     dataUnavailable, quotaExceeded, updateCheckFailed, updateCorrupt,
     updateNotAllowed, updateTooOld, serverDown, serverBug, notFound,
-    tooManyRequests, noBiometrics,
+    tooManyRequests,
     notificationsBlocked, notificationsNeedHomeScreen,
   ];
 }

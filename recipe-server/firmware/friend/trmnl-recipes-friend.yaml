@@ -10,14 +10,18 @@
 #      long random id, which works as the panel's password on the internet.
 #      Put the same id in the Pi's .env: FUNNEL_PANELS=<id> (comma-separated).
 #   2. esphome run trmnl-recipes-friend.yaml
-# At their home: press a button, join the "Recipe-Book-Setup" Wi-Fi from a
-# phone (password = ap_password in ../secrets.yaml), pick their Wi-Fi on the
-# page that opens, then pair it from their app (hold KEY1 for 8 seconds).
+# At their home: setup-guide.pdf here (python ../setup_guide.py, git-ignored: it
+# holds the hotspot password). In short: the panel shows the setup screen, they
+# join "Recipe-Book-Setup", pick their Wi-Fi, then scan the pairing QR. Holding
+# KEY1 8 s starts over. Updates: bump fw_version, then ../publish.py friend.
 # OTA password and API key are the same as your own panel (from ../secrets.yaml).
 
 substitutions:
   server_url: https://pi5-home-server-ts.tail4f470e.ts.net
   panel: !secret friend_panel
+  # Hold KEY1 8 s: forget the Wi-Fi, show the setup hotspot, then pair.
+  long_press: setup
+  setup_image: ../setup-screen.png
 
 packages:
   base: !include ../trmnl-recipes.yaml

@@ -10,7 +10,6 @@ import '../core/auth.dart';
 import '../core/diagnostics.dart';
 import '../core/errors.dart';
 import '../core/home_widgets.dart';
-import '../core/lock.dart';
 import '../core/notifications.dart';
 import '../core/remote_config.dart';
 import '../core/report.dart';
@@ -44,7 +43,6 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  bool? _fingerprint;
   Map<String, bool>? _notify;
   final _search = TextEditingController();
   final _sectionRevision = ValueNotifier<int>(0);
@@ -79,7 +77,6 @@ class _SettingsPageState extends State<SettingsPage> {
     'תגובות על מתכונים',
     'כשמתכון חדש מוכן בעברית',
     'אבטחה ופרטיות',
-    'כניסה בטביעת אצבע',
     'מה מגן על הנתונים',
     'תצוגה ומכשיר',
     'סיבוב אוטומטי למסך רחב',
@@ -157,9 +154,6 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
-    fingerprintSetting().then((v) {
-      if (mounted) setState(() => _fingerprint = v);
-    });
     if (pushSupported) {
       notificationPrefs().then((v) {
         if (mounted) setState(() => _notify = v);
@@ -181,20 +175,6 @@ class _SettingsPageState extends State<SettingsPage> {
   ScaffoldMessengerState get _messenger => ScaffoldMessenger.of(context);
   void _say(String text) =>
       _messenger.showSnackBar(SnackBar(content: Text(text)));
-
-  Future<void> _toggleFingerprint(bool on) async {
-    if (!on) {
-      await disableFingerprint();
-      _updateSettings(() => _fingerprint = false);
-      return;
-    }
-    final r = await enableFingerprint();
-    if (!mounted) return;
-    _updateSettings(() => _fingerprint = r == FingerprintResult.enabled);
-    if (r == FingerprintResult.unsupported) {
-      _say(errorText(Errors.noBiometrics));
-    }
-  }
 
   /// The site works everywhere; the APK is for Android phones. Where the
   /// system has no share sheet (some browsers), the text is copied instead.
@@ -561,21 +541,8 @@ class _SettingsPageState extends State<SettingsPage> {
       _Section(
         t('אבטחה ופרטיות'),
         icon: Icons.shield_outlined,
-        searchTerms: ['כניסה בטביעת אצבע', 'מה מגן על הנתונים'],
+        searchTerms: ['מה מגן על הנתונים'],
       ),
-      if (_fingerprint != null)
-        TourTarget(
-          'settings.fingerprint',
-          child: SwitchListTile(
-            secondary: const Icon(Icons.fingerprint),
-            title: Text(t('כניסה בטביעת אצבע')),
-            subtitle: Text(
-              t('אחרי יציאה, נכנסים שוב בטביעת אצבע במקום Google'),
-            ),
-            value: _fingerprint!,
-            onChanged: _toggleFingerprint,
-          ),
-        ),
       ListTile(
         leading: Icon(Icons.shield_outlined),
         title: Text(t('מה מגן על הנתונים')),
@@ -726,11 +693,7 @@ class _SettingsPageState extends State<SettingsPage> {
             context: context,
             builder: (c) => AlertDialog(
               title: Text(t('לצאת מהחשבון?')),
-              content: Text(
-                _fingerprint == true
-                    ? t('הכניסה הבאה בטביעת אצבע.')
-                    : t('הכניסה הבאה תהיה שוב עם Google.'),
-              ),
+              content: Text(t('הכניסה הבאה תהיה שוב עם Google.')),
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(c, false),
@@ -745,11 +708,7 @@ class _SettingsPageState extends State<SettingsPage> {
           );
           if (yes != true || !context.mounted) return;
           Navigator.popUntil(context, (r) => r.isFirst);
-          if (_fingerprint == true) {
-            await signOutToFingerprint();
-          } else {
-            await Auth.signOut();
-          }
+          await Auth.signOut();
         },
       ),
       const SizedBox(height: 32),

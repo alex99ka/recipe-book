@@ -28,6 +28,7 @@ from fastapi.templating import Jinja2Templates
 from playwright.sync_api import Error as PlaywrightError
 
 import ai
+import alerts
 import ambient
 import battery
 import books
@@ -45,6 +46,23 @@ import video
 BASE_DIR = Path(__file__).parent
 
 app = FastAPI(title="TRMNL Recipe Book")
+
+
+@app.middleware("http")
+async def _alert_on_failure(request: Request, call_next):
+    """A route that crashes or answers 5xx tells Telegram once (alerts.py)."""
+    job = alerts.route(request.method, request.url.path)
+    try:
+        response = await call_next(request)
+    except Exception as e:
+        alerts.failed(job, e)
+        raise
+    if response.status_code >= 500:
+        alerts.failed(job, f"HTTP {response.status_code}")
+    else:
+        alerts.ok(job)
+    return response
+
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 # Serves the web app's stylesheet and the Hebrew webfonts. The same font files
 # are used for rendering the panel, so there is one copy, not two.
@@ -285,8 +303,13 @@ def _get_device_pages(slug: str, low_battery: bool) -> list[bytes]:
         return on_disk
 
     translation = _ensure_translated(slug)
-    pages = render.render_recipe_device_pages(
-        translation, low_battery=low_battery, style=style, scale=mult)
+    try:
+        pages = render.render_recipe_device_pages(
+            translation, low_battery=low_battery, style=style, scale=mult)
+    except Exception as e:
+        alerts.failed("panel render", f"{slug}: {e}")
+        raise
+    alerts.ok("panel render")
     _bitmap_cache[key] = pages
     pagecache.store(slug, low_battery, style["font"], style["scale"], mult, pages)
     return pages

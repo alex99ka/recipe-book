@@ -28,6 +28,9 @@ services:
       # press in the kitchen waits for a re-render of something rendered many
       # times before. The whole book is a few megabytes.
       - recipe-page-cache:/app/cache
+      # Builds the panels install by themselves (firmware/publish.py copies them
+      # here); read-only, the server only hands them out.
+      - ./firmware:/app/firmware:ro
     depends_on:
       db:
         condition: service_healthy

@@ -321,6 +321,7 @@ def test_shopping_list_link(client, mealie_fake):
                       headers=auth("tok-alex")).json()
     assert out["url"].startswith("https://todo.example/import#")
     assert "4 tomatoes" in unquote(out["url"])
+    assert f'"recipeUrl": "https://alex-recipe-book.web.app/recipe/{r["id"]}"' in unquote(out["url"])
 
 
 
@@ -393,6 +394,25 @@ def test_from_outside_the_lan_only_another_panels_routes(client, monkeypatch):
 
 def test_lan_requests_still_reach_device_routes(client):
     assert client.get("/device/battery?battery_mv=4000").status_code == 204
+
+
+def test_a_panel_updates_itself_from_its_own_folder(client, tmp_path, monkeypatch):
+    import api
+    import json as _json
+    monkeypatch.setattr(api, "FIRMWARE_DIR", tmp_path)
+    (tmp_path / "friend").mkdir()
+    (tmp_path / "friend" / "manifest.json").write_text(_json.dumps({"name": "x", "version": "3"}))
+    (tmp_path / "friend" / "firmware.bin").write_bytes(b"BIN")
+    wake = lambda q: client.get(f"/device/wake?v=2&cause=timer&{q}").text
+    assert wake("panel=friend&fw=2&battery_mv=4000") == "update"
+    assert wake("panel=friend&fw=2&battery_mv=0") == "update"          # no battery reading
+    assert wake("panel=friend&fw=3&battery_mv=4000") != "update"       # already on it
+    assert wake("panel=friend&fw=2&battery_mv=3500") != "update"       # too flat to flash
+    assert wake("panel=friend&battery_mv=4000") != "update"            # too old to know "update"
+    assert wake("fw=2&battery_mv=4000") != "update"                    # the home panel has none
+    assert client.get("/device/firmware.json?panel=friend").json()["version"] == "3"
+    assert client.get("/device/firmware.bin?panel=friend").content == b"BIN"
+    assert client.get("/device/firmware.bin").status_code == 404
 
 
 def test_cors_allows_app_origins_only(client):

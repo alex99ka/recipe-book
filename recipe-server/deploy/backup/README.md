@@ -1,7 +1,7 @@
 # Daily backup to Google Drive
 
 `backup.py` runs on the Pi every night at 03:30 and puts two encrypted files in
-the Drive folder **ספר מתכונים גיבוי**, keeping 30 days:
+the Drive folder **רשימות גיבוי**, keeping 30 days:
 
 - `recipes-db-<date>.dump.enc`: the recipe server's Postgres (books, cookbooks,
   friends, comments, prices, ratings, Hebrew).

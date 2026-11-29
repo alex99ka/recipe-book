@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Daily backup of the recipe book to Google Drive.
 
-Two files a day, encrypted, in the Drive folder "ספר מתכונים גיבוי", the newest
+Two files a day, encrypted, in the Drive folder "רשימות גיבוי", the newest
 30 days kept:
   recipes-db-YYYY-MM-DD.dump.enc   pg_dump of the recipe server's Postgres
                                    (books, cookbooks, friends, comments, prices,
@@ -29,7 +29,7 @@ from pathlib import Path
 import requests
 
 HERE = Path(__file__).resolve().parent
-FOLDER = "ספר מתכונים גיבוי"
+FOLDER = "רשימות גיבוי"   # shared with the to-do app's backup (todo-shopping-*), each prunes its own prefix
 KEEP = 30
 DRIVE = "https://www.googleapis.com/drive/v3/files"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"

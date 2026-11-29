@@ -8,9 +8,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'config.dart';
 import 'core/app_info.dart';
-import 'core/auth.dart';
 import 'core/errors.dart';
-import 'core/lock.dart';
 import 'core/remote_config.dart';
 import 'core/settings_store.dart';
 import 'core/share_in.dart';
@@ -116,24 +114,15 @@ class _AppState extends State<App> {
         home: widget.home,
         // Links are handled in place (recipes/invite.dart), not as routes.
         initialRoute: '/',
-        // The walkthrough over every screen, the fingerprint lock over that.
+        // The walkthrough over every screen.
         builder: (context, screens) {
           final mq = MediaQuery.of(context);
           // The chosen text size on top of the device's own.
           return MediaQuery(
             data: mq.copyWith(textScaler: TextScaler.linear(
                 mq.textScaler.scale(1) * SettingsStore.instance.textScale)),
-            child: AppLock(
-              signOut: Auth.signOut,
-              signedIn: () {
-                try {
-                  return FirebaseAuth.instance.currentUser != null;
-                } catch (_) {
-                  return false; // Firebase never started
-                }
-              },
-              child: TourLayer(child: screens!),
-            ),
+            // No lock of any kind: signed in once stays signed in (a recipe book).
+            child: TourLayer(child: screens!),
           );
         },
       ),

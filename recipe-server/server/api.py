@@ -37,6 +37,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Res
 from pydantic import BaseModel
 
 import accounts
+import alerts
 import books
 import cookbooks
 import db
@@ -203,8 +204,11 @@ def _terms_bg(lang: str, texts: list[str]):
                 out = _web().ai.translate_texts(lang, chunk)
                 if len(out) == len(chunk):
                     db.put_terms(lang, dict(zip(chunk, out)))
-        except Exception:
+        except Exception as e:
+            alerts.failed("translation", e)
             pass                             # the next /labels asks again
+        else:
+            alerts.ok("translation")
         finally:
             with _bg_lock:
                 _terming.difference_update((lang, x) for x in texts)
@@ -374,8 +378,11 @@ def _translate_bg(slug: str, done_for: Optional[tuple[str, str]] = None):
                 title = _title_in(slug, lang, tr)
                 push.notify({uid}, "translated", PUSH_TEXT["ready"][lang], title,
                             {"recipe": rid, "title": title})
-        except Exception:
+        except Exception as e:
+            alerts.failed("translation", e)
             pass                     # retried on the next open
+        else:
+            alerts.ok("translation")
         finally:
             with _bg_lock:
                 _translating_now.discard(slug)
@@ -411,8 +418,11 @@ def _lang_bg(slug: str, lang: str):
                 return               # prices go by line; a mismatched list would misprice
             db.upsert_lang(slug, lang, out.title, _he_hash(tr), "\n".join(out.ingredients),
                            "\n".join(out.steps), out.servings, out.time)
-        except Exception:
+        except Exception as e:
+            alerts.failed("translation", e)
             pass                     # retried on the next open
+        else:
+            alerts.ok("translation")
         finally:
             with _bg_lock:
                 _lang_now.discard((slug, lang))
@@ -440,8 +450,11 @@ def _titles_bg(lang: str, todo: list[dict]):
                     continue
                 for tr, title in zip(chunk, titles):
                     db.upsert_lang(tr["mealie_slug"], lang, title, _he_hash(tr))
-        except Exception:
+        except Exception as e:
+            alerts.failed("translation", e)
             pass                     # the next list asks again
+        else:
+            alerts.ok("translation")
         finally:
             with _bg_lock:
                 _titling.difference_update((tr["mealie_slug"], lang) for tr in todo)
@@ -1138,7 +1151,9 @@ def shopping_list(recipe_id: str, body: ShoppingRequest, ctx: Ctx = Depends(curr
         raise ApiError(502, "ai_failed", "שגיאה בהכנת רשימת הקניות.")
     if not items:
         raise ApiError(422, "nothing_to_buy", "לא נמצאו במתכון מצרכים לקנייה.")
-    payload = json.dumps({"recipe": d["title"], "items": [i.model_dump() for i in items]},
+    # recipeUrl: the to-do item's "מתוך" opens the recipe (R-4 link, T-4 form).
+    payload = json.dumps({"recipe": d["title"], "recipeUrl": f"{APP_URL}/recipe/{recipe_id}",
+                          "items": [i.model_dump() for i in items]},
                          ensure_ascii=False)
     books.set_planned(recipe_id, True)          # shopping for it = want to make it
     return {"url": f"{todo}/import#{quote(payload, safe='')}"}
@@ -2075,6 +2090,30 @@ def _outside_lan(request: Request) -> bool:
     return not (ip in HOME_LAN or ip.is_loopback)
 
 
+# Firmware a panel installs by itself (ESPHome's http_request update), one
+# folder per panel: home/ for the first one, else its id. firmware/publish.py
+# puts manifest.json and firmware.bin there.
+FIRMWARE_DIR = Path(os.environ.get("FIRMWARE_DIR", "/app/firmware"))
+
+
+def _firmware(name: str) -> Path:
+    return FIRMWARE_DIR / (db.panel.get() or "home") / name
+
+
+def _update_due(request: Request) -> bool:
+    """A newer (or older: a rollback) build is waiting for this panel. Only
+    firmware that says its version (fw=) knows the "update" reply, and never on
+    a nearly flat battery: a flash that dies halfway needs a USB cable."""
+    fw = request.query_params.get("fw")
+    try:
+        latest = json.loads(_firmware("manifest.json").read_text(encoding="utf-8"))["version"]
+    except (OSError, ValueError, KeyError):
+        return False
+    mv = request.query_params.get("battery_mv", "")
+    low = mv.isdigit() and 0 < int(mv) < 3600
+    return bool(fw) and latest != fw and not low
+
+
 def _proxied(request: Request) -> bool:
     """Arrived through Tailscale Funnel (from the internet), unless it is a
     panel listed in FUNNEL_PANELS: a friend's panel with no relay at their home
@@ -2133,6 +2172,15 @@ def register(app):
     async def _device(request: Request, call_next):
         path = request.url.path
         cause = request.query_params.get("cause")
+        # Before pairing: a panel nobody has linked yet can still update itself.
+        if path == "/device/wake" and await run_in_threadpool(_update_due, request):
+            return PlainTextResponse("update")
+        if path in ("/device/firmware.json", "/device/firmware.bin"):
+            f = _firmware("manifest.json" if path.endswith(".json") else "firmware.bin")
+            if not f.is_file():
+                return PlainTextResponse("not found", status_code=404)
+            return FileResponse(f, media_type="application/json" if path.endswith(".json")
+                                else "application/octet-stream")
         if path == "/device/wake" and cause == "pair":
             await run_in_threadpool(start_pairing)
         if not await run_in_threadpool(panel_owner):

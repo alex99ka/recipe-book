@@ -26,6 +26,16 @@ substitutions:
   # Which panel this is, when one server drives several (a friend's sets its
   # own). Empty is the first panel, whose state on the server has no prefix.
   panel: ""
+  # KEY1 held 8 s: "pair" asks the server for a pairing code (needs working
+  # Wi-Fi); "setup" first forgets the Wi-Fi and shows the setup hotspot's name,
+  # password and QR (setup-screen.png, from setup_screen.py), for a panel whose
+  # household sets it up alone. Pairing follows once the new Wi-Fi works.
+  long_press: pair
+  setup_image: setup-screen.png
+  # This build's version. Bump it for every build that panels should install
+  # by themselves; firmware/publish.py puts the build on the server, and each
+  # panel takes it on its next wake (see "update" below).
+  fw_version: "3"
 
   # EXPERIMENT — partial refresh.
   #
@@ -50,6 +60,53 @@ substitutions:
 esphome:
   name: trmnl-recipes
   friendly_name: "Recipe Book"
+  # The version the self-update compares with the server's manifest.
+  project:
+    name: alex99ka.trmnl-recipes
+    version: ${fw_version}
+  on_boot:
+    # KEY1 woke us and is held: time the hold right away, before the display's
+    # setup (which can block for seconds) hides the release from later checks.
+    # Held 8 s from waking is "setup". A short press returns within one read.
+  - priority: 600
+    then:
+      - lambda: |-
+          if (std::string("${long_press}") != "setup" || id(setup_mode)) return;
+          if (esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_EXT1 ||
+              !(esp_sleep_get_ext1_wakeup_status() & (1ULL << 2))) return;
+          pinMode(2, INPUT_PULLUP);
+          while (digitalRead(2) == LOW && millis() < 8000) { App.feed_wdt(); delay(20); }
+          id(long_held) = digitalRead(2) == LOW;
+          ESP_LOGI("boot", "KEY1 %s", id(long_held) ? "held 8 s: setup" : "short press");
+  - priority: -100   # after the display and Wi-Fi are set up
+    then:
+      - if:
+          condition:
+            lambda: 'return id(setup_mode);'
+          then:
+            - if:
+                condition:
+                  lambda: 'return esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER;'
+                then:
+                  # Setup was left unfinished: wait for a button, not every 30 minutes.
+                  - deep_sleep.enter:
+                      id: deep_sleep_1
+                      sleep_duration: 24h
+            - logger.log: "setup mode: hotspot on, waiting for the household's Wi-Fi"
+            - deep_sleep.prevent: deep_sleep_1
+            # The hotspot now, not after the usual minute of failed connects.
+            - lambda: 'wifi::global_wifi_component->set_ap_timeout(1);'
+            - component.update: eink_display
+            - script.execute: setup_timeout
+            - lambda: 'id(press_checked) = true;'
+          else:
+            - if:
+                condition:
+                  lambda: 'return id(long_held);'
+                then:
+                  - script.execute: start_setup
+            # Not while start_setup reboots us: that wake asks the server nothing.
+            - lambda: 'if (!id(setup_mode)) id(press_checked) = true;'
 
 esp32:
   board: seeed_xiao_esp32s3
@@ -80,6 +137,15 @@ api:
 ota:
   - platform: esphome
     password: !secret ota_password
+  # Self-update: the panel fetches a build from the server (fw_update below).
+  - platform: http_request
+
+update:
+  - platform: http_request
+    id: fw_update
+    name: Firmware
+    source: "${server_url}/device/firmware.json?panel=${panel}"
+    update_interval: never   # checked only when a wake's answer says "update"
 
 wifi:
   ssid: !secret wifi_ssid
@@ -104,6 +170,12 @@ wifi:
   # connection completed, so the very first fetch always failed.
   on_connect:
     then:
+      # on_boot first decides whether a held KEY1 starts setup; if it does, it
+      # reboots well inside this wait and the wake asks the server nothing.
+      - wait_until:
+          condition:
+            lambda: 'return id(press_checked);'
+          timeout: 30s
       # Diagnostic (moved here from esphome.on_boot — that fired too early
       # to survive the USB CDC reconnect after reset/wake, so it was never
       # actually seen in the serial log). reset_reason=8 (DEEPSLEEP) +
@@ -161,8 +233,17 @@ wifi:
               // a serial session can attach, defeating every attempt over USB.
               ESP_LOGI("wake", "ext1 mask=0x%llx", (unsigned long long) mask);
             }
+            // The household's Wi-Fi works now: setup's second half, the pairing code.
+            if (id(setup_mode)) cause = "pair";
             ESP_LOGI("wake", "cause=%s (wakeup_cause=%d)", cause.c_str(), (int) wake);
             id(wake_cause) = cause;
+      - if:
+          condition:
+            lambda: 'return id(setup_mode);'
+          then:
+            - lambda: 'id(setup_mode) = false;'
+            - script.stop: setup_timeout
+            - deep_sleep.allow: deep_sleep_1
       # KEY1 still down once WiFi is up (~1s after the press) and for 7s more (~8s held) is
       # a long press: the server unlinks the panel and it shows a pairing code
       # and QR until a household links it again.
@@ -184,7 +265,8 @@ wifi:
             // replace it. Bump this whenever the reply vocabulary grows.
             return std::string("${server_url}/device/wake?v=2&cause=")
                    + id(wake_cause) + "&battery_mv="
-                   + std::to_string(int(id(battery_voltage).state * 1000)) + "&panel=${panel}";
+                   + std::to_string(int(id(battery_voltage).state * 1000)) + "&panel=${panel}"
+                   + "&fw=${fw_version}";
           capture_response: true
           on_response:
             then:
@@ -196,6 +278,15 @@ wifi:
                   }
                   id(next_page) = page;
                   ESP_LOGI("wake", "server says: %s", page.c_str());
+              - if:
+                  condition:
+                    lambda: 'return id(next_page) == "update";'
+                  then:
+                    # A newer build waits on the server (firmware/publish.py).
+                    # Install it now; the panel reboots into it and keeps its
+                    # picture. If it fails, the next wake is asked again.
+                    # (A script: wait_until can't run inside on_response.)
+                    - script.execute: self_update
               - if:
                   condition:
                     lambda: 'return id(next_page) == "stay";'
@@ -213,7 +304,7 @@ wifi:
                   else:
                     - if:
                         condition:
-                          lambda: 'return !id(next_page).empty() && id(next_page) != "none";'
+                          lambda: 'return !id(next_page).empty() && id(next_page) != "none" && id(next_page) != "update";'
                         then:
                           - online_image.set_url:
                               id: recipe_image
@@ -224,8 +315,13 @@ wifi:
                           # Nothing to redraw. Sleep now rather than burning the
                           # stay-awake window: nobody is standing at the panel on
                           # a timer wake, and a press wakes it again in a second.
-                          - logger.log: "nothing to redraw — straight back to sleep"
-                          - deep_sleep.enter: deep_sleep_1
+                          # (not while self_update installs: it sleeps by itself)
+                          - if:
+                              condition:
+                                lambda: 'return id(next_page) != "update";'
+                              then:
+                                - logger.log: "nothing to redraw — straight back to sleep"
+                                - deep_sleep.enter: deep_sleep_1
           on_error:
             then:
               # Leave the panel alone. See the note above the display block:
@@ -266,6 +362,22 @@ globals:
     type: std::string
     restore_value: false
     initial_value: '"reset"'
+  # Setup mode (long_press: setup): kept across the reboot that starts it and
+  # across sleeps, until the household's Wi-Fi connects.
+  - id: setup_mode
+    type: bool
+    restore_value: true
+    initial_value: 'false'
+  # KEY1 was held 8 s from waking (timed in on_boot, priority 600).
+  - id: long_held
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+  # on_boot has decided whether a held KEY1 starts setup; on_connect waits for it.
+  - id: press_checked
+    type: bool
+    restore_value: false
+    initial_value: 'false'
 
 captive_portal:
 
@@ -290,6 +402,40 @@ script:
       - delay: 5min
       - logger.log: "idle after last press — sleeping"
       - deep_sleep.enter: deep_sleep_1
+  # Forget the Wi-Fi and reboot into setup mode (see on_boot). The saved empty
+  # network never connects, so the setup hotspot comes up and stays.
+  - id: start_setup
+    then:
+      - logger.log: "KEY1 held — setup: forgetting the Wi-Fi"
+      - lambda: |-
+          id(setup_mode) = true;
+          wifi::global_wifi_component->save_wifi_sta("", "");
+      - delay: 500ms   # the global writes itself in the next loop
+      - lambda: 'global_preferences->sync(); App.safe_reboot();'
+  - id: self_update
+    then:
+      - logger.log: "new firmware on the server — updating"
+      - deep_sleep.prevent: deep_sleep_1
+      - component.update: fw_update
+      - wait_until:
+          condition:
+            update.is_available: fw_update
+          timeout: 60s
+      - update.perform: fw_update
+      - delay: 10s
+      - logger.log: "update did not happen — sleeping"
+      - deep_sleep.allow: deep_sleep_1
+      - deep_sleep.enter: deep_sleep_1
+  # Nobody finished setup: sleep until a button press (on_boot sends a timer
+  # wake straight back), not every 30 minutes with the hotspot on.
+  - id: setup_timeout
+    then:
+      - delay: 20min
+      - logger.log: "setup not finished — sleeping until a button"
+      - deep_sleep.allow: deep_sleep_1
+      - deep_sleep.enter:
+          id: deep_sleep_1
+          sleep_duration: 24h
 
 http_request:
   verify_ssl: false
@@ -334,9 +480,16 @@ display:
       // background as "on" and drew it black, so the panel came out inverted.
       // Swapping these two renders it as intended without touching the render,
       // which stays semantically correct for previews and debugging.
-      it.image(0, 0, id(recipe_image), COLOR_OFF, COLOR_ON);
+      // Setup mode draws its own screen: there is no server to ask yet.
+      if (id(setup_mode)) it.image(0, 0, id(setup_screen), COLOR_OFF, COLOR_ON);
+      else it.image(0, 0, id(recipe_image), COLOR_OFF, COLOR_ON);
 
 image:
+  - platform: file
+    file: ${setup_image}
+    id: setup_screen
+    type: BINARY
+    resize: 800x480
   - platform: online_image
     id: recipe_image
     url: "${server_url}/device/next.png?panel=${panel}"  # overwritten each wake by wifi on_connect, above
@@ -448,15 +601,21 @@ binary_sensor:
       - timing:
           - ON for at least 8s
         then:
-          - logger.log: "KEY1 held — pairing mode"
-          - script.execute: sleep_soon
-          - http_request.get:
-              url: "${server_url}/device/wake?v=2&cause=pair&panel=${panel}"
-              on_response:
-                then:
-                  - online_image.set_url:
-                      id: recipe_image
-                      url: "${server_url}/device/load.png?panel=${panel}"
+          - if:
+              condition:
+                lambda: 'return std::string("${long_press}") == "setup";'
+              then:
+                - script.execute: start_setup
+              else:
+                - logger.log: "KEY1 held — pairing mode"
+                - script.execute: sleep_soon
+                - http_request.get:
+                    url: "${server_url}/device/wake?v=2&cause=pair&panel=${panel}"
+                    on_response:
+                      then:
+                        - online_image.set_url:
+                            id: recipe_image
+                            url: "${server_url}/device/load.png?panel=${panel}"
 
   - platform: gpio
     id: key2
