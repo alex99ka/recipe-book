@@ -35,7 +35,7 @@ substitutions:
   # This build's version. Bump it for every build that panels should install
   # by themselves; firmware/publish.py puts the build on the server, and each
   # panel takes it on its next wake (see "update" below).
-  fw_version: "3"
+  fw_version: "4"
 
   # EXPERIMENT — partial refresh.
   #
@@ -591,11 +591,17 @@ binary_sensor:
       - delayed_on: 30ms       # debounce; a panel refresh is far too slow to repeat
     on_press:
       then:
-        - logger.log: "KEY1 pressed — load the recipe chosen in the app"
-        - script.execute: sleep_soon    # pressing again pushes the sleep back
-        - online_image.set_url:
-            id: recipe_image
-            url: "${server_url}/device/load.png?panel=${panel}"
+        # In setup mode the hotspot must stay up: a fetch with no Wi-Fi fails
+        # and that sleeps the board. Holding KEY1 still restarts setup.
+        - if:
+            condition:
+              lambda: 'return !id(setup_mode);'
+            then:
+              - logger.log: "KEY1 pressed — load the recipe chosen in the app"
+              - script.execute: sleep_soon    # pressing again pushes the sleep back
+              - online_image.set_url:
+                  id: recipe_image
+                  url: "${server_url}/device/load.png?panel=${panel}"
     # Held 8s while awake: pairing mode, as a long press from sleep is above.
     on_multi_click:
       - timing:
@@ -631,11 +637,17 @@ binary_sensor:
       - delayed_on: 30ms       # debounce; a panel refresh is far too slow to repeat
     on_press:
       then:
-        - logger.log: "KEY2 pressed — previous page"
-        - script.execute: sleep_soon    # pressing again pushes the sleep back
-        - online_image.set_url:
-            id: recipe_image
-            url: "${server_url}/device/prev.png?panel=${panel}"
+        # In setup mode the hotspot must stay up: a fetch with no Wi-Fi fails
+        # and that sleeps the board. Holding KEY1 still restarts setup.
+        - if:
+            condition:
+              lambda: 'return !id(setup_mode);'
+            then:
+              - logger.log: "KEY2 pressed — previous page"
+              - script.execute: sleep_soon    # pressing again pushes the sleep back
+              - online_image.set_url:
+                  id: recipe_image
+                  url: "${server_url}/device/prev.png?panel=${panel}"
 
   - platform: gpio
     id: key3
@@ -651,8 +663,14 @@ binary_sensor:
       - delayed_on: 30ms       # debounce; a panel refresh is far too slow to repeat
     on_press:
       then:
-        - logger.log: "KEY3 pressed — next page"
-        - script.execute: sleep_soon    # pressing again pushes the sleep back
-        - online_image.set_url:
-            id: recipe_image
-            url: "${server_url}/device/next.png?panel=${panel}"
+        # In setup mode the hotspot must stay up: a fetch with no Wi-Fi fails
+        # and that sleeps the board. Holding KEY1 still restarts setup.
+        - if:
+            condition:
+              lambda: 'return !id(setup_mode);'
+            then:
+              - logger.log: "KEY3 pressed — next page"
+              - script.execute: sleep_soon    # pressing again pushes the sleep back
+              - online_image.set_url:
+                  id: recipe_image
+                  url: "${server_url}/device/next.png?panel=${panel}"
