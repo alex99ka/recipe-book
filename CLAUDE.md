@@ -5,8 +5,9 @@ The recipe book app on the `make-an-app` core (copied from `app-shell` on
 the same id and key; the plan and its phases are in that repo's
 `docs/standard-plan.md` (phase 1a = this repo's 5.0.0).
 
-- **Backend: the recipe server**, not Firestore: `C:\claude projects\cld\server`
-  (FastAPI on the Pi, `/api/v1` through Tailscale Funnel). Recipes in Mealie,
+- **Backend: the recipe server**, not Firestore: `recipe-server/server` in this repo
+  (merged from `alex99ka/trmnl-recipe-book` on 2026-11-29, history kept; its docs,
+  deploy and TRMNL firmware are in `recipe-server/`) (FastAPI on the Pi, `/api/v1` through Tailscale Funnel). Recipes in Mealie,
   everything else in Postgres. `lib/recipes/api.dart` is the client.
 - **Firebase = sign-in only**, project `alex-todo-shopping` (the to-do app's).
   Never read or write its Firestore from here. Access, min version and early
