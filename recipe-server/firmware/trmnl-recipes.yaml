@@ -1,0 +1,499 @@
+# TRMNL Hebrew Recipe Book — ESPHome firmware
+#
+# Display, button, and battery pins are all taken from Seeed's own official
+# firmware for this exact product — github.com/Seeed-Projects/Seeed_TRMNL_
+# Eink_Project, src/DEV_Config.h + include/config.h, board macro
+# BOARD_XIAO_EPAPER_DISPLAY ("Pin definition for TRMNL 7inch5 OG DIY Kit").
+# An earlier version of this file guessed pins from a generic EE04 schematic
+# that turned out to be for a different board revision (wrong CS/RST/DC), and
+# claimed the board had a single button on GPIO5 read by press duration. That
+# was wrong too: GPIO2 is the button that actually responds, matching Seeed's
+# ESPHome guide (key1=GPIO2, key2=GPIO3). All three candidate pins are wired
+# as wake sources here, and whichever endpoint the server sees tells us which
+# physical key was pressed.
+#
+# Setup:
+#   1. cp secrets.yaml.example secrets.yaml, fill in your WiFi + a generated
+#      API encryption key + an OTA password.
+#   2. esphome run trmnl-recipes.yaml
+
+substitutions:
+  # The Pi's LAN IP, not its .local name: the ESP32 gets the ISP's resolvers
+  # via DHCP and cannot resolve .local, so every request died before leaving
+  # the board. Port 8000 was taken by calmsense-backend, hence 8001.
+  server_host: 192.168.1.227
+  server_port: "8001"
+  # Which panel this is, when one server drives several (a friend's sets its
+  # own). Empty is the first panel, whose state on the server has no prefix.
+  panel: ""
+
+  # EXPERIMENT — partial refresh.
+  #
+  # A full refresh on this panel takes ~5s and is the bulk of the delay after a
+  # button press. ESPHome only allows `full_update_every` (i.e. partial refresh)
+  # on driver types "a" and "c"; the model we use, 7.50inv2, is type "b" and so
+  # can only ever do full refreshes. 7.50inv2p is type "c" and drives very
+  # similar hardware, so it *may* work here and bring page turns to ~1s.
+  #
+  # This is unproven on this panel. If the display comes out blank, garbled, or
+  # heavily ghosted, revert by setting:
+  #     epaper_model: 7.50inv2
+  #     partial_every: "0"
+  # and reflashing. A known-good copy of this file is kept beside it as
+  # trmnl-recipes.yaml.stable. Nothing here is written to the panel permanently
+  # — a reflash fully restores previous behaviour.
+  epaper_model: "7.50inv2p"
+  # Do a full refresh every Nth draw to clear accumulated ghosting; partial
+  # refreshes in between. "0" disables partial refresh entirely.
+  partial_every: "8"
+
+esphome:
+  name: trmnl-recipes
+  friendly_name: "Recipe Book"
+
+esp32:
+  board: seeed_xiao_esp32s3
+  variant: esp32s3
+  framework:
+    type: arduino
+
+logger:
+
+# The XIAO ESP32-S3 carries 8MB of octal PSRAM, which ESPHome does not enable
+# unless asked. Without it everything competes for ~300KB of internal SRAM, and
+# decoding an 800x480 PNG on top of the display's own frame buffer tipped it
+# over: "Error decoding image: Out of memory", after which on_error sleeps
+# without redrawing and the panel silently keeps its previous image. With PSRAM
+# the image buffers have room to spare.
+psram:
+  mode: octal
+  speed: 80MHz
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+  # Bring-up only: the default reboot-if-no-client-connects (~15 min) was
+  # firing and looked like a button-triggered reset. Re-enable once the Pi
+  # server (and maybe Home Assistant) actually exist to connect.
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # Every wake was spending ~3.6s scanning for networks before connecting, on a
+  # battery device that is only awake for ~10s. fast_connect skips the scan and
+  # associates directly with the stored channel/BSSID.
+  fast_connect: true
+  # Skipping DHCP too: the negotiation costs another ~0.5-1s per wake, and the
+  # device only ever talks to one server on one LAN. .57 is what DHCP had been
+  # handing it. If the router later leases .57 to something else there will be a
+  # clash — a DHCP reservation for this MAC would make it airtight.
+  manual_ip:
+    static_ip: 192.168.1.57
+    gateway: 192.168.1.1
+    subnet: 255.255.255.0
+    dns1: 192.168.1.227   # the Pi runs Pi-hole; it is also our only server
+  ap:
+    ssid: "Recipe-Book-Setup"
+    password: !secret ap_password
+  # Fetch + draw once WiFi is actually up — on_boot fired before the
+  # connection completed, so the very first fetch always failed.
+  on_connect:
+    then:
+      # Diagnostic (moved here from esphome.on_boot — that fired too early
+      # to survive the USB CDC reconnect after reset/wake, so it was never
+      # actually seen in the serial log). reset_reason=8 (DEEPSLEEP) +
+      # wakeup_cause=2 (EXT0) means the configured GPIO5 wakeup pin fired.
+      # Any other reset_reason (2=EXT pin, 1=POWERON, 12=USB) means this
+      # boot was a real hardware reset, not a deep-sleep wake — e.g. if a
+      # button is tied to EN instead of a wakeup-capable GPIO.
+      - logger.log:
+          format: "BOOT DIAG: reset_reason=%d wakeup_cause=%d"
+          args: ["(int) esp_reset_reason()", "(int) esp_sleep_get_wakeup_cause()"]
+      - switch.turn_on: battery_read_enable
+      - delay: 20ms
+      - component.update: battery_voltage
+      - delay: 20ms
+      - switch.turn_off: battery_read_enable
+      # One request opens every wake: it reports the battery and asks what to
+      # draw. The reply is a filename, or "none" for "nothing has changed".
+      #
+      # The device used to decide this itself and fetch the image blind. That
+      # could not work, because ESPHome's online_image funnels every non-200
+      # into a single on_error with no status code — so the server's 204
+      # ("you're already showing the idle screen, keep it") was indistinguishable
+      # from the server being down, and the panel drew "no connection to server"
+      # over a perfectly good screensaver every 45 minutes and stayed stuck
+      # there. Asking first means an image is only ever fetched when there is
+      # one to fetch, so a failed image fetch now genuinely is a failure. It
+      # also costs *fewer* requests: a timer wake with nothing to show is one
+      # round trip and straight back to sleep.
+      #
+      # How we woke decides what we ask for:
+      #   timer wake  -> the idle screen, but only if the server agrees
+      #   KEY2 / KEY3 -> previous / next page
+      #   KEY1        -> load the recipe chosen in the app, from page 1
+      #   KEY1 held   -> pairing mode (see wake_cause below)
+      #   anything else (power-on, brownout, the reboot after an OTA) -> nothing
+      #
+      # That last case has to be told apart from KEY1, and used not to be: any
+      # wake that was not the timer fell through to "load", so every reset
+      # jumped the panel to whichever recipe was selected in the app, unasked.
+      # Checking the wakeup cause itself rather than only the ext1 mask fixes
+      # it — a reset asks for "reset", and e-ink holds its picture without
+      # power, so the server can simply say there is nothing to redraw.
+      - lambda: |-
+            esp_sleep_wakeup_cause_t wake = esp_sleep_get_wakeup_cause();
+            std::string cause = "reset";
+            if (wake == ESP_SLEEP_WAKEUP_TIMER) {
+              cause = "timer";
+            } else if (wake == ESP_SLEEP_WAKEUP_EXT1) {
+              uint64_t mask = esp_sleep_get_ext1_wakeup_status();
+              if (mask & (1ULL << 3)) cause = "prev";
+              else if (mask & (1ULL << 5)) cause = "next";
+              else cause = "load";
+              // The server logs which cause it was asked about, which is how the
+              // physical buttons got mapped — the device sleeps far faster than
+              // a serial session can attach, defeating every attempt over USB.
+              ESP_LOGI("wake", "ext1 mask=0x%llx", (unsigned long long) mask);
+            }
+            ESP_LOGI("wake", "cause=%s (wakeup_cause=%d)", cause.c_str(), (int) wake);
+            id(wake_cause) = cause;
+      # KEY1 still down once WiFi is up (~1s after the press) and for 7s more (~8s held) is
+      # a long press: the server unlinks the panel and it shows a pairing code
+      # and QR until a household links it again.
+      - if:
+          condition:
+            lambda: 'return id(wake_cause) == "load" && digitalRead(2) == LOW;'
+          then:
+            - wait_until:
+                condition:
+                  lambda: 'return digitalRead(2) == HIGH;'
+                timeout: 7s
+            - lambda: 'if (digitalRead(2) == LOW) id(wake_cause) = "pair";'
+      - http_request.get:
+          url: !lambda |-
+            // v=2 says this build understands the "stay" reply. A server that
+            // answered "stay" to v=1 firmware would send it after an image
+            // called /device/stay, which 404s and draws a failure screen — and
+            // v=1 firmware is exactly what is running when you are trying to
+            // replace it. Bump this whenever the reply vocabulary grows.
+            return std::string("http://${server_host}:${server_port}/device/wake?v=2&cause=")
+                   + id(wake_cause) + "&battery_mv="
+                   + std::to_string(int(id(battery_voltage).state * 1000)) + "&panel=${panel}";
+          capture_response: true
+          on_response:
+            then:
+              - lambda: |-
+                  std::string page = body;
+                  while (!page.empty() && (page.back() == '\n' || page.back() == '\r' ||
+                                           page.back() == ' ')) {
+                    page.pop_back();
+                  }
+                  id(next_page) = page;
+                  ESP_LOGI("wake", "server says: %s", page.c_str());
+              - if:
+                  condition:
+                    lambda: 'return id(next_page) == "stay";'
+                  then:
+                    # A firmware update is armed in the web app. Nothing to
+                    # draw, but hold the connection open so `esphome upload`
+                    # can reach us. Without this the panel is effectively
+                    # unflashable: a timer wake with nothing to show is about
+                    # two seconds from boot to deep sleep, and a retry loop
+                    # polling every fifty seconds ran for three hours without
+                    # ever landing inside one. The window expires server-side,
+                    # so a forgotten flag cannot keep the panel awake.
+                    - logger.log: "firmware update armed — staying awake"
+                    - script.execute: sleep_soon
+                  else:
+                    - if:
+                        condition:
+                          lambda: 'return !id(next_page).empty() && id(next_page) != "none";'
+                        then:
+                          - online_image.set_url:
+                              id: recipe_image
+                              url: !lambda |-
+                                return std::string("http://${server_host}:${server_port}/device/")
+                                       + id(next_page) + "?panel=${panel}";
+                        else:
+                          # Nothing to redraw. Sleep now rather than burning the
+                          # stay-awake window: nobody is standing at the panel on
+                          # a timer wake, and a press wakes it again in a second.
+                          - logger.log: "nothing to redraw — straight back to sleep"
+                          - deep_sleep.enter: deep_sleep_1
+          on_error:
+            then:
+              # Leave the panel alone. See the note above the display block:
+              # e-ink holds its picture without power, so "server unreachable"
+              # already looks like "the screen you were reading", which is a
+              # better answer than an error message nobody can act on.
+              - logger.log: "server unreachable — leaving the panel as it is"
+              - deep_sleep.enter: deep_sleep_1
+
+# ---- No locally drawn failure screen, on purpose.
+#
+# There used to be one: three lines of pre-reversed Hebrew saying "no connection
+# to the server", drawn by the device when a fetch failed. It was removed at the
+# user's request, and removing it is the right call rather than a concession.
+#
+# E-ink holds its picture with no power at all. So when the server cannot be
+# reached, doing nothing leaves the panel showing the recipe or the screensaver
+# it was already showing — which is both more useful and more honest than an
+# error nobody in a kitchen can act on. The message also had nothing to say: by
+# the time it appeared the cause was already over, and the panel would redraw
+# correctly on the next press regardless.
+#
+# This also deletes the only reason this config needed fonts. ESPHome ships no
+# Hebrew glyphset and its renderer has no bidi handling, so that screen needed
+# an explicit glyph list and strings stored backwards; all of that is gone with
+# it, along with the flash the glyphs cost.
+
+globals:
+  # Which image the server told us to fetch this wake, or "none". Carried in a
+  # global because the decision is made in one automation and acted on in the
+  # next.
+  - id: next_page
+    type: std::string
+    restore_value: false
+    initial_value: '""'
+  # What woke us (timer/prev/next/load/pair/reset), decided before the request.
+  - id: wake_cause
+    type: std::string
+    restore_value: false
+    initial_value: '"reset"'
+
+captive_portal:
+
+# Sleeping the moment a page is drawn meant every single page turn paid the full
+# wake + WiFi-associate cost (~2-3s) before it could even ask for the next
+# image. Paging through a recipe is bursty — several presses in a row — so the
+# device now stays up briefly after each draw. mode: restart means each new
+# press pushes the sleep back, so a run of page turns keeps WiFi up and only
+# costs a fetch and a refresh.
+#
+# Window length is the speed/battery dial, set here for speed by preference.
+# Rough cost on the 2000mAh cell, at ~100mA awake with WiFi up:
+#   40s  -> ~1mAh per session  -> many months
+#   5min -> ~8mAh per session  -> ~3-4 weeks at 10 sessions/day
+#  10min -> ~17mAh per session -> ~1.5 weeks
+# Only the first press of a session ever pays the wake+associate cost; within
+# the window a press is just a fetch and a refresh.
+script:
+  - id: sleep_soon
+    mode: restart
+    then:
+      - delay: 5min
+      - logger.log: "idle after last press — sleeping"
+      - deep_sleep.enter: deep_sleep_1
+
+http_request:
+  verify_ssl: false
+  timeout: 15s
+  # The default 512-byte receive buffer made an 8KB PNG take ~1.9s to transfer
+  # over a fast LAN — the per-chunk overhead dominates. A larger buffer pulls
+  # the image down in a fraction of that, which matters because the panel is
+  # awake and drawing current for the whole fetch.
+  buffer_size_rx: 8192
+
+# ---- Display: pins from Seeed's own official firmware for this exact
+# product (github.com/Seeed-Projects/Seeed_TRMNL_Eink_Project, DEV_Config.h,
+# board macro BOARD_XIAO_EPAPER_DISPLAY, commented "Pin definition for TRMNL
+# 7inch5 OG DIY Kit") — supersedes an earlier guess derived from a generic
+# EE04 schematic that turned out to be for a different board revision.
+spi:
+  clk_pin: GPIO7
+  mosi_pin: GPIO9
+
+display:
+  - platform: waveshare_epaper
+    id: eink_display
+    model: ${epaper_model}
+    full_update_every: ${partial_every}
+    cs_pin: GPIO44
+    dc_pin: GPIO10
+    busy_pin:
+      number: GPIO4
+      inverted: true
+    reset_pin: GPIO38
+    update_interval: never  # we redraw explicitly, only when a new image lands
+    lambda: |-
+      // Only ever draws the image the server sent. There is deliberately no
+      // failure branch here any more — see the note above the globals block:
+      // when a fetch fails the panel is left holding whatever it had, because
+      // e-ink keeps its picture without power and a stale recipe beats an
+      // error message.
+      //
+      // color_on/color_off swapped deliberately. The server renders the recipe
+      // the human-readable way round (white background, black text - measured
+      // 93% light pixels), but ESPHome's BINARY mapping treats the light
+      // background as "on" and drew it black, so the panel came out inverted.
+      // Swapping these two renders it as intended without touching the render,
+      // which stays semantically correct for previews and debugging.
+      it.image(0, 0, id(recipe_image), COLOR_OFF, COLOR_ON);
+
+image:
+  - platform: online_image
+    id: recipe_image
+    url: "http://${server_host}:${server_port}/device/next.png?panel=${panel}"  # overwritten each wake by wifi on_connect, above
+    format: PNG
+    type: BINARY
+    update_interval: never  # fetched explicitly on WiFi connect, not polled
+    on_download_finished:
+      - component.update: eink_display
+      - script.execute: sleep_soon
+    on_error:
+      # Nothing is drawn. The panel keeps the last picture it was given, which
+      # on an idle device is the screensaver and otherwise is the recipe someone
+      # was reading — either beats replacing it with an error. Sleeping straight
+      # away rather than holding the stay-awake window open: there is nothing to
+      # page through, and a press wakes it again in a second.
+      - logger.log: "image fetch failed — leaving the panel as it is"
+      - deep_sleep.enter: deep_sleep_1
+
+# ---- Battery: PIN_BATTERY (GPIO1) + PIN_VBAT_SWITCH (GPIO6, active HIGH) +
+# the 2x divider ratio, all from the same official firmware referenced above
+# (src/bl.cpp: sensorValue = (adc / 8) * 2).
+switch:
+  - platform: gpio
+    id: battery_read_enable
+    pin: GPIO6
+    restore_mode: ALWAYS_OFF
+
+sensor:
+  - platform: adc
+    id: battery_voltage
+    pin: GPIO1
+    attenuation: 12db
+    update_interval: never
+    filters:
+      - multiply: 2.0
+
+# ---- Deep sleep: wakes on the single physical button (silkscreen "KEY3",
+# GPIO5 — confirmed both empirically via probing and against the official
+# firmware's PIN_INTERRUPT). sleep_duration is a safety net, not a feature:
+# if the button interrupt is ever missed, the device still checks in once a
+# week (battery report + one incidental "next recipe" advance) rather than
+# going dark silently forever.
+deep_sleep:
+  id: deep_sleep_1
+  # Hard cap on any single wake. Must comfortably exceed the sleep_soon delay,
+  # or it would cut the stay-awake window short.
+  run_duration: 12min
+  # Wakes on its own so the idle screen can appear without anyone touching the
+  # panel. The server decides whether enough idle time has actually passed
+  # (IDLE_AFTER_MINUTES, currently 90), so most of these wakes are told "nothing
+  # to redraw" and go straight back to sleep.
+  #
+  # 30min, down from 45: the screensaver can only appear on one of these wakes,
+  # so at 45min it could be 135 minutes after the last press rather than the 90
+  # intended. At 30 it lands between 90 and 120. The extra wakes are close to
+  # free now that a no-op one is a single HTTP round trip and an immediate
+  # sleep — roughly 2 seconds at ~100mA, about 3mAh a day out of 2000.
+  sleep_duration: 30min
+  # ext1 rather than a single wakeup_pin: EXT0 supports exactly one pin, and
+  # three buttons need to wake the device. ANY_LOW because each button pulls
+  # its pin low when pressed.
+  #
+  # Note there is no wakeup_pin_mode here — that option belongs to the single
+  # wakeup_pin form. The self-wake loop it used to guard against was caused by
+  # an unheld pull-up on a floating pin; these three are held by the
+  # binary_sensor pull-ups below, which are configured for the same pins.
+  esp32_ext1_wakeup:
+    pins:
+      - number: GPIO2
+        allow_other_uses: true
+      - number: GPIO3
+        allow_other_uses: true
+      - number: GPIO5
+        allow_other_uses: true
+    mode: ANY_LOW
+
+# ---- Buttons. All three candidate pins are wired: GPIO2 is confirmed (only
+# pin that ever registered a press) and matches Seeed's ESPHome guide
+# (key1=GPIO2, key2=GPIO3); GPIO3 and GPIO5 are wired on the same basis and
+# will prove themselves the first time someone presses them, because the
+# server logs which endpoint was requested.
+#
+# These handle presses while the device is *awake*. Presses while it sleeps are
+# handled by esp32_ext1_wakeup above, which decides the same three actions from
+# the wake mask. Both paths are needed: the panel is asleep most of the time,
+# but stays up for run_duration after each wake.
+binary_sensor:
+  - platform: gpio
+    id: key1
+    name: "KEY1 (GPIO2)"
+    pin:
+      number: GPIO2
+      inverted: true
+      allow_other_uses: true   # also an ext1 wake source above
+      mode:
+        input: true
+        pullup: true
+    filters:
+      - delayed_on: 30ms       # debounce; a panel refresh is far too slow to repeat
+    on_press:
+      then:
+        - logger.log: "KEY1 pressed — load the recipe chosen in the app"
+        - script.execute: sleep_soon    # pressing again pushes the sleep back
+        - online_image.set_url:
+            id: recipe_image
+            url: "http://${server_host}:${server_port}/device/load.png?panel=${panel}"
+    # Held 8s while awake: pairing mode, as a long press from sleep is above.
+    on_multi_click:
+      - timing:
+          - ON for at least 8s
+        then:
+          - logger.log: "KEY1 held — pairing mode"
+          - script.execute: sleep_soon
+          - http_request.get:
+              url: "http://${server_host}:${server_port}/device/wake?v=2&cause=pair&panel=${panel}"
+              on_response:
+                then:
+                  - online_image.set_url:
+                      id: recipe_image
+                      url: "http://${server_host}:${server_port}/device/load.png?panel=${panel}"
+
+  - platform: gpio
+    id: key2
+    name: "KEY2 (GPIO3)"
+    pin:
+      number: GPIO3
+      inverted: true
+      allow_other_uses: true   # also an ext1 wake source above
+      mode:
+        input: true
+        pullup: true
+    filters:
+      - delayed_on: 30ms       # debounce; a panel refresh is far too slow to repeat
+    on_press:
+      then:
+        - logger.log: "KEY2 pressed — previous page"
+        - script.execute: sleep_soon    # pressing again pushes the sleep back
+        - online_image.set_url:
+            id: recipe_image
+            url: "http://${server_host}:${server_port}/device/prev.png?panel=${panel}"
+
+  - platform: gpio
+    id: key3
+    name: "KEY3 (GPIO5)"
+    pin:
+      number: GPIO5
+      inverted: true
+      allow_other_uses: true   # also an ext1 wake source above
+      mode:
+        input: true
+        pullup: true
+    filters:
+      - delayed_on: 30ms       # debounce; a panel refresh is far too slow to repeat
+    on_press:
+      then:
+        - logger.log: "KEY3 pressed — next page"
+        - script.execute: sleep_soon    # pressing again pushes the sleep back
+        - online_image.set_url:
+            id: recipe_image
+            url: "http://${server_host}:${server_port}/device/next.png?panel=${panel}"

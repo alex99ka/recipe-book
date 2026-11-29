@@ -1,0 +1,38 @@
+{# Cookbook sidebar — a drawer listing every cookbook as a cover-fronted tab,
+   opened from the hamburger button in the nav. One copy included wherever the
+   nav appears, so the list of books can't drift between pages. #}
+{% import "_icons.html" as icons %}
+<div class="sidebar-backdrop" id="sidebarBackdrop" onclick="closeSidebar()" hidden></div>
+<aside class="sidebar" id="sidebar" aria-hidden="true">
+  <div class="sidebar-head">
+    <span class="heading">ספרי מתכונים</span>
+    <button type="button" class="sidebar-close" onclick="closeSidebar()" aria-label="סגירה">{{ icons.close() }}</button>
+  </div>
+  <div class="sidebar-list">
+    {% for b in COOKBOOKS %}
+    <a class="sidebar-book" href="/cookbook/{{ b.slug }}">
+      {% if b.cover %}
+      <span class="sidebar-cover"><img src="{{ b.cover }}" alt=""></span>
+      {% else %}
+      <span class="sidebar-cover sidebar-cover-blank">{{ icons.book() }}</span>
+      {% endif %}
+      <span class="sidebar-title">{{ b.title }}</span>
+    </a>
+    {% endfor %}
+  </div>
+</aside>
+<script>
+  function openSidebar() {
+    document.getElementById('sidebar').classList.add('open');
+    document.getElementById('sidebarBackdrop').hidden = false;
+    document.getElementById('sidebar').setAttribute('aria-hidden', 'false');
+  }
+  function closeSidebar() {
+    document.getElementById('sidebar').classList.remove('open');
+    document.getElementById('sidebarBackdrop').hidden = true;
+    document.getElementById('sidebar').setAttribute('aria-hidden', 'true');
+  }
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') closeSidebar();
+  });
+</script>

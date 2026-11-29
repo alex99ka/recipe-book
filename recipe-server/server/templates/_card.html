@@ -1,0 +1,45 @@
+{# Recipe card — one definition shared by the gallery grid and cookbook pages
+   so "same capabilities everywhere" (show-on-screen, edit) can't drift apart
+   between the two. #}
+{% import "_icons.html" as icons %}
+
+{% macro recipe_card(r) %}
+{% set eyebrow = r.categories[0] if r.categories else r.owner %}
+<div class="card {% if r.is_selected %}selected{% endif %}">
+  <a class="media" href="/recipe/{{ r.slug }}">
+    {% if r.image %}
+      {# Mealie can report an image that isn't on disk; fall back rather than
+         leaving a broken-image icon on the card. #}
+      <img src="{{ r.image }}" alt=""
+           onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+      <div class="noimg" style="display:none">{{ icons.bowl() }}</div>
+    {% else %}
+      <div class="noimg">{{ icons.bowl() }}</div>
+    {% endif %}
+  </a>
+  <div class="body">
+    {% if eyebrow %}<div class="eyebrow">{{ eyebrow }}</div>{% endif %}
+    <a class="name" href="/recipe/{{ r.slug }}">{{ r.title_he or r.name }}</a>
+    {% if r.title_he and r.name != r.title_he %}<div class="he">{{ r.name }}</div>{% endif %}
+    {% if r.rating %}<div class="card-rating" aria-label="{{ '%g'|format(r.rating) }} כוכבים">★ {{ '%g'|format(r.rating) }}</div>{% endif %}
+    {% if r.owner or r.source_book or r.categories or r.tags %}
+    <div class="chips">
+      {% if r.owner %}<span class="chip owner">{{ r.owner }}</span>{% endif %}
+      {% if r.source_book %}<span class="chip book">{{ r.source_book }}</span>{% endif %}
+      {% for c in r.categories %}<span class="chip cat">{{ c }}</span>{% endfor %}
+      {% for t in r.tags %}<span class="chip">{{ t }}</span>{% endfor %}
+    </div>
+    {% endif %}
+    <div class="spacer"></div>
+    {% if r.is_selected %}<div class="badge">✓ מוצג כעת על המסך</div>{% endif %}
+    <div class="actions">
+      <form method="post" action="/select/{{ r.slug }}" class="grow">
+        <button class="show" type="submit">
+          {% if r.is_selected %}הצג מחדש{% else %}הצג על המסך{% endif %}
+        </button>
+      </form>
+      <a class="edit" href="/edit/{{ r.slug }}" title="עריכה">{{ icons.pencil() }}</a>
+    </div>
+  </div>
+</div>
+{% endmacro %}

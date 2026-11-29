@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#faf6f1">
+<title>יומנים</title>
+<link rel="stylesheet" href="/static/css/app.css?v={{ css_version() }}">
+<style>
+  .cal-row {
+    display: flex; align-items: flex-start; gap: 12px;
+    padding: 16px 0; border-bottom: 1px solid var(--line);
+  }
+  .cal-row:last-of-type { border-bottom: none; }
+  .cal-main { flex: 1; min-width: 0; }
+  .cal-name { font-family: 'AppHeading', sans-serif; font-weight: 600; font-size: 17px; }
+  .cal-url {
+    font-size: 12px; color: var(--muted); direction: ltr; text-align: left;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 3px;
+  }
+  .cal-count { font-size: 13.5px; margin-top: 6px; }
+  .cal-count.none { color: var(--accent); }
+  .cal-count.bad { color: #b3261e; }
+  .cal-del { width: auto; padding: 8px 14px; font-size: 14px; background: var(--surface);
+             color: var(--muted); border: 1px solid var(--line); }
+  .cal-del:hover { color: #b3261e; border-color: #b3261e; }
+  .renameform { display: flex; gap: 6px; margin-top: 8px; }
+  .renameform input { padding: 7px 10px; font-size: 14px; }
+  .renameform button { width: auto; padding: 7px 14px; font-size: 14px;
+                       background: var(--surface); color: var(--ink); border: 1px solid var(--line); }
+</style>
+</head>
+<body>
+{% import "_icons.html" as icons %}
+  <a class="back" href="/settings">← חזרה להגדרות</a>
+  <h1 style="margin:12px 0 4px">יומנים</h1>
+  <div class="sub muted" style="margin-bottom:22px">
+    היומנים שמופיעים במסך המנוחה. לכל יומן גוון אפור משלו, כדי לדעת במבט אחד של מי האירוע.
+  </div>
+
+  {% if msg %}<div class="banner ok">{{ msg }}</div>{% endif %}
+  {% if error %}<div class="banner bad">{{ error }}</div>{% endif %}
+
+  <div class="panel">
+    <h2>{{ icons.calendar() }}היומנים שלי</h2>
+    {% if calendars %}
+      {% for c in calendars %}
+      <div class="cal-row">
+        <span class="swatch s{{ c.shade }}" title="הגוון של היומן הזה במסך"></span>
+        <div class="cal-main">
+          <div class="cal-name">{{ c.name }}</div>
+          <div class="cal-url">{{ c.url }}</div>
+          {% if c.upcoming is none %}
+            <div class="cal-count bad">✕ לא הצלחתי לקרוא את היומן{% if c.error %} — {{ c.error }}{% endif %}</div>
+          {% elif c.upcoming == 0 %}
+            {# The whole reason this page exists: a feed can be perfectly
+               reachable and still have nothing ahead of today, which looks
+               exactly like a broken screen. Say so here instead. #}
+            <div class="cal-count none">⚠ אין אירועים בחודש הקרוב — היומן תקין אבל ריק</div>
+          {% else %}
+            <div class="cal-count">✓ {{ c.upcoming }} אירועים בחודש הקרוב</div>
+          {% endif %}
+          <form class="renameform" method="post" action="/settings/calendars/rename">
+            <input type="hidden" name="index" value="{{ loop.index0 }}">
+            <input type="text" name="name" value="{{ c.name }}" aria-label="שם היומן">
+            <button type="submit">שינוי שם</button>
+          </form>
+        </div>
+        <form method="post" action="/settings/calendars/delete"
+              onsubmit="return confirm('להסיר את היומן {{ c.name }}?')">
+          <input type="hidden" name="index" value="{{ loop.index0 }}">
+          <button class="cal-del" type="submit">הסרה</button>
+        </form>
+      </div>
+      {% endfor %}
+      {% if calendars|length > max_shades %}
+      <div class="small" style="margin-top:14px">
+        המסך הוא שחור-לבן, ולכן יש {{ max_shades }} גוונים שניתן להבחין ביניהם.
+        מהיומן ה-{{ max_shades + 1 }} והלאה הגוונים חוזרים על עצמם.
+      </div>
+      {% endif %}
+    {% else %}
+      <div class="small">עדיין לא הוגדרו יומנים. מסך המנוחה יציג מזג אוויר בלבד.</div>
+    {% endif %}
+  </div>
+
+  <div class="panel">
+    <h2>{{ icons.plus() }}הוספת יומן</h2>
+    <div class="hint">
+      ב-Google Calendar: הגדרות היומן ← "כתובת סודית בפורמט iCal" ← העתקה.<br>
+      הכתובת היא <b>ליומן אחד בלבד</b>, לא לחשבון כולו — כדי להוסיף עוד יומן צריך להעתיק
+      את הכתובת שלו בנפרד.
+    </div>
+    <form method="post" action="/settings/calendars/add">
+      <label>כתובת ICS</label>
+      <input type="url" name="url" dir="ltr" required
+             placeholder="https://calendar.google.com/calendar/ical/.../basic.ics">
+      <label style="margin-top:12px">שם (לא חובה)</label>
+      <input type="text" name="name" placeholder="למשל: אלכס, אביטל, עבודה">
+      <button type="submit" style="margin-top:14px">הוספה ובדיקה</button>
+      <div class="small" style="margin-top:8px">
+        אני בודקת את הכתובת לפני השמירה ומדווחת כמה אירועים יש בה.
+      </div>
+    </form>
+  </div>
+
+  <div class="panel">
+    <h2>הגוונים</h2>
+    <div class="hint">כך ייראו הסימונים על המסך, מהכהה לבהיר:</div>
+    <div style="display:flex; gap:16px; flex-wrap:wrap; margin-top:10px">
+      {% for i in range(max_shades) %}
+      <span style="display:flex; align-items:center; gap:7px">
+        <span class="swatch s{{ i }}"></span>
+        <span class="small">יומן {{ i + 1 }}</span>
+      </span>
+      {% endfor %}
+    </div>
+  </div>
+</body>
+</html>

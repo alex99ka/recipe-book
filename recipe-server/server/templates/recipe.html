@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#faf6f1">
+<title>{{ title }}</title>
+<link rel="stylesheet" href="/static/css/app.css?v={{ css_version() }}">
+<style>
+  /* A reading layout: one comfortable column on a phone, ingredients beside the
+     method on a wide screen so you are not scrolling back and forth mid-cook. */
+  /* The hero sizes itself to the photograph instead of cropping it into a fixed
+     16:9 box — a portrait cookbook scan lost its top and bottom that way. A
+     max-height keeps a very tall photo from pushing the recipe off the screen. */
+  .hero {
+    width: 100%; overflow: hidden; text-align: center;
+    border-radius: var(--radius-img); background: var(--accent-soft); margin-bottom: 20px;
+  }
+  .hero img {
+    max-width: 100%; max-height: 62vh; width: auto; height: auto;
+    object-fit: contain; display: inline-block; vertical-align: middle;
+  }
+  .untranslated-note { color: var(--muted); font-size: 13.5px; margin-bottom: 18px; }
+  .cols { display: flex; gap: 34px; align-items: flex-start; }
+  .col-ing { flex: 0 0 320px; }
+  .col-steps { flex: 1; min-width: 0; }
+  @media (max-width: 760px) { .cols { display: block; } .col-ing { margin-bottom: 26px; } }
+  .sect { font-family: 'AppHeading', sans-serif; font-weight: 600; font-size: 19px;
+          padding-bottom: 8px; border-bottom: 2px solid var(--ink); margin-bottom: 14px; }
+  ul.ing { list-style: none; }
+  ul.ing li { padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 16px; }
+  ol.steps { padding-inline-start: 0; list-style: none; counter-reset: s; }
+  ol.steps li {
+    counter-increment: s; position: relative; padding-inline-start: 44px;
+    margin-bottom: 18px; font-size: 16.5px; line-height: 1.65;
+  }
+  ol.steps li::before {
+    content: counter(s); position: absolute; inset-inline-start: 0; top: 1px;
+    width: 30px; height: 30px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent);
+    font-family: 'AppHeading', sans-serif; font-weight: 700; font-size: 15px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .scalebar { display: flex; align-items: center; gap: 7px; margin-bottom: 12px; }
+  .scalelabel { font-size: 14px; color: var(--muted); }
+  .scalebtn {
+    width: auto; padding: 7px 14px; font-size: 15px; border-radius: 999px;
+    background: var(--surface); color: var(--ink); border: 1px solid var(--line);
+  }
+  .scalebtn.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  #scaleCustom {
+    width: 68px; padding: 7px 10px; font-size: 15px; text-align: center;
+    border-radius: 999px; margin-inline-start: 4px;
+  }
+  .scalenote {
+    font-size: 13px; color: var(--accent); background: var(--accent-soft);
+    border-radius: 12px; padding: 8px 12px; margin-bottom: 12px; line-height: 1.45;
+  }
+  ul.ing li.scaled { font-weight: 600; }
+  ul.ing li.noprice::after, ul.ing li.stale::after {
+    font-size: 12.5px; font-weight: 400; color: var(--muted); margin-inline-start: 8px;
+  }
+  ul.ing li.noprice::after { content: 'אין מחיר'; }
+  ul.ing li.stale::after { content: 'מחיר לבדיקה'; color: var(--accent); }
+  .sticky {
+    position: sticky; bottom: 0; background: var(--bg);
+    padding: 14px 0 6px; margin-top: 30px; border-top: 1px solid var(--line);
+  }
+</style>
+</head>
+<body>
+{% import "_icons.html" as icons %}
+  <a class="back" href="/">← חזרה לספר המתכונים</a>
+
+  {% if image %}<div class="hero" style="margin-top:14px"><img src="{{ image }}" alt=""></div>{% endif %}
+
+  <h1 style="margin-top:{% if image %}0{% else %}14px{% endif %}">{{ title }}</h1>
+  {% if original and original != title %}<div class="muted" style="font-size:15px">{{ original }}</div>{% endif %}
+
+  {# Each star is two buttons, its first half and its whole, so a tap anywhere
+     sets a rating in half steps. Plain form posts: no script to fail. #}
+  <form class="stars" method="post" action="/rate/{{ slug }}">
+    {% for i in range(1, 6) %}
+    {% set fill = 100 if rating and rating >= i else (50 if rating and rating >= i - 0.5 else 0) %}
+    <span class="star" style="--fill: {{ fill }}%">
+      <button name="stars" value="{{ i - 0.5 }}" class="lo" aria-label="{{ i - 0.5 }} כוכבים"></button>
+      <button name="stars" value="{{ i }}" class="hi" aria-label="{{ i }} כוכבים"></button>
+    </span>
+    {% endfor %}
+    {% if rating %}
+    <span class="stars-num">{{ '%g'|format(rating) }}</span>
+    <button name="stars" value="" class="stars-clear">ללא דירוג</button>
+    {% else %}
+    <span class="stars-num muted">ללא דירוג</span>
+    {% endif %}
+  </form>
+  <script>
+    // Drag (or tap) across the stars to rate; the value follows the finger and
+    // is saved on release. The buttons above stay for the keyboard.
+    (function () {
+      const form = document.querySelector('form.stars');
+      const stars = [...form.querySelectorAll('.star')];
+      const num = form.querySelector('.stars-num');
+      let value = null;
+      // Stars run right to left: the last one the pointer has reached wins.
+      function valueAt(x) {
+        let v = 0.5;
+        stars.forEach(function (s, i) {
+          const r = s.getBoundingClientRect();
+          if (x < r.right) v = x < r.left + r.width / 2 ? i + 1 : i + 0.5;
+        });
+        return v;
+      }
+      function paint(v) {
+        stars.forEach(function (s, i) {
+          s.style.setProperty('--fill', v >= i + 1 ? '100%' : v >= i + 0.5 ? '50%' : '0%');
+        });
+        num.textContent = v;
+        num.classList.remove('muted');
+      }
+      form.addEventListener('pointerdown', function (e) {
+        if (!e.target.closest('.star')) return;
+        form.setPointerCapture(e.pointerId);
+        paint(value = valueAt(e.clientX));
+      });
+      form.addEventListener('pointermove', function (e) {
+        if (value !== null) paint(value = valueAt(e.clientX));
+      });
+      form.addEventListener('pointerup', function () {
+        if (value === null) return;
+        const field = document.createElement('input');
+        field.type = 'hidden'; field.name = 'stars'; field.value = value;
+        form.appendChild(field);
+        form.submit();
+      });
+      form.addEventListener('pointercancel', function () { location.reload(); });
+      // A pointer tap is handled above; only keyboard clicks (detail 0) reach the buttons.
+      form.addEventListener('click', function (e) {
+        if (e.detail && e.target.closest('.star')) e.preventDefault();
+      });
+    })();
+  </script>
+
+  {% if servings or total_time %}
+  <div class="infobar">
+    {% if servings %}
+    <div class="infobar-item"><span class="infobar-label">מנות</span><span class="infobar-value">{{ servings }}</span></div>
+    {% endif %}
+    {% if total_time %}
+    <div class="infobar-item"><span class="infobar-label">זמן הכנה</span><span class="infobar-value">{{ total_time }}</span></div>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% if not translated %}<div class="untranslated-note">טרם תורגם לעברית</div>{% endif %}
+
+  {% if owner or categories or tags %}
+  <div class="chips" style="margin-bottom:22px">
+    {% if owner %}<span class="chip owner">{{ owner }}</span>{% endif %}
+    {% for c in categories %}<span class="chip cat">{{ c }}</span>{% endfor %}
+    {% for t in tags %}<span class="chip">{{ t }}</span>{% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="cols">
+    <div class="col-ing">
+      <div class="sect">מצרכים</div>
+      <div class="scalebar">
+        <span class="scalelabel">כמות:</span>
+        {% for f in [1, 2, 3] %}
+        <button type="button" class="scalebtn {% if f == 1 %}on{% endif %}" data-factor="{{ f }}">×{{ f }}</button>
+        {% endfor %}
+        <input type="number" id="scaleCustom" min="1" max="50" value="1"
+               inputmode="numeric" aria-label="כמות מותאמת">
+      </div>
+      <div class="scalenote" id="scaleBadge" hidden>
+        הכמויות שהוכפלו מסומנות. זמני הבישול לא משתנים בהכפלה.
+      </div>
+      {# The marks are classes, not text: the shopping button and scale.js both
+         read and rewrite each line's text. #}
+      <ul class="ing" id="ingList">
+        {% for p in prices %}<li{% if cost and p.was %} class="stale"{% elif cost and p.price is none %} class="noprice"{% endif %}>{{ p.line }}</li>{% endfor %}
+      </ul>
+      {% if cost %}
+      <div class="infobar">
+        <div class="infobar-item"><span class="infobar-label">עלות משוערת</span>
+          <span class="infobar-value" id="costTotal" data-base="{{ cost.total }}">{{ '%.2f'|format(cost.total) }} ₪</span></div>
+        {% if cost.per_serving is not none %}
+        <div class="infobar-item"><span class="infobar-label">למנה (<span id="costServings" data-base="{{ cost.servings }}">{{ '%g'|format(cost.servings) }}</span> מנות)</span>
+          <span class="infobar-value">{{ '%.2f'|format(cost.per_serving) }} ₪</span></div>
+        {% endif %}
+      </div>
+      {% if cost.missing or cost.stale %}
+      <div class="small">
+        {% if cost.missing %}לא כולל {{ cost.missing }} מצרכים בלי מחיר.{% endif %}
+        {% if cost.stale %}מחירים לבדיקה: {{ cost.stale }} — השורה השתנתה מאז שתומחרה.{% endif %}
+        <a href="/edit/{{ slug }}#prices">עדכון מחירים</a>
+      </div>
+      {% endif %}
+      {% else %}
+      <div class="small" style="margin-top:10px"><a href="/edit/{{ slug }}#prices">הוספת מחירים</a></div>
+      {% endif %}
+      {# Sends the lines as shown, so a doubled recipe shops for double. #}
+      <form method="post" action="/shop/{{ slug }}" id="shopForm" style="margin-top:14px">
+        <input type="hidden" name="title" value="{{ title }}">
+        <input type="hidden" name="lines" id="shopLines">
+        <button type="submit" class="secondary" id="shopBtn">הוספה לרשימת הקניות</button>
+      </form>
+      <script>
+        document.getElementById('shopForm').addEventListener('submit', function () {
+          document.getElementById('shopLines').value = JSON.stringify(
+            [...document.querySelectorAll('#ingList li')].map(li => li.textContent.trim()));
+          const b = document.getElementById('shopBtn');
+          b.disabled = true; b.textContent = 'ממיינת לפי מחלקות…';
+        });
+        // Back from the shopping list restores this page from cache, button still disabled.
+        window.addEventListener('pageshow', function () {
+          const b = document.getElementById('shopBtn');
+          b.disabled = false; b.textContent = 'הוספה לרשימת הקניות';
+        });
+      </script>
+    </div>
+    <div class="col-steps">
+      <div class="sect">אופן ההכנה</div>
+      <ol class="steps">
+        {% for s in steps %}<li>{{ s }}</li>{% endfor %}
+      </ol>
+    </div>
+  </div>
+
+  {% if source_book or source_url %}
+  <div class="small" style="margin-top:26px">
+    {% if source_book %}מקור: מתוך הספר <strong>{{ source_book }}</strong>{% if source_url %} · {% endif %}{% endif %}
+    {% if source_url %}
+      {% if not source_book %}מקור: {% endif %}
+      {% if source_url.startswith('http://') or source_url.startswith('https://') %}
+      <a href="{{ source_url }}" dir="ltr" target="_blank" rel="noopener">{{ source_url }}</a>
+      {% else %}
+      <span dir="auto">{{ source_url }}</span>
+      {% endif %}
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <div class="sticky">
+    <div class="actions">
+      <form method="post" action="/select/{{ slug }}" class="grow">
+        {# Carries whatever multiplier is showing, so the panel matches the page
+           you are looking at rather than always rendering the original. #}
+        <input type="hidden" name="scale" id="scaleField" value="1">
+        <button type="submit">
+          <span id="showLabel">{% if is_selected %}הצג מחדש על המסך{% else %}הצג על המסך{% endif %}</span>
+        </button>
+      </form>
+      <a class="edit" href="/edit/{{ slug }}" title="עריכה">{{ icons.pencil() }}</a>
+    </div>
+  </div>
+<script src="/static/js/scale.js"></script>
+</body>
+</html>

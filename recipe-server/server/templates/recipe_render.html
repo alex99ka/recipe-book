@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face {
+    font-family: 'Hebrew';
+    src: url('file://{{ font_regular }}') format('truetype');
+    font-weight: {% if font_variable %}100 900{% else %}400{% endif %};
+  }
+{% if not font_variable %}  @font-face {
+    font-family: 'Hebrew';
+    src: url('file://{{ font_bold }}') format('truetype');
+    font-weight: 700;
+  }
+{% endif %}  /* One multiplier drives every text size on the page, so the size
+     control in the web app affects headings, lists and captions together. */
+  :root { --scale: {{ scale }}; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 800px;
+    height: 480px;
+    overflow: hidden;
+    font-family: 'Hebrew', sans-serif;
+    background: #fff;
+    color: #000;
+  }
+  body { padding: 24px; display: flex; flex-direction: column; }
+  h1 {
+    font-size: calc(34px * var(--scale));
+    font-weight: 700;
+    border-bottom: 3px solid #000;
+    padding-bottom: 10px;
+    margin-bottom: 10px;
+  }
+  .meta {
+    font-size: calc(18px * var(--scale));
+    margin-bottom: 14px;
+    display: flex;
+    gap: 24px;
+  }
+  /* Marked on the panel too: someone reading the screen must be able to tell
+     the quantities are not as written. */
+  .scaled-by { font-weight: 700; }
+  .low-battery {
+    margin-inline-start: auto;
+    font-weight: 700;
+  }
+  .columns {
+    flex: 1;
+    display: flex;
+    gap: 28px;
+    min-height: 0;
+  }
+  .col { flex: 1; min-width: 0; }
+  .col h2 {
+    font-size: calc(20px * var(--scale));
+    font-weight: 700;
+    margin-bottom: 8px;
+  }
+  ul, ol {
+    font-size: calc(17px * var(--scale));
+    line-height: {{ line_height }};
+    padding-inline-start: 22px;
+  }
+  ol { flex: 1.4; }
+  li { margin-bottom: 4px; }
+</style>
+</head>
+<body>
+  <h1>{{ title }}</h1>
+  {% if display.meta == 'on' or (qty_scale and qty_scale > 1) or low_battery %}
+  <div class="meta">
+    {% if qty_scale and qty_scale > 1 %}<span class="scaled-by">כמות ×{{ qty_scale }}</span>{% endif %}
+    {% if display.meta == 'on' and servings %}<span>מנות: {{ servings }}</span>{% endif %}
+    {% if display.meta == 'on' and time_minutes %}<span>זמן הכנה: {{ time_minutes }}</span>{% endif %}
+    {% if low_battery %}<span class="low-battery">🔋 סוללה חלשה</span>{% endif %}
+  </div>
+  {% endif %}
+  <div class="columns">
+    <div class="col">
+      <h2>מצרכים</h2>
+      <ul>
+        {% for item in ingredients %}<li>{{ item }}</li>{% endfor %}
+      </ul>
+    </div>
+    <div class="col" style="flex: 1.4;">
+      <h2>הוראות הכנה</h2>
+      {% if display.numbers == 'on' %}<ol>{% else %}<ul>{% endif %}
+        {% for step in steps %}<li>{{ step }}</li>{% endfor %}
+      {% if display.numbers == 'on' %}</ol>{% else %}</ul>{% endif %}
+    </div>
+  </div>
+</body>
+</html>

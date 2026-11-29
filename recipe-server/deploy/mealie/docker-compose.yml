@@ -1,0 +1,28 @@
+# Mealie — recipe manager, the source of truth for recipe content.
+# Deployed on pi5-home-server (existing Docker host). Port 9090 chosen since
+# 9000 was already taken by Portainer on this host.
+#
+# Deploy: from this directory on the Pi, `docker compose up -d`.
+# First login: changeme@example.com / MyPassword — change immediately.
+services:
+  mealie:
+    image: ghcr.io/mealie-recipes/mealie:v3.26.0
+    container_name: mealie
+    restart: always
+    ports:
+      - "9090:9000"
+    deploy:
+      resources:
+        limits:
+          memory: 1000M
+    volumes:
+      - mealie-data:/app/data/
+    environment:
+      ALLOW_SIGNUP: "false"
+      PUID: 1000
+      PGID: 1000
+      TZ: Asia/Jerusalem
+      BASE_URL: http://pi5-home-server.local:9090
+
+volumes:
+  mealie-data:

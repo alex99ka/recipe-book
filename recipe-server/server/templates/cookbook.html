@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#faf6f1">
+<title>{{ book.title }} — ספר המתכונים</title>
+<link rel="stylesheet" href="/static/css/app.css?v={{ css_version() }}">
+</head>
+<body>
+{% import "_icons.html" as icons %}
+{% import "_card.html" as card %}
+{% include "_sidebar.html" %}
+  <nav class="nav">
+    <button class="menu-btn" type="button" onclick="openSidebar()" aria-label="ספרי מתכונים">{{ icons.menu() }}</button>
+    <a class="wordmark" href="/">ספר המתכונים</a>
+    <div class="navlinks">
+      <a href="/">מתכונים</a>
+      <a href="/settings">הגדרות</a>
+    </div>
+  </nav>
+
+  {% if error %}<div class="banner bad">{{ error }}</div>{% endif %}
+
+  <section class="book-hero bleed">
+    {% if book.cover %}<img src="{{ book.cover }}" alt="">{% endif %}
+  </section>
+  <div class="book-hero-title">
+    <h1>{{ book.title }}</h1>
+    <div class="count">{{ total }} מתכונים</div>
+  </div>
+
+  {% if sections %}
+  <div class="panel">
+    <label style="margin:0 0 10px">תוכן העניינים</label>
+    <div class="toc">
+      {% for s in sections %}
+      <a href="#{{ s.anchor }}">{{ s.name }} <span class="n">{{ s.recipes|length }}</span></a>
+      {% endfor %}
+    </div>
+  </div>
+
+  {% for s in sections %}
+  <section class="book-section" id="{{ s.anchor }}">
+    <h2>{{ s.name }}</h2>
+    <div class="grid">
+      {% for r in s.recipes %}
+      {{ card.recipe_card(r) }}
+      {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+  {% elif not error %}
+  <div class="small" style="margin-top:20px">אין עדיין מתכונים בספר הזה.</div>
+  {% endif %}
+</body>
+</html>

@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#faf6f1">
+<title>ספר המתכונים</title>
+{% if preparing %}
+<!-- Poll while a recipe is being prepared so the user sees it become ready
+     rather than guessing when to press the button. -->
+<meta http-equiv="refresh" content="8">
+{% endif %}
+<link rel="stylesheet" href="/static/css/app.css?v={{ css_version() }}">
+</head>
+<body>
+{% import "_icons.html" as icons %}
+{% import "_card.html" as card %}
+{% include "_sidebar.html" %}
+  <nav class="nav">
+    <button class="menu-btn" type="button" onclick="openSidebar()" aria-label="ספרי מתכונים">{{ icons.menu() }}</button>
+    <a class="wordmark" href="/">ספר המתכונים</a>
+    <div class="navlinks">
+      <a href="/" class="on">מתכונים</a>
+      <a href="/settings">הגדרות</a>
+    </div>
+    {% if battery is not none %}
+    <div class="battery {% if battery <= 20 %}low{% endif %}" title="מצב הסוללה של המסך">
+      <span class="pct">{{ battery }}%</span>{{ icons.battery() }}
+    </div>
+    {% endif %}
+  </nav>
+
+  {% if msg %}<div class="banner ok">{{ msg }}</div>{% endif %}
+  {% if error %}<div class="banner bad">{{ error }}</div>{% endif %}
+
+  {% if spotlight %}
+  <section class="spotlight bleed">
+    <div class="media">
+      {% if spotlight.image %}
+        <img src="{{ spotlight.image }}" alt=""
+             onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+        <div class="noimg" style="display:none">{{ icons.bowl() }}</div>
+      {% else %}
+        <div class="noimg">{{ icons.bowl() }}</div>
+      {% endif %}
+      <div class="scrim"></div>
+      {% if preparing %}
+        <span class="status prep">
+          {% if translating %}מתרגמת לעברית...{% else %}מכינה תצוגה...{% endif %}
+        </span>
+      {% elif pending %}
+        <span class="status wait">ממתינה ללחיצה על הכפתור</span>
+      {% else %}
+        <span class="status ok">✓ מוצג כעת על המסך</span>
+      {% endif %}
+      <div class="overlay">
+        <div class="overlay-inner">
+          {% set eyebrow = spotlight.categories[0] if spotlight.categories else spotlight.owner %}
+          {% if eyebrow %}<div class="eyebrow">{{ eyebrow }}</div>{% endif %}
+          <a class="title" href="/recipe/{{ spotlight.slug }}">{{ spotlight.title_he or spotlight.name }}</a>
+          {% if spotlight.title_he and spotlight.name != spotlight.title_he %}
+            <div class="he">{{ spotlight.name }}</div>
+          {% endif %}
+          <div class="actions">
+            <a class="btn grow" href="/recipe/{{ spotlight.slug }}">לצפייה במתכון</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+  {% if preparing %}
+  <div class="spotlight-note">
+    אפשר ללחוץ על הכפתור במסך אחרי שההודעה הזו תיעלם.
+    {% if translating %}התרגום קורה פעם אחת בלבד לכל מתכון, ולוקח כדקה. הדף יתרענן לבד.{% endif %}
+  </div>
+  {% elif pending %}
+  <div class="spotlight-note">המסך במטבח ישן כדי לחסוך בסוללה, ולכן הוא מתעדכן רק בלחיצה על הכפתור.</div>
+  {% endif %}
+
+  <details class="panel panel-preview">
+    <summary>{{ icons.monitor() }}מה מוצג כרגע על המסך</summary>
+    {# Loaded lazily inside a <details> so the gallery does not pay for a
+       480px PNG on every page view. Reads the same cache the device is served
+       from and never advances the page, so opening this cannot change the wall. #}
+    <div class="preview-wrap" id="previewWrap">
+      <img class="preview" src="/panel.png" alt="תצוגת המסך"
+           onerror="document.getElementById('previewWrap').hidden = true;
+                    document.getElementById('previewNone').hidden = false;">
+    </div>
+    <div class="small" id="previewNone" hidden style="margin-top:12px">
+      אין כרגע תצוגה זמינה — לחצי על הכפתור במסך כדי לטעון מתכון.
+    </div>
+    <div class="small" style="margin-top:10px">
+      זו התמונה שהמסך מציג כרגע. היא מתעדכנת רק בלחיצה על הכפתור שבמסך.
+    </div>
+  </details>
+  {% endif %}
+
+  <form class="search" method="get" action="/">
+    <input type="search" name="q" value="{{ q }}" placeholder="חיפוש לפי שם, תגית או מרכיב...">
+    {% if owner %}<input type="hidden" name="owner" value="{{ owner }}">{% endif %}
+    {% if tag %}<input type="hidden" name="tag" value="{{ tag }}">{% endif %}
+    {% if stars %}<input type="hidden" name="stars" value="{{ '%g'|format(stars) }}">{% endif %}
+  </form>
+
+  {% if all_owners or all_tags %}
+  <div class="filters">
+    {# Owners stay as buttons — there are two, and it is the most common filter.
+       Tags became a dropdown once a cookbook import pushed the list past forty. #}
+    {% for o in all_owners %}
+      <a class="fchip owner {% if owner == o %}on{% endif %}"
+         href="/?owner={% if owner == o %}{% else %}{{ o }}{% endif %}{% if tag %}&tag={{ tag }}{% endif %}{% if stars %}&stars={{ '%g'|format(stars) }}{% endif %}{% if q %}&q={{ q }}{% endif %}">{{ o }}</a>
+    {% endfor %}
+    <form method="get" action="/" class="tagform">
+      {% if owner %}<input type="hidden" name="owner" value="{{ owner }}">{% endif %}
+      {% if q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}
+      <select name="tag" onchange="this.form.submit()">
+        <option value="">כל התגיות</option>
+        {% for group, names in tag_groups %}
+          {% if names %}
+          <optgroup label="{{ group }}">
+            {% for t in names %}
+            <option value="{{ t }}" {% if tag == t %}selected{% endif %}>{{ t }}</option>
+            {% endfor %}
+          </optgroup>
+          {% endif %}
+        {% endfor %}
+      </select>
+      <select name="stars" onchange="this.form.submit()" aria-label="סינון לפי דירוג">
+        <option value="">כל הדירוגים</option>
+        {% for n in [5, 4.5, 4, 3.5, 3, 2.5, 2, 1.5, 1] %}
+        <option value="{{ n }}" {% if stars == n %}selected{% endif %}>★ {{ '%g'|format(n) }}{% if n < 5 %} ומעלה{% endif %}</option>
+        {% endfor %}
+      </select>
+    </form>
+    {% if owner or tag or q or stars %}<a class="fchip clear" href="/">✕ נקה</a>{% endif %}
+  </div>
+  <div class="count">{{ recipes|length }} מתוך {{ total }} מתכונים</div>
+  {% endif %}
+
+  {% if recipes %}
+  <div class="grid">
+    {% for r in recipes %}
+    {{ card.recipe_card(r) }}
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty">
+    {% if q or tag or owner %}
+      לא נמצאו מתכונים שמתאימים לחיפוש.<br><a href="/">נקי את הסינון</a>
+    {% else %}
+      אין עדיין מתכונים.<br>לחצי על "הוספת מתכון" כדי להתחיל.
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <a class="add" href="/add">{{ icons.plus() }}הוספת מתכון</a>
+</body>
+</html>

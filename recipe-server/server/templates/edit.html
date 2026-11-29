@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#faf6f1">
+<title>עריכת מתכון</title>
+<link rel="stylesheet" href="/static/css/app.css?v={{ css_version() }}">
+</head>
+<body>
+{% import "_icons.html" as icons %}
+  <a class="back" href="/">← חזרה לספר המתכונים</a>
+  <h1 style="margin:12px 0 22px">עריכת מתכון</h1>
+
+  {% if msg %}<div class="banner ok">{{ msg }}</div>{% endif %}
+  {% if error %}<div class="banner bad">{{ error }}</div>{% endif %}
+
+  <div class="panel">
+    <label>תמונה</label>
+    {% if image %}
+    <img src="{{ image }}" alt="" style="width:100%; max-height:280px; object-fit:contain;
+         border-radius:var(--radius-img); background:var(--accent-soft); margin-bottom:12px">
+    {% else %}
+    <div class="hint">אין עדיין תמונה למתכון הזה.</div>
+    {% endif %}
+    <form method="post" action="/edit/{{ slug }}/photo" enctype="multipart/form-data">
+      <input type="file" name="photo" accept="image/*" required style="font-size:15px">
+      <button type="submit" class="secondary" style="margin-top:10px">
+        {% if image %}החלפת התמונה{% else %}העלאת תמונה{% endif %}
+      </button>
+    </form>
+  </div>
+
+  <form method="post" action="/edit/{{ slug }}">
+    <div class="panel">
+      <label for="name">שם המתכון</label>
+      <input type="text" id="name" name="name" value="{{ name }}">
+    </div>
+
+    <div class="panel">
+      <label>של מי המתכון?</label>
+      <div class="owners">
+        {% for o in owners %}
+        <label>
+          <input type="radio" name="owner" value="{{ o }}" {% if owner == o %}checked{% endif %}>
+          <span>{{ o }}</span>
+        </label>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="panel">
+      <label for="categories">קטגוריה</label>
+      <div class="hint">למשל: מנה עיקרית, קינוח, סלט</div>
+      <input type="text" id="categories" name="categories" value="{{ categories }}">
+      {% if all_categories %}
+      <div class="chips" style="margin-top:12px">
+        {% for c in all_categories[:12] %}
+        <button type="button" class="chip" style="width:auto;padding:5px 12px;background:var(--surface)"
+                onclick="addTo('categories','{{ c }}')">{{ c }}</button>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="panel">
+      <label for="tags">תגיות</label>
+      <div class="hint">מופרדות בפסיקים. התגיות נוספו אוטומטית — אפשר לשנות ולהוסיף משלך.</div>
+      <input type="text" id="tags" name="tags" value="{{ tags }}">
+      {% if all_tags %}
+      <div class="chips" style="margin-top:12px">
+        {% for t in all_tags[:16] %}
+        <button type="button" class="chip" style="width:auto;padding:5px 12px;background:var(--surface)"
+                onclick="addTo('tags','{{ t }}')">{{ t }}</button>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="panel">
+      <label for="source">מקור</label>
+      <div class="hint">שם ספר, קישור, או כל דבר אחר שמזכיר מאיפה המתכון הגיע</div>
+      <input type="text" id="source" name="source" value="{{ source }}" dir="auto">
+      {% if all_sources %}
+      <div class="chips" style="margin-top:12px">
+        {% for s in all_sources[:16] %}
+        <button type="button" class="chip" style="width:auto;padding:5px 12px;background:var(--surface)"
+                onclick="setValue('source','{{ s }}')">{{ s }}</button>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+
+    <button type="submit">שמירה</button>
+  </form>
+
+  {% if prices %}
+  <form method="post" action="/edit/{{ slug }}/prices" class="panel" id="prices" style="margin-top:16px">
+    <label>מחירים</label>
+    <div class="hint">כמה עולה הכמות שהשורה משתמשת בה, בשקלים — לא מחיר האריזה כולה. שורה בלי מחיר לא נכללת בעלות.</div>
+    {% for p in prices %}
+    <div style="display:flex; gap:10px; align-items:center; padding:8px 0; border-bottom:1px solid var(--line)">
+      <span style="flex:1">{{ p.line }}
+        {% if p.was %}<span class="small" style="display:block">השורה השתנתה. המחיר נקבע עבור «{{ p.was }}» — לבדוק ולשמור.</span>{% endif %}
+      </span>
+      <input type="hidden" name="line" value="{{ p.line }}">
+      <input type="number" name="price" min="0" step="0.01" inputmode="decimal" dir="ltr"
+             value="{{ '%g'|format(p.price) if p.price is not none else '' }}" placeholder="₪" aria-label="מחיר: {{ p.line }}"
+             style="width:96px; padding:9px 12px; font-size:16px; text-align:center;
+                    border:1px solid var(--line); border-radius:999px; background:var(--surface)">
+    </div>
+    {% endfor %}
+    <button type="submit" class="secondary" style="margin-top:14px">שמירת המחירים</button>
+  </form>
+  {% endif %}
+
+  <form method="post" action="/delete/{{ slug }}"
+        onsubmit="return confirm('למחוק את המתכון «{{ name }}»? אי אפשר לבטל.')">
+    <button class="del" type="submit">{{ icons.trash() }}מחיקת המתכון</button>
+  </form>
+
+<script>
+  // Tapping a chip appends it rather than replacing, so suggestions and
+  // hand-typed values mix freely.
+  function addTo(id, value) {
+    const el = document.getElementById(id);
+    const parts = el.value.split(',').map(s => s.trim()).filter(Boolean);
+    if (!parts.includes(value)) parts.push(value);
+    el.value = parts.join(', ');
+  }
+
+  // Source is a single value, not a list — a suggestion replaces it outright.
+  function setValue(id, value) {
+    document.getElementById(id).value = value;
+  }
+</script>
+</body>
+</html>

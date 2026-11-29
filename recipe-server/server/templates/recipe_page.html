@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face {
+    font-family: 'Hebrew';
+    src: url('file://{{ font_regular }}') format('truetype');
+    font-weight: {% if font_variable %}100 900{% else %}400{% endif %};
+  }
+{% if not font_variable %}  @font-face {
+    font-family: 'Hebrew';
+    src: url('file://{{ font_bold }}') format('truetype');
+    font-weight: 700;
+  }
+{% endif %}  /* One multiplier drives every text size on the page, so the size
+     control in the web app affects headings, lists and captions together. */
+  :root { --scale: {{ scale }}; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 800px;
+    height: 480px;
+    overflow: hidden;
+    font-family: 'Hebrew', sans-serif;
+    background: #fff;
+    color: #000;
+  }
+  body { padding: 20px 24px; display: flex; flex-direction: column; }
+  header {
+    display: flex;
+    align-items: baseline;
+    gap: 16px;
+    border-bottom: 3px solid #000;
+    padding-bottom: 8px;
+    margin-bottom: 10px;
+  }
+  h1 { font-size: calc(26px * var(--scale)); font-weight: 700; }
+  .pager {
+    margin-inline-start: auto;
+    font-size: calc(16px * var(--scale));
+    white-space: nowrap;
+  }
+  .section {
+    font-size: calc(21px * var(--scale));
+    font-weight: 700;
+    margin-bottom: 8px;
+  }
+  /* Servings/time, shown once on the first page — useful while cooking but not
+     worth repeating on every page of a long recipe. */
+  .section .meta { font-size: calc(17px * var(--scale)); font-weight: 400; }
+  /* The measured box. Pagination packs items against this element's
+     clientHeight, so its height must be fixed by the layout (flex:1 inside a
+     fixed-height body) and never grow with content.
+     Ingredient lines are short, so they flow into two columns — one column left
+     half the screen empty and wasted a page for every ~11 ingredients. */
+  .content {
+    flex: 1; min-height: 0; overflow: hidden;
+    column-count: {{ columns }};
+    column-gap: 30px;
+    column-fill: auto;
+  }
+  /* Keep a list item from being split across the column break mid-sentence. */
+  li { break-inside: avoid; }
+  ul, ol {
+    font-size: calc(19px * var(--scale));
+    line-height: {{ line_height or 1.45 }};
+    padding-inline-start: 26px;
+  }
+  li { margin-bottom: 7px; }
+  .low-battery { font-size: calc(15px * var(--scale)); font-weight: 700; margin-inline-start: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>{{ title }}</h1>
+    {% if low_battery %}<span class="low-battery">🔋 סוללה חלשה</span>{% endif %}
+    <span class="pager">{{ pager }}</span>
+  </header>
+  <div class="section">
+    {{ section }}
+    {% if meta %}<span class="meta">· {{ meta }}</span>{% endif %}
+  </div>
+  <div class="content">
+    {% if ordered %}
+    <ol start="{{ start_number }}">
+      {% for item in items %}<li>{{ item }}</li>{% endfor %}
+    </ol>
+    {% else %}
+    <ul>
+      {% for item in items %}<li>{{ item }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+</body>
+</html>

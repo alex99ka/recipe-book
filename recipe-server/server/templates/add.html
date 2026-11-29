@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#faf6f1">
+<title>הוספת מתכון</title>
+<link rel="stylesheet" href="/static/css/app.css?v={{ css_version() }}">
+</head>
+<body>
+  <a class="back" href="/">← חזרה לספר המתכונים</a>
+  <h1 style="margin:12px 0 4px">הוספת מתכון</h1>
+  <div class="sub muted" style="margin-bottom:22px">
+    קישור, טקסט, קובץ PDF או תמונה — מה שנוח. אני אבין את השאר.
+  </div>
+
+  {% if error %}<div class="banner bad">{{ error }}</div>{% endif %}
+
+  <form method="post" action="/add" enctype="multipart/form-data" id="addForm">
+    <div class="panel">
+      <h2>קישור</h2>
+      <div class="hint">
+        אתר מתכונים, או סרטון מטיקטוק / אינסטגרם / יוטיוב —
+        אני אחלץ את המתכון מהסרטון ואשמור קישור למקור
+      </div>
+      <input type="url" name="url" placeholder="https://..." dir="ltr">
+    </div>
+
+    <div class="or">— או —</div>
+
+    <div class="panel">
+      <h2>טקסט</h2>
+      <div class="hint">הדביקי את המתכון כפי שהוא — לא צריך לסדר כלום</div>
+      <textarea name="text" placeholder="שם המתכון, מצרכים, אופן ההכנה..."></textarea>
+    </div>
+
+    <div class="or">— או —</div>
+
+    <div class="panel">
+      <h2>קובץ PDF</h2>
+      <div class="hint">למשל מתכון שסרקת או שמרת</div>
+      <input type="file" name="pdf" accept="application/pdf" style="font-size:15px">
+    </div>
+
+    <div class="or">— או —</div>
+
+    <div class="panel">
+      <h2>צילום של מתכון</h2>
+      <div class="hint">כתוב ביד או מודפס — אפשר לצלם עכשיו או לבחור מהגלריה</div>
+      <input type="file" name="source_photo" accept="image/*" capture="environment" style="font-size:15px">
+    </div>
+
+    <div class="panel">
+      <h2>תמונה</h2>
+      <div class="hint">לא חובה — אם לא תוסיפי אחת, אני אחפש תמונה מתאימה באינטרנט</div>
+      <input type="file" name="photo" accept="image/*" style="font-size:15px">
+    </div>
+
+    <div class="panel">
+      <h2>של מי המתכון?</h2>
+      <div class="hint">אפשר לשנות אחר כך</div>
+      <div class="owners">
+        <label><input type="radio" name="owner_choice" value="אלכס"><span>אלכס</span></label>
+        <label><input type="radio" name="owner_choice" value="אביטל"><span>אביטל</span></label>
+      </div>
+    </div>
+
+    <button type="submit" id="saveBtn">שמירה והצגה על המסך</button>
+    <div class="small" style="margin-top:12px; text-align:center" id="saveHint">
+      השמירה יכולה לקחת כדקה — המתכון מתורגם אוטומטית לעברית עבור המסך במטבח.
+    </div>
+    <div class="busy-note" id="busyNote" hidden>
+      <strong>שומרת את המתכון...</strong><br>
+      קוראת את המתכון ומתרגמת אותו לעברית. זה לוקח עד דקה — אפשר להשאיר את הדף פתוח.
+    </div>
+  </form>
+
+<script>
+  // Saving takes up to a minute (reading the source, then translating). Without
+  // feedback the page looks frozen and people press save again, which creates a
+  // duplicate recipe — so the button is disabled and says what is happening.
+  document.getElementById('addForm').addEventListener('submit', function () {
+    const btn = document.getElementById('saveBtn');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner"></span>שומרת...';
+    document.getElementById('saveHint').hidden = true;
+    document.getElementById('busyNote').hidden = false;
+  });
+</script>
+</body>
+</html>

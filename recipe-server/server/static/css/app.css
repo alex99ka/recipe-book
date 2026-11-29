@@ -1,0 +1,531 @@
+/* Shared stylesheet for the recipe web app.
+ *
+ * Editorial food-media language, now also drawing on bernicebakery.com and
+ * martinauer.at: full-bleed photography that breaks out of the text column
+ * entirely rather than sitting in a small letterboxed frame, zero-radius
+ * imagery (a deliberate reversal from the first pass's heavily rounded
+ * photos — sharp rectangles read as confident/premium the way both
+ * references use them; only UI controls stay pill-shaped), and a centered
+ * serif wordmark echoing Martin Auer's logotype. Heebo (the former single
+ * heading font) is the UI voice — nav, buttons, card titles, labels — while
+ * Frank Ruhl Libre, a Hebrew editorial serif, carries the wordmark and page
+ * titles. Assistant stays as running body text. All three ship with the
+ * project already, since the e-ink renderer offers them too.
+ *
+ * Desktop and mobile are deliberately different layouts, not one fluid
+ * column stretched or shrunk: the column widens in real steps for wider
+ * viewports (see the max-width media queries below) rather than assuming a
+ * single centered ~1080px measure looks intentional at every screen size —
+ * on a wide monitor that just reads as a small page floating in dead space.
+ */
+
+@font-face {
+  font-family: 'AppHeading';
+  src: url('/static/fonts/Heebo.ttf') format('truetype');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'AppBody';
+  src: url('/static/fonts/Assistant.ttf') format('truetype');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'AppSerif';
+  src: url('/static/fonts/FrankRuhlLibre.ttf') format('truetype');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  --bg: #fdfbf8;          /* barely-warm, close to white — closer to Serious Eats'
+                              crisp ground than the old design's heavier cream */
+  --surface: #ffffff;
+  --ink: #1a1512;         /* near-black, not slate — more editorial contrast */
+  --muted: #7a746c;
+  --accent: #c1531f;      /* terracotta, more saturated than the first pass */
+  --accent-soft: #f6e2d2;
+  --line: #ece6dd;
+  --radius: 18px;
+  --radius-img: 0px;      /* photography is sharp-edged now, like both new
+                              references — no rounding at all on real photos */
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+body {
+  font-family: 'AppBody', 'Segoe UI', Tahoma, Arial, sans-serif;
+  font-size: 17px;
+  line-height: 1.55;
+  background: var(--bg);
+  color: var(--ink);
+  padding: 18px 16px 110px;
+  max-width: 1080px;
+  margin: 0 auto;
+}
+/* A wider column on real desktop screens — not fluid, three fixed steps, so
+   the page reads as designed for the screen it's on rather than one mobile
+   measure stretched thin or capped in the middle of a wide monitor. */
+@media (min-width: 1200px) { body { max-width: 1240px; font-size: 17.5px; } }
+@media (min-width: 1600px) { body { max-width: 1440px; font-size: 18px; } }
+
+/* Breaks an element out of body's centered max-width to true viewport edges
+   — used only by the homepage spotlight hero, the one full-bleed moment. */
+.bleed {
+  width: 100vw; margin-inline-start: calc(50% - 50vw); margin-inline-end: calc(50% - 50vw);
+}
+
+/* h1 is the one editorial moment on every page — a page title or the
+   spotlight headline — so it alone carries the serif. Everything else
+   (h2/h3, nav, buttons, card titles) stays on the sans UI voice. */
+h1 { font-family: 'AppSerif', 'AppHeading', serif; font-weight: 600; letter-spacing: -0.01em; line-height: 1.15; font-size: 36px; }
+h2, h3, .heading {
+  font-family: 'AppHeading', 'Segoe UI', Tahoma, Arial, sans-serif;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+}
+h2 { font-size: 20px; }
+
+a { color: var(--accent); text-decoration: none; }
+.muted { color: var(--muted); }
+.small { font-size: 13.5px; color: var(--muted); }
+
+/* ---- icons ----
+ * Inline SVG throughout (see templates/_icons.html), not emoji: emoji reads
+ * as a generic app, and none of the four reference sites use it anywhere in
+ * their UI chrome.
+ */
+.icon { width: 18px; height: 18px; vertical-align: -4px; flex: 0 0 auto; }
+.icon-lg { width: 44px; height: 44px; }
+h2 .icon, summary .icon { margin-inline-end: 8px; }
+button .icon, .btn .icon { margin-inline-end: 7px; }
+
+/* ---- eyebrow ----
+ * A small labeled tag above a title — the category/owner context a reader
+ * scans before deciding to read on. Hebrew has no letter-case, so weight and
+ * color carry the "eyebrow" effect instead of small-caps.
+ */
+.eyebrow {
+  font-family: 'AppHeading', sans-serif; font-weight: 700; font-size: 12.5px;
+  color: var(--accent); letter-spacing: .01em; margin-bottom: 4px;
+}
+
+/* ---- nav ----
+ * A centered serif wordmark echoing Martin Auer's logotype, not a left-aligned
+ * app-style title bar — the site's name is a signature, not a breadcrumb.
+ */
+.nav {
+  position: relative; display: flex; flex-direction: column; align-items: center;
+  gap: 10px; padding: 2px 0 18px; margin-bottom: 26px;
+  border-bottom: 1px solid var(--line);
+}
+.nav .wordmark {
+  font-family: 'AppSerif', serif; font-weight: 600; font-size: 27px;
+  letter-spacing: .01em; color: var(--ink);
+}
+.nav .navlinks { display: flex; gap: 4px; }
+.nav .navlinks a {
+  font-family: 'AppHeading', sans-serif; font-weight: 600; font-size: 14.5px;
+  color: var(--muted); padding: 8px 13px; border-radius: 999px;
+}
+.nav .navlinks a.on { color: var(--ink); background: var(--accent-soft); color: var(--accent); }
+.nav .battery { position: absolute; inset-inline-end: 0; top: 2px; margin-inline-start: 0; }
+.menu-btn {
+  position: absolute; inset-inline-start: 0; top: 2px;
+  width: 38px; height: 38px; display: flex; align-items: center; justify-content: center;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 999px;
+  color: var(--ink);
+}
+@media (min-width: 700px) {
+  .nav { flex-direction: row; justify-content: center; gap: 28px; }
+}
+
+/* ---- cookbook sidebar ----
+ * A drawer from the right (RTL "top right" three-line button), not a second
+ * nav bar — it is a book list, not a set of site sections, so it stays out
+ * of the way until asked for.
+ */
+.sidebar-backdrop {
+  position: fixed; inset: 0; background: rgba(26, 21, 18, .45);
+  z-index: 40;
+}
+.sidebar {
+  position: fixed; top: 0; bottom: 0; right: 0; width: min(320px, 86vw);
+  background: var(--bg); border-inline-start: 1px solid var(--line);
+  z-index: 41; transform: translateX(100%); transition: transform .22s ease;
+  display: flex; flex-direction: column; overflow-y: auto;
+  box-shadow: -8px 0 24px rgba(26, 21, 18, .12);
+}
+.sidebar.open { transform: translateX(0); }
+.sidebar-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 18px 18px 14px; border-bottom: 1px solid var(--line);
+}
+.sidebar-head .heading { font-size: 19px; }
+.sidebar-close {
+  width: 32px; height: 32px; display: flex; align-items: center; justify-content: center;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 999px; color: var(--muted);
+}
+.sidebar-list { display: flex; flex-direction: column; padding: 10px; gap: 4px; }
+.sidebar-book {
+  display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 12px;
+}
+.sidebar-book:hover { background: var(--surface); }
+.sidebar-cover {
+  flex: 0 0 auto; width: 48px; height: 48px; border-radius: 8px; overflow: hidden;
+  background: var(--accent-soft);
+}
+.sidebar-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sidebar-cover-blank { display: flex; align-items: center; justify-content: center; color: var(--accent); }
+.sidebar-cover-blank .icon-lg { width: 26px; height: 26px; }
+.sidebar-title { font-family: 'AppHeading', sans-serif; font-weight: 600; font-size: 15.5px; color: var(--ink); }
+
+.battery {
+  display: flex; align-items: center; gap: 7px;
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: 999px; padding: 8px 14px; white-space: nowrap;
+}
+.battery .pct { font-weight: 700; font-size: 15px; }
+.battery.low .pct { color: #b3261e; }
+
+/* ---- banners ---- */
+.banner {
+  padding: 14px 16px; border-radius: var(--radius); margin-bottom: 16px;
+  font-size: 15px; line-height: 1.5; border: 1px solid var(--line);
+  background: var(--surface);
+}
+.banner strong { font-family: 'AppHeading', sans-serif; font-weight: 600; }
+.ok   { border-color: #b9d8c2; background: #eef7f0; }
+.bad  { border-color: #e8b4ae; background: #fdf0ee; }
+.wait { border-color: #e3cfa4; background: #fdf7ea; }
+.prep { border-color: #c3d4e6; background: #eff4fa; }
+
+/* ---- spotlight ----
+ * The homepage's full-bleed hero (bernicebakery.com's photo-fills-the-screen,
+ * headline-over-image treatment): whatever is currently on the kitchen
+ * panel, breaking all the way to the viewport edges rather than sitting in a
+ * small framed box. Status/title/CTA overlay the photo directly, on a dark
+ * scrim for legibility over whatever the photo happens to contain.
+ */
+.spotlight { position: relative; margin-bottom: 28px; }
+.spotlight .media {
+  position: relative; width: 100%; height: 46vh; min-height: 300px; max-height: 560px;
+  overflow: hidden; background: var(--accent-soft); display: block;
+}
+/* `cover`, deliberately, unlike the grid's `contain`: this is the one bold
+   photographic statement on the page, the spot the references spend their
+   most confident crop on — a small letterboxed thumbnail here reads as
+   broken, not careful. The grid below stays `contain` since dozens of small
+   cards need every one legible, not just this one. */
+.spotlight .media img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.spotlight .media .noimg { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; opacity: .4; color: var(--accent); }
+.spotlight .media .noimg .icon-lg { width: 88px; height: 88px; }
+.spotlight .scrim {
+  position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(to top, rgba(10,8,6,.78) 0%, rgba(10,8,6,.32) 48%, rgba(10,8,6,0) 78%);
+}
+.spotlight .status {
+  position: absolute; top: 18px; inset-inline-start: 16px; z-index: 2;
+  display: inline-flex; align-items: center; gap: 6px;
+  font-family: 'AppHeading', sans-serif; font-weight: 700; font-size: 13px;
+  padding: 7px 14px; border-radius: 999px; color: #fff;
+  box-shadow: 0 2px 10px rgba(0,0,0,.25);
+}
+.spotlight .status.ok   { background: #2e6b40; }
+.spotlight .status.prep { background: #2f5580; }
+.spotlight .status.wait { background: var(--accent); }
+.spotlight .overlay {
+  position: absolute; inset-inline: 0; bottom: 0; z-index: 2;
+  padding: 20px 16px 24px;
+}
+.spotlight .overlay-inner { max-width: 1080px; margin: 0 auto; }
+@media (min-width: 1200px) { .spotlight .overlay-inner { max-width: 1240px; } }
+@media (min-width: 1600px) { .spotlight .overlay-inner { max-width: 1440px; } }
+.spotlight .eyebrow { color: #f0d9c4; }
+.spotlight .title {
+  display: block; font-family: 'AppHeading', sans-serif; font-weight: 800;
+  font-size: clamp(30px, 5vw, 56px); line-height: 1.05; letter-spacing: -.01em;
+  color: #fff; margin-bottom: 6px; text-shadow: 0 2px 12px rgba(0,0,0,.25);
+}
+.spotlight .title:hover { color: #fff; opacity: .9; }
+.spotlight .he { font-size: 15px; color: #e8ddd2; margin-bottom: 12px; }
+.spotlight .actions { max-width: 280px; }
+.spotlight .actions .btn { background: #fff; color: var(--ink); }
+.spotlight-note { color: var(--muted); font-size: 13.5px; margin: 14px 0 20px; }
+@media (min-width: 700px) {
+  .spotlight .media { height: 56vh; }
+  .spotlight .title { max-width: 70%; }
+}
+
+/* ---- cookbook cover hero ----
+ * Unlike the homepage spotlight (one known photo, cropped to fill a fixed
+ * frame), cover art here comes from whatever a cookbook's own title page
+ * happened to contain — square logos, tall portrait shots, wide food
+ * photography, all mixed. Cropping any of those to fill the banner cut off
+ * the actual subject, so the full image is shown uncropped (object-fit:
+ * contain) against a gradient backdrop that fills the rest of the frame —
+ * the same gradient a cover-less book already used, so a letterboxed photo
+ * and a missing photo read as one consistent look, not two.
+ *
+ * The title sits below the image rather than overlaid on it: a square logo
+ * or a tall portrait photo can fill the whole frame with real content right
+ * where overlaid white text would sit, so there is no crop-independent spot
+ * left to put it that would not risk colliding with the picture itself.
+ */
+.book-hero {
+  margin-bottom: 20px; height: 34vh; min-height: 220px;
+  background: linear-gradient(155deg, var(--accent) 0%, #8a3d16 100%);
+}
+.book-hero img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.book-hero-title { text-align: center; margin-bottom: 24px; }
+.book-hero-title .count { color: var(--muted); font-size: 14.5px; margin-top: 6px; }
+@media (min-width: 700px) { .book-hero { height: 42vh; } }
+
+/* ---- table of contents ---- */
+.toc { display: flex; flex-wrap: wrap; gap: 8px; }
+.toc a {
+  font-family: 'AppHeading', sans-serif; font-weight: 600; font-size: 14px;
+  color: var(--ink); background: var(--surface); border: 1px solid var(--line);
+  border-radius: 999px; padding: 8px 14px; display: inline-flex; align-items: center; gap: 6px;
+}
+.toc a:hover { border-color: var(--accent); color: var(--accent); }
+.toc a .n { color: var(--muted); font-weight: 500; }
+
+.book-section { margin: 34px 0 8px; scroll-margin-top: 16px; }
+.book-section h2 { margin-bottom: 14px; }
+
+/* ---- search + filters ---- */
+form.search { margin-bottom: 14px; }
+input[type=search], input[type=text], input[type=url], textarea, select {
+  width: 100%; padding: 13px 16px; font-size: 16px; font-family: inherit;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); color: var(--ink);
+}
+input:focus, textarea:focus, select:focus {
+  outline: none; border-color: var(--accent);
+}
+textarea { min-height: 190px; resize: vertical; line-height: 1.6; }
+
+.filters {
+  display: flex; gap: 8px; overflow-x: auto; padding-bottom: 10px;
+  margin-bottom: 6px; -webkit-overflow-scrolling: touch;
+}
+.filters::-webkit-scrollbar { height: 0; }
+a.fchip, .tagform select {
+  flex: 0 0 auto; font-size: 14px; white-space: nowrap;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 999px; padding: 9px 16px;
+  width: auto;
+}
+a.fchip.on { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+a.fchip.owner { border-color: var(--accent); color: var(--accent); }
+a.fchip.owner.on { color: #fff; }
+a.fchip.clear { border-color: #e8b4ae; color: #b3261e; }
+.tagform { flex: 0 0 auto; margin: 0; display: flex; gap: 8px; }
+.count { color: var(--muted); font-size: 13.5px; margin-bottom: 18px; }
+
+/* ---- recipe grid ----
+ * Images with a heavily rounded top and square bottom, sitting flush against
+ * the text below. No shadows; separation comes from whitespace and the cream
+ * ground instead.
+ *
+ * 4:3 rather than a wide 16:9. Every card keeps the same box so the grid rows
+ * stay aligned, but the photographs here are cookbook scans and phone shots,
+ * many of them portrait, and a wide box letterboxes those into a thin strip
+ * with broad empty margins.
+ */
+.grid {
+  display: grid; gap: 30px 22px;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+}
+.card { display: flex; flex-direction: column; background: transparent; }
+.card .media {
+  position: relative; width: 100%; aspect-ratio: 4 / 3;
+  border-radius: var(--radius-img) var(--radius-img) 0 0;
+  overflow: hidden; background: var(--accent-soft);
+}
+/* `contain`, not `cover`: these photographs come from cookbook scans and phone
+   shots in every aspect ratio there is, and cropping to a 16:9 box was cutting
+   the top off tall dishes and the ends off wide platters. Letterboxing against
+   the card's own background costs a little empty space and shows the whole
+   picture. */
+.card .media img {
+  width: 100%; height: 100%; object-fit: contain; display: block;
+  background: var(--accent-soft);
+}
+.card .noimg {
+  width: 100%; height: 100%; display: flex; align-items: center;
+  justify-content: center; font-size: 44px; opacity: .45;
+}
+/* The selected card is marked with an accent bar above the image rather than
+   a ring around it: the media is rounded on its top corners only, so a full
+   border traced a shape that did not match the image beneath it. */
+.card.selected .media::after {
+  content: ""; position: absolute; inset-inline: 0; top: 0; height: 6px;
+  background: var(--accent);
+}
+
+.card .body { padding: 14px 4px 0; display: flex; flex-direction: column; flex: 1; gap: 10px; }
+.card .name { font-family: 'AppHeading', sans-serif; font-size: 20px; font-weight: 600; line-height: 1.3; }
+.card .he { font-size: 14px; color: var(--muted); margin-top: -4px; }
+.spacer { flex: 1; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  font-size: 12.5px; color: var(--muted);
+  border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px;
+  white-space: nowrap; background: var(--surface);
+}
+.chip.owner { border-color: var(--accent); color: var(--accent); }
+.chip.cat { background: var(--accent-soft); border-color: var(--accent-soft); color: var(--accent); }
+.chip.book { font-style: italic; }
+.badge { font-size: 13.5px; color: var(--accent); font-weight: 700; }
+
+/* ---- buttons ---- */
+.actions { display: flex; gap: 10px; align-items: stretch; }
+.actions .grow { flex: 1; }
+button, .btn {
+  font-family: 'AppHeading', sans-serif; font-weight: 600; cursor: pointer;
+  border: 0; border-radius: 999px; padding: 14px 18px; font-size: 16px;
+  background: var(--ink); color: #fff; width: 100%;
+  display: block; text-align: center;
+}
+button.show { background: var(--ink); }
+.card.selected button.show { background: var(--accent-soft); color: var(--accent); }
+button.secondary, .btn.secondary { background: var(--surface); color: var(--ink); border: 1px solid var(--line); }
+a.edit {
+  display: flex; align-items: center; justify-content: center; width: 52px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--surface);
+  font-size: 17px; text-decoration: none; flex: 0 0 auto;
+}
+button.del { background: var(--surface); color: #b3261e; border: 1px solid #e8b4ae; margin-top: 24px; }
+
+/* ---- panels ---- */
+.panel {
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 16px 18px; margin-bottom: 16px;
+}
+.panel summary { font-family: 'AppHeading', sans-serif; font-weight: 600; font-size: 16px; cursor: pointer; }
+.panel label { display: block; font-weight: 600; font-size: 14.5px; margin: 14px 0 7px; }
+.panel .hint { color: var(--muted); font-size: 13.5px; margin-bottom: 10px; }
+.opts { display: flex; flex-wrap: wrap; gap: 8px; }
+.opts .opt {
+  margin: 0; font-weight: 500; font-size: 14px; background: var(--surface);
+  border: 1px solid var(--line); border-radius: 999px; padding: 10px 15px; cursor: pointer;
+}
+.opts .opt input { display: none; }
+.opts .opt:has(input:checked) { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+.owners { display: flex; gap: 10px; }
+.owners label {
+  flex: 1; text-align: center; padding: 14px; border: 1px solid var(--line);
+  border-radius: var(--radius); background: var(--surface); cursor: pointer; font-size: 16px;
+}
+.owners input { display: none; }
+.owners label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+
+.empty {
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 40px 28px; text-align: center; color: var(--muted);
+}
+.or { text-align: center; color: var(--muted); font-size: 14px; margin: 6px 0 16px; }
+
+/* Primary action, thumb-reachable and always visible. */
+a.add {
+  position: fixed; inset-inline-end: 20px; bottom: 20px; z-index: 5;
+  background: var(--accent); color: #fff; text-decoration: none;
+  font-family: 'AppHeading', sans-serif; font-weight: 600;
+  padding: 16px 26px; border-radius: 999px; font-size: 17px;
+  box-shadow: 0 6px 20px rgba(189, 91, 46, .32);
+}
+a.back { color: var(--accent); font-size: 15px; font-weight: 600; }
+
+/* ---- recipe card links ---- */
+a.media { display: block; text-decoration: none; }
+a.name { display: block; color: var(--ink); text-decoration: none; }
+a.name:hover { color: var(--accent); }
+
+/* ---- panel preview ----
+ * The e-ink render is pure black and white, so it is shown on a dark mat with a
+ * little inset: against the cream page a white rectangle would read as a gap
+ * rather than a screen.
+ */
+.preview-wrap {
+  margin-top: 14px; background: var(--ink); padding: 10px;
+  border-radius: 14px;
+}
+img.preview { width: 100%; display: block; border-radius: 6px; background: #fff; }
+
+/* ---- busy state ----
+ * Adding a recipe can take a minute (translation). Without feedback the page
+ * looks hung, and people submit again — which creates a duplicate recipe.
+ */
+button[disabled] { opacity: .75; cursor: progress; }
+.spinner {
+  display: inline-block; width: 15px; height: 15px; vertical-align: -2px;
+  margin-inline-end: 9px; border: 2px solid rgba(255,255,255,.45);
+  border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.busy-note {
+  margin-top: 14px; padding: 14px 16px; border-radius: var(--radius);
+  background: var(--accent-soft); color: var(--accent); font-size: 15px; line-height: 1.5;
+}
+
+/* ---- calendar shades ----
+ * One shade of grey per calendar feed, so an event on the panel says whose it
+ * is without a word of text. The five steps below are what a 1-bit e-ink panel
+ * can actually hold: a strip of candidates was rendered through the real
+ * pipeline (Chromium -> Floyd-Steinberg -> 1-bit) at the 8px size these appear
+ * on screen, and black / dark / mid / light / outline stayed clearly separable
+ * while a sixth step did not. The web app shows the same five so the settings
+ * page matches the kitchen wall.
+ */
+.swatch {
+  flex: 0 0 auto; width: 14px; height: 34px; border-radius: 4px;
+  display: inline-block; background: #000;
+}
+.swatch.s0 { background: #000; }
+.swatch.s1 { background: #4a4a4a; }
+.swatch.s2 { background: #8f8f8f; }
+.swatch.s3 { background: #d2d2d2; }
+.swatch.s4 { background: #fff; box-shadow: inset 0 0 0 2px #000; }
+
+/* The boxed info strip food-media sites use for prep time / servings at a
+   glance; also the battery summary on the settings page. */
+.infobar {
+  display: flex; border: 1px solid var(--line); border-radius: var(--radius);
+  overflow: hidden; margin: 14px 0 10px; background: var(--surface);
+}
+.infobar-item { flex: 1; padding: 14px 10px; text-align: center; }
+.infobar-item + .infobar-item { border-inline-start: 1px solid var(--line); }
+.infobar-label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.infobar-value { display: block; font-family: 'AppHeading', sans-serif; font-weight: 700; font-size: 17px; }
+
+/* ---- star rating ----
+ * Each star is a grey glyph with a gold copy on top, clipped to --fill from the
+ * right: the inline start in this RTL app, so a half star fills its first half.
+ * clip-path is physical, hence the explicit left inset. */
+.stars { display: flex; align-items: center; gap: 2px; margin: 8px 0 14px; }
+/* touch-action: a drag across the stars rates instead of scrolling the page. */
+.star { touch-action: none; position: relative; width: 30px; height: 30px; font-size: 28px; line-height: 30px; }
+.star::before, .star::after {
+  content: '★'; position: absolute; inset-block-start: 0; inset-inline-start: 0;
+  width: 30px; text-align: center; pointer-events: none;
+}
+.star::before { color: var(--line); }
+.star::after { color: #e0a526; clip-path: inset(0 0 0 calc(100% - var(--fill))); }
+.star button {
+  position: absolute; inset-block: 0; width: 50%; padding: 0; margin: 0;
+  background: transparent; border: 0; border-radius: 4px; cursor: pointer; z-index: 1;
+}
+.star button.lo { inset-inline-start: 0; }
+.star button.hi { inset-inline-end: 0; }
+.star button:focus-visible { outline: 2px solid var(--accent); }
+.stars-num { font-size: 15px; font-weight: 600; margin-inline-start: 8px; }
+.stars .stars-clear {
+  width: auto; padding: 4px 10px; margin-inline-start: 6px; font-size: 13px;
+  background: transparent; color: var(--muted); border: 1px solid var(--line); border-radius: 999px;
+}
+.card-rating { font-size: 14px; font-weight: 600; color: #b07d10; }

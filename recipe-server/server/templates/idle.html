@@ -1,0 +1,206 @@
+{#- Weather icons as flat SVG. Emoji would come from a colour font and dither
+    into grey mush on a 1-bit panel; solid black shapes stay sharp. -#}
+{% macro wx(name, size) -%}
+<svg class="wx" width="{{ size }}" height="{{ size }}" viewBox="0 0 64 64" fill="none"
+     stroke="#000" stroke-width="3.5" stroke-linecap="round">
+  {%- if name == 'sun' %}
+  <circle cx="32" cy="32" r="12" fill="#000" stroke="none"/>
+  {%- for a in [0, 45, 90, 135, 180, 225, 270, 315] %}
+  <line x1="32" y1="32" x2="32" y2="32" transform="rotate({{ a }} 32 32)"
+        stroke-width="0"/>
+  {%- endfor %}
+  <line x1="32" y1="6"  x2="32" y2="14"/><line x1="32" y1="50" x2="32" y2="58"/>
+  <line x1="6"  y1="32" x2="14" y2="32"/><line x1="50" y1="32" x2="58" y2="32"/>
+  <line x1="14" y1="14" x2="19" y2="19"/><line x1="45" y1="45" x2="50" y2="50"/>
+  <line x1="50" y1="14" x2="45" y2="19"/><line x1="19" y1="45" x2="14" y2="50"/>
+  {%- elif name == 'partly' %}
+  <circle cx="23" cy="22" r="9" fill="#000" stroke="none"/>
+  <line x1="23" y1="4" x2="23" y2="10"/><line x1="5" y1="22" x2="11" y2="22"/>
+  <line x1="10" y1="9" x2="14" y2="13"/><line x1="36" y1="9" x2="32" y2="13"/>
+  <path d="M20 50h26a9 9 0 0 0 0-18 13 13 0 0 0-24-4 9 9 0 0 0-2 22z" fill="#fff"/>
+  {%- elif name == 'cloud' %}
+  <path d="M18 50h28a10 10 0 0 0 0-20 14 14 0 0 0-26-4 10 10 0 0 0-2 24z" fill="#fff"/>
+  {%- elif name == 'rain' %}
+  <path d="M18 40h28a10 10 0 0 0 0-20 14 14 0 0 0-26-4 10 10 0 0 0-2 24z" fill="#fff"/>
+  <line x1="22" y1="46" x2="19" y2="56"/><line x1="33" y1="46" x2="30" y2="56"/>
+  <line x1="44" y1="46" x2="41" y2="56"/>
+  {%- elif name == 'storm' %}
+  <path d="M18 38h28a10 10 0 0 0 0-20 14 14 0 0 0-26-4 10 10 0 0 0-2 24z" fill="#fff"/>
+  <path d="M34 42l-10 12h9l-4 10 12-14h-9z" fill="#000" stroke="none"/>
+  {%- elif name == 'snow' %}
+  <path d="M18 40h28a10 10 0 0 0 0-20 14 14 0 0 0-26-4 10 10 0 0 0-2 24z" fill="#fff"/>
+  <line x1="22" y1="48" x2="22" y2="56"/><line x1="18" y1="52" x2="26" y2="52"/>
+  <line x1="42" y1="48" x2="42" y2="56"/><line x1="38" y1="52" x2="46" y2="52"/>
+  {%- elif name == 'fog' %}
+  <path d="M18 34h28a10 10 0 0 0 0-20 14 14 0 0 0-26-4 10 10 0 0 0-2 24z" fill="#fff"/>
+  <line x1="12" y1="44" x2="52" y2="44"/><line x1="18" y1="53" x2="46" y2="53"/>
+  {%- else %}
+  <circle cx="32" cy="32" r="3" fill="#000" stroke="none"/>
+  {%- endif %}
+</svg>
+{%- endmacro %}
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face {
+    font-family: 'Hebrew';
+    src: url('file://{{ font_regular }}') format('truetype');
+    font-weight: {% if font_variable %}100 900{% else %}400{% endif %};
+  }
+{% if not font_variable %}  @font-face {
+    font-family: 'Hebrew';
+    src: url('file://{{ font_bold }}') format('truetype');
+    font-weight: 700;
+  }
+{% endif %}  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 800px; height: 480px; overflow: hidden;
+    font-family: 'Hebrew', sans-serif; background: #fff; color: #000;
+  }
+  body { padding: 16px 20px; display: flex; flex-direction: column; }
+
+  /* No clock: the panel only redraws when it wakes, so a printed time would be
+     stale the moment it is shown. The date holds for the whole day. */
+  header {
+    display: flex; align-items: baseline; gap: 14px;
+    border-bottom: 3px solid #000; padding-bottom: 6px; margin-bottom: 10px;
+  }
+  .date { font-size: 24px; font-weight: 700; }
+  .batt { margin-inline-start: auto; font-size: 15px; }
+
+  /* Weather is a strip across the top rather than a side column. As a column it
+     took 250px of an 800px panel, which left five day-columns at ~86px — too
+     narrow for an event title. Horizontally it costs ~80px of height and hands
+     the full width to the calendar. */
+  .wxbar {
+    display: flex; align-items: center; gap: 16px;
+    border-bottom: 2px solid #000; padding-bottom: 10px; margin-bottom: 12px;
+  }
+  .wxnow { display: flex; align-items: center; gap: 10px; }
+  .wxtemp { font-size: 40px; font-weight: 700; line-height: 1; }
+  .wxdesc { font-size: 14px; line-height: 1.3; }
+  .wxfc { display: flex; gap: 8px; margin-inline-start: auto; }
+  .fcday {
+    display: flex; align-items: center; gap: 7px;
+    border: 2px solid #000; border-radius: 8px; padding: 5px 10px;
+  }
+  .fcday .d { font-size: 13.5px; font-weight: 700; }
+  .fcday .t { font-size: 13.5px; }
+
+  .calbar { display: flex; align-items: baseline; gap: 12px; margin-bottom: 7px; }
+  .calhead { font-size: 16px; font-weight: 700; }
+  /* Which shade belongs to which calendar. Only drawn when there is more than
+     one — with a single feed the marks distinguish nothing and are just noise. */
+  .legend { display: flex; gap: 12px; margin-inline-start: auto; align-items: center; }
+  .legend span.n { font-size: 12.5px; }
+  .legend > span { display: flex; align-items: center; gap: 5px; }
+
+  /* One shade of grey per calendar. These five steps are what survives the
+     1-bit dither at this size — measured through the real render pipeline, not
+     assumed. A sixth step was not reliably distinguishable, so calendars past
+     the fifth reuse a shade and the settings page says so. */
+  .cal { flex: 0 0 9px; min-height: 17px; border-radius: 3px; align-self: stretch; }
+  .cal.s0 { background: #000; }
+  .cal.s1 { background: #4a4a4a; }
+  .cal.s2 { background: #8f8f8f; }
+  .cal.s3 { background: #d2d2d2; }
+  .cal.s4 { background: #fff; box-shadow: inset 0 0 0 1.5px #000; }
+  .legend .cal { flex: 0 0 auto; width: 13px; height: 15px; min-height: 0; align-self: center; }
+  /* One column per day, filling the remaining height. */
+  .days-grid {
+    display: grid; grid-template-columns: repeat({{ days|length }}, 1fr);
+    gap: 9px; flex: 1; min-height: 0;
+  }
+  .daycol {
+    border: 2px solid #000; border-radius: 9px; overflow: hidden;
+    display: flex; flex-direction: column; min-width: 0;
+  }
+  .dayhead {
+    border-bottom: 2px solid #000; padding: 5px 6px; text-align: center;
+    line-height: 1.15;
+  }
+  /* Today is inverted rather than merely bolder — on a 1-bit panel a weight
+     difference reads far more weakly than a filled block. */
+  .daycol.today .dayhead { background: #000; color: #fff; }
+  .dname { font-size: 16px; font-weight: 700; display: block; }
+  .dnum { font-size: 12.5px; display: block; }
+  .dayevents { padding: 7px 7px 0; overflow: hidden; }
+  .ev { display: flex; gap: 5px; margin-bottom: 9px; line-height: 1.3; }
+  .evbody { min-width: 0; flex: 1; }
+  .evt { display: block; font-size: 13px; font-weight: 700; }
+  /* Clip a long title after three lines so it cannot push the next event out
+     of its column. */
+  .evn {
+    font-size: 14px; display: -webkit-box; -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .evnone { font-size: 14px; opacity: .3; text-align: center; margin-top: 10px; }
+  .evmore { font-size: 12px; opacity: .6; }
+</style>
+</head>
+<body>
+  <header>
+    <span class="date">{{ date_label }}</span>
+    {% if battery is not none %}<span class="batt">{{ battery }}% סוללה</span>{% endif %}
+  </header>
+
+  {% if show_weather and weather.temp is defined %}
+  <div class="wxbar">
+    <div class="wxnow">
+      {{ wx(weather.icon, 46) }}
+      <span class="wxtemp">{{ weather.temp }}°</span>
+      <span class="wxdesc">{{ weather.text }}<br>{{ weather.place }}{% if weather.humidity %} · לחות {{ weather.humidity }}%{% endif %}</span>
+    </div>
+    <div class="wxfc">
+      {% for d in weather.days %}
+      <div class="fcday">
+        <span class="d">{{ d.label }}</span>
+        {{ wx(d.icon, 20) }}
+        <span class="t">{{ d.high }}°/{{ d.low }}°</span>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="calbar">
+    <span class="calhead">היומן</span>
+    {% if calendars|length > 1 %}
+    <span class="legend">
+      {% for c in calendars %}
+      <span><span class="cal s{{ c.shade }}"></span><span class="n">{{ c.name }}</span></span>
+      {% endfor %}
+    </span>
+    {% endif %}
+  </div>
+  {# A column per day. Empty days are kept rather than skipped: the grid stays
+     aligned, and "nothing on Sunday" is legible at a glance in a way a list of
+     only the busy days cannot be. #}
+  <div class="days-grid">
+    {% for d in days %}
+    <div class="daycol {% if d.is_today %}today{% endif %}">
+      <div class="dayhead">
+        <span class="dname">{{ d.label }}</span>
+        <span class="dnum">{{ d.date }}</span>
+      </div>
+      <div class="dayevents">
+        {% for e in d.events %}
+        <div class="ev">
+          {% if calendars|length > 1 %}<span class="cal s{{ e.cal or 0 }}"></span>{% endif %}
+          <div class="evbody">
+            {% if e.time %}<span class="evt">{{ e.time }}</span>{% endif %}
+            <span class="evn">{{ e.title }}</span>
+          </div>
+        </div>
+        {% else %}
+        <div class="evnone">—</div>
+        {% endfor %}
+        {% if d.more %}<div class="evmore">+{{ d.more }}</div>{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</body>
+</html>
