@@ -69,20 +69,39 @@ li {{ margin-bottom: 12px; }}
 """
 
 
+def html_joined(password: str) -> str:
+    """Page 2, once a phone is on the hotspot: what to do on that phone now."""
+    page = html(password)
+    head, _ = page.split('<div class="text">', 1)
+    url_qr = segno.make("http://192.168.4.1", error="m").svg_data_uri(scale=7, border=1)
+    return head + f"""<div class="text">
+  <h1>✓ הטלפון מחובר למסך</h1>
+  <ol start="2">
+    <li><b>בטלפון:</b> בדף שנפתח בוחרים את ה־Wi-Fi של הבית, מקלידים את הסיסמה שלו ושומרים.</li>
+    <li>לא נפתח דף? סורקים את הקוד, או גולשים ל־<b>192.168.4.1</b></li>
+    <li>אחרי השמירה המסך יציג קוד. סורקים אותו באפליקציית ספר המתכונים.</li>
+  </ol>
+  <div class="box" style="font-size:20px"><span>Wi-Fi:</span> {SSID} &nbsp; <span>Password:</span> {password}</div>
+</div>
+<div class="qr"><img src="{url_qr}"><br>סורקים לדף ההגדרה</div>
+"""
+
+
 def main():
     chrome = next((c for c in CHROME if Path(c).exists()), None) or shutil.which("chrome")
     if not chrome:
         sys.exit("needs Chrome or Edge")
-    with tempfile.TemporaryDirectory() as tmp:
-        page, shot = Path(tmp) / "s.html", Path(tmp) / "s.png"
-        page.write_text(html(ap_password()), encoding="utf-8")
-        subprocess.run([chrome, "--headless", "--disable-gpu", "--hide-scrollbars",
-                        "--force-device-scale-factor=1", "--window-size=800,480",
-                        f"--user-data-dir={tmp}", f"--screenshot={shot}", page.as_uri()],
-                       check=True, capture_output=True, timeout=60)
-        img = Image.open(shot).convert("L").crop((0, 0, 800, 480))
-        img.point(lambda v: 255 if v > 160 else 0).convert("1").save(HERE / "setup-screen.png")
-    print("wrote", HERE / "setup-screen.png")
+    for build, name in ((html, "setup-screen.png"), (html_joined, "setup-screen-2.png")):
+        with tempfile.TemporaryDirectory() as tmp:
+            page, shot = Path(tmp) / "s.html", Path(tmp) / "s.png"
+            page.write_text(build(ap_password()), encoding="utf-8")
+            subprocess.run([chrome, "--headless", "--disable-gpu", "--hide-scrollbars",
+                            "--force-device-scale-factor=1", "--window-size=800,480",
+                            f"--user-data-dir={tmp}", f"--screenshot={shot}", page.as_uri()],
+                           check=True, capture_output=True, timeout=60)
+            img = Image.open(shot).convert("L").crop((0, 0, 800, 480))
+            img.point(lambda v: 255 if v > 160 else 0).convert("1").save(HERE / name)
+        print("wrote", HERE / name)
 
 
 if __name__ == "__main__":

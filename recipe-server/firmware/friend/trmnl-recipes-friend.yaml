@@ -22,6 +22,7 @@ substitutions:
   # Hold KEY1 8 s: forget the Wi-Fi, show the setup hotspot, then pair.
   long_press: setup
   setup_image: ../setup-screen.png
+  setup_image_2: ../setup-screen-2.png
 
 packages:
   base: !include ../trmnl-recipes.yaml

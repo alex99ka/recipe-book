@@ -36,7 +36,7 @@ def main():
     panel = secret(HERE / "friend" / "secrets.yaml", "friend_panel") if which == "friend" else ""
     version = re.search(r'^\s*fw_version:\s*"?([^"\n]+?)"?\s*$',
                         (HERE / "trmnl-recipes.yaml").read_text(encoding="utf-8"), re.M).group(1)
-    if not (HERE / "setup-screen.png").exists():
+    if not all((HERE / n).exists() for n in ("setup-screen.png", "setup-screen-2.png")):
         subprocess.run([sys.executable, str(HERE / "setup_screen.py")], check=True)
     subprocess.run(["esphome", "compile", str(yaml)], check=True)
     bins = sorted((yaml.parent / ".esphome" / "build" / name).rglob("firmware.ota.bin"),

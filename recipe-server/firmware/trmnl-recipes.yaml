@@ -32,10 +32,11 @@ substitutions:
   # household sets it up alone. Pairing follows once the new Wi-Fi works.
   long_press: pair
   setup_image: setup-screen.png
+  setup_image_2: setup-screen-2.png   # once a phone is on the hotspot
   # This build's version. Bump it for every build that panels should install
   # by themselves; firmware/publish.py puts the build on the server, and each
   # panel takes it on its next wake (see "update" below).
-  fw_version: "4"
+  fw_version: "5"
 
   # EXPERIMENT — partial refresh.
   #
@@ -60,6 +61,8 @@ substitutions:
 esphome:
   name: trmnl-recipes
   friendly_name: "Recipe Book"
+  includes:
+    - <esp_wifi.h>   # setup mode counts the phones on the hotspot
   # The version the self-update compares with the server's manifest.
   project:
     name: alex99ka.trmnl-recipes
@@ -374,6 +377,13 @@ globals:
     restore_value: false
     initial_value: 'false'
   # on_boot has decided whether a held KEY1 starts setup; on_connect waits for it.
+  # Setup mode: a phone has joined the hotspot, so the screen shows page 2.
+  # Forward only: the hotspot closes as the panel joins the home Wi-Fi, and
+  # flashing back to page 1 then would mislead.
+  - id: phone_joined
+    type: bool
+    restore_value: false
+    initial_value: 'false'
   - id: press_checked
     type: bool
     restore_value: false
@@ -481,13 +491,18 @@ display:
       // Swapping these two renders it as intended without touching the render,
       // which stays semantically correct for previews and debugging.
       // Setup mode draws its own screen: there is no server to ask yet.
-      if (id(setup_mode)) it.image(0, 0, id(setup_screen), COLOR_OFF, COLOR_ON);
+      if (id(setup_mode)) it.image(0, 0, id(phone_joined) ? id(setup_screen_2) : id(setup_screen), COLOR_OFF, COLOR_ON);
       else it.image(0, 0, id(recipe_image), COLOR_OFF, COLOR_ON);
 
 image:
   - platform: file
     file: ${setup_image}
     id: setup_screen
+    type: BINARY
+    resize: 800x480
+  - platform: file
+    file: ${setup_image_2}
+    id: setup_screen_2
     type: BINARY
     resize: 800x480
   - platform: online_image
@@ -674,3 +689,18 @@ binary_sensor:
               - online_image.set_url:
                   id: recipe_image
                   url: "${server_url}/device/next.png?panel=${panel}"
+
+# Setup mode: page 2 of the setup screen as soon as a phone joins the hotspot.
+interval:
+  - interval: 2s
+    then:
+      - if:
+          condition:
+            lambda: |-
+              if (!id(setup_mode) || id(phone_joined)) return false;
+              wifi_sta_list_t list;
+              return esp_wifi_ap_get_sta_list(&list) == ESP_OK && list.num > 0;
+          then:
+            - logger.log: "setup: a phone joined the hotspot — page 2"
+            - lambda: 'id(phone_joined) = true;'
+            - component.update: eink_display
