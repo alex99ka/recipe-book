@@ -403,7 +403,8 @@ def test_a_panel_updates_itself_from_its_own_folder(client, tmp_path, monkeypatc
     (tmp_path / "friend").mkdir()
     (tmp_path / "friend" / "manifest.json").write_text(_json.dumps({"name": "x", "version": "3"}))
     (tmp_path / "friend" / "firmware.bin").write_bytes(b"BIN")
-    wake = lambda q: client.get(f"/device/wake?v=2&cause=timer&{q}").text
+    wake = lambda q: client.get(f"/device/wake?v=2&cause=load&{q}").text
+    assert client.get("/device/wake?v=2&cause=timer&panel=friend&fw=2&battery_mv=4000").text != "update"  # buttons only
     assert wake("panel=friend&fw=2&battery_mv=4000") == "update"
     assert wake("panel=friend&fw=2&battery_mv=0") == "update"          # no battery reading
     assert wake("panel=friend&fw=3&battery_mv=4000") != "update"       # already on it

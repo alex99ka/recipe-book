@@ -2103,7 +2103,11 @@ def _firmware(name: str) -> Path:
 def _update_due(request: Request) -> bool:
     """A newer (or older: a rollback) build is waiting for this panel. Only
     firmware that says its version (fw=) knows the "update" reply, and never on
-    a nearly flat battery: a flash that dies halfway needs a USB cable."""
+    a nearly flat battery: a flash that dies halfway needs a USB cable. Not on
+    the 30-minute timer wakes either: an install is a minute of Wi-Fi, so it
+    waits for a button (or a power-up), when someone is there anyway."""
+    if request.query_params.get("cause") == "timer":
+        return False
     fw = request.query_params.get("fw")
     try:
         latest = json.loads(_firmware("manifest.json").read_text(encoding="utf-8"))["version"]
