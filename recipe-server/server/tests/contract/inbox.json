@@ -1,0 +1,12 @@
+[
+  {
+    "id": 1,
+    "from": "Alex",
+    "title": "מרק",
+    "note": "תנסו",
+    "count": 1,
+    "recipeId": "r2",
+    "collectionId": null,
+    "createdAt": "2026-11-29T14:27:56.288309+00:00"
+  }
+]

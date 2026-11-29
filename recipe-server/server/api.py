@@ -1,8 +1,9 @@
 """JSON API for the recipe book app: /api/v1.
 
 This is the only part of the server reachable from the internet (through
-Tailscale Funnel, which forwards just /api/v1). The Jinja pages and /device/*
-stay LAN-only; see funnel_guard below.
+Tailscale Funnel, which forwards /api/v1 and /device). The Jinja pages stay
+LAN-only, and /device/* too, except for the panels in FUNNEL_PANELS (a
+friend's panel, by its long random id); see funnel_guard below.
 
 Every call carries `Authorization: Bearer <Firebase ID token>` from the to-do
 app's Firebase project. The caller's books are their to-do households (or a
@@ -2074,19 +2075,28 @@ def _outside_lan(request: Request) -> bool:
     return not (ip in HOME_LAN or ip.is_loopback)
 
 
+def _proxied(request: Request) -> bool:
+    """Arrived through Tailscale Funnel (from the internet), unless it is a
+    panel listed in FUNNEL_PANELS: a friend's panel with no relay at their home
+    calls /device/ over Funnel, and its long random id works as its password."""
+    if not any(h in request.headers for h in FUNNEL_HEADERS):
+        return False
+    return not (request.url.path.startswith("/device/")
+                and request.query_params.get("panel", "") in _env_list("FUNNEL_PANELS"))
+
+
 def register(app):
     """Attach the API to the web app. Called once from app.py."""
 
     @app.middleware("http")
     async def funnel_guard(request: Request, call_next):
-        # Funnel is configured to forward only /api/v1, but if that config is
-        # ever widened, the LAN-only pages (no login of their own) and the
-        # panel's /device/* must still not be served to the internet. Anything
+        # Funnel forwards /api/v1 and /device, but if that config is ever
+        # widened, the LAN-only pages (no login of their own) and the panels'
+        # /device/* (bar FUNNEL_PANELS) must still not be served to the internet. Anything
         # that arrived through a proxy is treated as from outside: on the LAN,
         # browsers and the panel talk to this server directly.
         path = request.url.path
-        if not path.startswith(PREFIX + "/") and any(
-                h in request.headers for h in FUNNEL_HEADERS):
+        if not path.startswith(PREFIX + "/") and _proxied(request):
             return JSONResponse({"error": "not_found"}, status_code=404)
         # A friend's panel comes in through a relay on Tailscale, which reaches
         # this container from outside the home LAN. From there only another
@@ -2102,7 +2112,7 @@ def register(app):
         # anything else, on whichever screen it asks for.
         path = request.url.path
         # Registered after funnel_guard, so it runs first: never answer proxied calls.
-        if not path.startswith("/device/") or any(h in request.headers for h in FUNNEL_HEADERS):
+        if not path.startswith("/device/") or _proxied(request):
             return await call_next(request)
         panel_id = request.query_params.get("panel", "")
         # Runs before funnel_guard, so its rule again: from outside the LAN

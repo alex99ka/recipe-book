@@ -1,5 +1,10 @@
 # A friend's TRMNL panel, with an old Note 10 as the bridge
 
+> **Not needed any more (2026-11-29).** The friend's panel now calls the Pi straight over
+> Tailscale Funnel (https) with a long random panel id; see `firmware/friend/`. Kept in case a
+> relay is ever wanted again.
+
+
 The friend's panel is driven by **your** recipe server, the same one your own
 panel uses. The server keeps each panel's state apart (`?panel=friend` in the
 panel's requests; recipe, page, battery, calendars, style, pairing), and the

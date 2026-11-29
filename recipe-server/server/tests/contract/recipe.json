@@ -1,0 +1,62 @@
+{
+  "id": "r1",
+  "title": "מרק",
+  "name": "Soup",
+  "image": null,
+  "rating": 4.5,
+  "tags": [
+    "ערב"
+  ],
+  "categories": [
+    "מרקים"
+  ],
+  "sourceBook": null,
+  "translated": true,
+  "addedBy": "alex",
+  "createdAt": "2026-01-01T00:00:01",
+  "plannedAt": "2026-11-29T14:27:56.341157+00:00",
+  "ingredients": [
+    "בצל 1",
+    "עגבניות 2"
+  ],
+  "steps": [
+    "קוצצים.",
+    "מבשלים 20 דקות."
+  ],
+  "servings": "2",
+  "totalTime": "20 דקות",
+  "sourceUrl": "",
+  "sourceIngredients": [
+    "1 onion",
+    "2 tomatoes"
+  ],
+  "sourceSteps": [
+    "Chop.",
+    "Cook 20 minutes."
+  ],
+  "prices": [
+    {
+      "line": "בצל 1",
+      "price": 2.5,
+      "was": null
+    },
+    {
+      "line": "עגבניות 2",
+      "price": null,
+      "was": null
+    }
+  ],
+  "cost": {
+    "total": 2.5,
+    "servings": 2.0,
+    "per_serving": 1.25,
+    "missing": 1,
+    "stale": 0
+  },
+  "translating": false,
+  "copiedFrom": null,
+  "book": "household:h1:2026-01-01T00:00:00+00:00",
+  "collections": [
+    1
+  ]
+}

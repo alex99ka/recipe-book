@@ -1,0 +1,31 @@
+{
+  "comments": [
+    {
+      "id": 1,
+      "author": "Avital",
+      "body": "פחות מלח",
+      "uid": "avital",
+      "avatar": null,
+      "mine": false,
+      "createdAt": "2026-11-29T14:27:56.187935+00:00"
+    }
+  ],
+  "sentBy": null,
+  "threads": [
+    {
+      "copyId": "r2",
+      "friend": "Friend",
+      "comments": [
+        {
+          "id": 2,
+          "author": "Alex",
+          "body": "תנסו",
+          "uid": "alex",
+          "avatar": null,
+          "mine": true,
+          "createdAt": "2026-11-29T14:27:56.286794+00:00"
+        }
+      ]
+    }
+  ]
+}

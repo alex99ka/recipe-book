@@ -1,0 +1,10 @@
+{
+  "recipe": "מרק",
+  "items": [
+    {
+      "name": "עגבניות",
+      "quantity": "4",
+      "category": "Fruits & Vegetables"
+    }
+  ]
+}

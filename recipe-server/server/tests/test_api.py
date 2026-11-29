@@ -361,6 +361,16 @@ def test_funnel_requests_only_reach_the_api(client):
     assert client.get("/api/v1/health", headers=proxied).status_code == 200
 
 
+def test_a_listed_panel_reaches_its_routes_over_funnel(client, monkeypatch):
+    monkeypatch.setenv("FUNNEL_PANELS", "f-0123456789abcdef")
+    funnel = {"Tailscale-Funnel-Request": "?1"}
+    assert client.get("/device/wake?panel=f-0123456789abcdef&cause=load",
+                      headers=funnel).status_code == 200
+    assert client.get("/device/wake?panel=friend&cause=load", headers=funnel).status_code == 404
+    assert client.get("/device/wake?cause=load", headers=funnel).status_code == 404
+    assert client.get("/settings?panel=f-0123456789abcdef", headers=funnel).status_code == 404
+
+
 def test_from_outside_the_lan_only_another_panels_routes(client, monkeypatch):
     import api
     from types import SimpleNamespace

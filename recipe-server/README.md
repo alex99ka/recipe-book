@@ -4,7 +4,7 @@ Battery-powered e-ink recipe display built from a TRMNL 7.5" (OG) DIY Kit,
 self-hosted on a Raspberry Pi 5 (no TRMNL cloud/subscription needed). The
 original design plan is at
 `C:\Users\User\.claude\plans\i-want-to-use-piped-hartmanis.md`, but the
-architecture has since moved on (Supabase instead of SQLite, ESPHome instead
+architecture has since moved on (Postgres instead of SQLite, ESPHome instead
 of custom Arduino firmware, Mealie instead of a hand-built recipe form) — the
 sections below are the current source of truth.
 
@@ -46,25 +46,23 @@ display. Generate a long-lived API token in Mealie under
 language they're in) to the Claude API (`claude-opus-5`,
 `client.messages.parse` against a Pydantic schema) and gets back natural,
 idiomatic Hebrew — not a literal translation, and with ingredient/step counts
-guaranteed to match the source. Translations are cached in Supabase keyed by
+guaranteed to match the source. Translations are cached in Postgres keyed by
 Mealie's `updatedAt`, so editing a recipe in Mealie triggers exactly one
 re-translation, not one per device fetch.
 
-## Database: Supabase (Postgres)
+## Database: Postgres on the Pi (`recipe-db`)
 
-The Hebrew translation cache (not the recipes themselves — Mealie owns
-those) lives in a free [Supabase](https://supabase.com) Postgres project.
-`server/db.py` connects directly over the Postgres protocol (not the
-Supabase client SDK/REST API), using the connection string from **Project
-Settings → Database → Connection string → Session pooler** in the Supabase
-dashboard (use the session pooler, not the direct connection, if the Pi is
-behind ordinary IPv4 home internet — most are).
+Everything that isn't a recipe (Mealie owns those): translations, prices,
+ratings, books, friends, comments, pushes and panel state lives in the
+`recipe-db` container (Postgres 16) next to the server, in
+`deploy/recipe-server/docker-compose.yml`. `server/db.py` connects with
+`DATABASE_URL`; the compose file builds it from `POSTGRES_PASSWORD` in `.env`.
 
 Set both in `server/.env` (copy `server/.env.example`):
 
 ```
 ANTHROPIC_API_KEY=sk-ant-...
-DATABASE_URL=postgresql://postgres.xxxxxxxx:your-password@aws-0-region.pooler.supabase.com:5432/postgres
+DATABASE_URL=postgresql://recipes:your-password@db:5432/recipes
 MEALIE_URL=http://mealie.local:9000
 MEALIE_API_TOKEN=your-mealie-api-token
 MEALIE_DISPLAY_TAG=trmnl
@@ -109,8 +107,8 @@ device would fetch.
    doesn't need a hardcoded IP.
 
 Note: the device itself only ever talks to the Pi over the LAN — it has no
-idea Supabase, Claude, or Mealie exist. Only the Pi needs internet access,
-and only for Mealie/Supabase reads-writes and AI translation. See the
+idea Postgres, Claude, or Mealie exist. Only the Pi needs internet access,
+and only for AI translation. See the
 architecture write-up for the full picture, including how the Pi's bitmap
 cache keeps the display working through a brief internet outage.
 

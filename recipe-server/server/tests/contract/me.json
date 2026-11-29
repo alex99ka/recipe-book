@@ -1,0 +1,33 @@
+{
+  "uid": "alex",
+  "email": "alex@example.com",
+  "name": "Alex",
+  "displayName": "",
+  "avatar": null,
+  "admin": false,
+  "books": [
+    {
+      "key": "household:h1:2026-01-01T00:00:00+00:00",
+      "kind": "household",
+      "title": "הבית"
+    },
+    {
+      "key": "shared:ef09402215bb4715",
+      "kind": "shared",
+      "title": "משותף",
+      "members": [
+        {
+          "uid": "alex",
+          "name": "Alex",
+          "avatar": null
+        }
+      ]
+    }
+  ],
+  "book": "household:h1:2026-01-01T00:00:00+00:00",
+  "createsThisMonth": 0,
+  "createsPerMonth": 3,
+  "inbox": 0,
+  "panel": true,
+  "early": false
+}

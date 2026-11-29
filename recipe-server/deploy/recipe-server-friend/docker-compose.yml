@@ -1,0 +1,66 @@
+# A second, separate recipe server for a friend's TRMNL panel, on the same Pi.
+#
+# Why a second copy and not the existing one: the server keeps ONE set of
+# device state (selected recipe, page index, battery, idle screen with its
+# calendars and weather). Two panels on one server would fight over it.
+# This copy has its own Postgres, so it has its own state. It still reads
+# recipes from the shared Mealie, using the friend's Mealie API token, so it
+# only sees the friend's group.
+#
+# The friend's panel reaches it through the Note 10 at their home, which relays
+# phone:8001 -> (Tailscale) -> this Pi:8002. See ../friend-phone/README.md.
+#
+# Deploy: put this folder next to deploy/recipe-server on the Pi (same parent,
+# so ../../server is the same server checkout), create .env from .env.example,
+# then `docker compose up -d --build`.
+services:
+  recipe-server:
+    build:
+      context: ../../server
+    container_name: recipe-server-friend
+    restart: always
+    ports:
+      - "8002:8000"
+    env_file:
+      - .env
+    volumes:
+      - recipe-page-cache:/app/cache
+    deploy:
+      resources:
+        limits:
+          # Chromium peaks briefly while rendering; this keeps a stuck render
+          # from eating the Pi your own automations live on.
+          memory: 700M
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - default
+      - mealie
+
+  db:
+    image: postgres:16-alpine
+    container_name: recipe-db-friend
+    restart: always
+    environment:
+      POSTGRES_USER: recipes
+      POSTGRES_DB: recipes
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - recipe-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U recipes -d recipes"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+# Compose prefixes these with the project name (recipe-server-friend_...), so
+# they never touch your own server's volumes.
+volumes:
+  recipe-db-data:
+  recipe-page-cache:
+
+networks:
+  mealie:
+    external: true
+    name: mealie_default

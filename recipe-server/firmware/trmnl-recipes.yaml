@@ -21,8 +21,8 @@ substitutions:
   # The Pi's LAN IP, not its .local name: the ESP32 gets the ISP's resolvers
   # via DHCP and cannot resolve .local, so every request died before leaving
   # the board. Port 8000 was taken by calmsense-backend, hence 8001.
-  server_host: 192.168.1.227
-  server_port: "8001"
+  # A friend's panel sets the Funnel's https address instead (no port).
+  server_url: http://192.168.1.227:8001
   # Which panel this is, when one server drives several (a friend's sets its
   # own). Empty is the first panel, whose state on the server has no prefix.
   panel: ""
@@ -182,7 +182,7 @@ wifi:
             // called /device/stay, which 404s and draws a failure screen — and
             // v=1 firmware is exactly what is running when you are trying to
             // replace it. Bump this whenever the reply vocabulary grows.
-            return std::string("http://${server_host}:${server_port}/device/wake?v=2&cause=")
+            return std::string("${server_url}/device/wake?v=2&cause=")
                    + id(wake_cause) + "&battery_mv="
                    + std::to_string(int(id(battery_voltage).state * 1000)) + "&panel=${panel}";
           capture_response: true
@@ -218,7 +218,7 @@ wifi:
                           - online_image.set_url:
                               id: recipe_image
                               url: !lambda |-
-                                return std::string("http://${server_host}:${server_port}/device/")
+                                return std::string("${server_url}/device/")
                                        + id(next_page) + "?panel=${panel}";
                         else:
                           # Nothing to redraw. Sleep now rather than burning the
@@ -339,7 +339,7 @@ display:
 image:
   - platform: online_image
     id: recipe_image
-    url: "http://${server_host}:${server_port}/device/next.png?panel=${panel}"  # overwritten each wake by wifi on_connect, above
+    url: "${server_url}/device/next.png?panel=${panel}"  # overwritten each wake by wifi on_connect, above
     format: PNG
     type: BINARY
     update_interval: never  # fetched explicitly on WiFi connect, not polled
@@ -442,7 +442,7 @@ binary_sensor:
         - script.execute: sleep_soon    # pressing again pushes the sleep back
         - online_image.set_url:
             id: recipe_image
-            url: "http://${server_host}:${server_port}/device/load.png?panel=${panel}"
+            url: "${server_url}/device/load.png?panel=${panel}"
     # Held 8s while awake: pairing mode, as a long press from sleep is above.
     on_multi_click:
       - timing:
@@ -451,12 +451,12 @@ binary_sensor:
           - logger.log: "KEY1 held — pairing mode"
           - script.execute: sleep_soon
           - http_request.get:
-              url: "http://${server_host}:${server_port}/device/wake?v=2&cause=pair&panel=${panel}"
+              url: "${server_url}/device/wake?v=2&cause=pair&panel=${panel}"
               on_response:
                 then:
                   - online_image.set_url:
                       id: recipe_image
-                      url: "http://${server_host}:${server_port}/device/load.png?panel=${panel}"
+                      url: "${server_url}/device/load.png?panel=${panel}"
 
   - platform: gpio
     id: key2
@@ -476,7 +476,7 @@ binary_sensor:
         - script.execute: sleep_soon    # pressing again pushes the sleep back
         - online_image.set_url:
             id: recipe_image
-            url: "http://${server_host}:${server_port}/device/prev.png?panel=${panel}"
+            url: "${server_url}/device/prev.png?panel=${panel}"
 
   - platform: gpio
     id: key3
@@ -496,4 +496,4 @@ binary_sensor:
         - script.execute: sleep_soon    # pressing again pushes the sleep back
         - online_image.set_url:
             id: recipe_image
-            url: "http://${server_host}:${server_port}/device/next.png?panel=${panel}"
+            url: "${server_url}/device/next.png?panel=${panel}"

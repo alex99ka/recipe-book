@@ -1,0 +1,20 @@
+[
+  {
+    "id": "r1",
+    "title": "מרק",
+    "name": "Soup",
+    "image": null,
+    "rating": 4.5,
+    "tags": [
+      "ערב"
+    ],
+    "categories": [
+      "מרקים"
+    ],
+    "sourceBook": null,
+    "translated": true,
+    "addedBy": "alex",
+    "createdAt": "2026-01-01T00:00:01",
+    "plannedAt": "2026-11-29T14:27:56.341157+00:00"
+  }
+]

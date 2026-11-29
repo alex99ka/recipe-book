@@ -1,0 +1,133 @@
+{
+  "state": "mine",
+  "battery": {
+    "pct": null,
+    "charged_at": null,
+    "days_left": null,
+    "empty_at": null,
+    "per_day": null,
+    "charged_days_ago": null
+  },
+  "last_seen_at": null,
+  "idle_queued": false,
+  "font": "noto",
+  "scale": "100",
+  "display": {
+    "layout": "columns",
+    "spacing": "normal",
+    "meta": "on",
+    "numbers": "on",
+    "idle_after": "90",
+    "days": "5",
+    "weather": "on",
+    "battery": "on"
+  },
+  "displayOptions": {
+    "layout": [
+      "columns",
+      "stacked"
+    ],
+    "spacing": [
+      "normal",
+      "compact",
+      "airy"
+    ],
+    "meta": [
+      "on",
+      "off"
+    ],
+    "numbers": [
+      "on",
+      "off"
+    ],
+    "idle_after": [
+      "90",
+      "30",
+      "60",
+      "120",
+      "180",
+      "never"
+    ],
+    "days": [
+      "5",
+      "1",
+      "2",
+      "3",
+      "4",
+      "6",
+      "7"
+    ],
+    "weather": [
+      "on",
+      "off"
+    ],
+    "battery": [
+      "on",
+      "off"
+    ]
+  },
+  "fonts": [
+    {
+      "key": "noto",
+      "label": "נוטו סאנס — נקי וברור"
+    },
+    {
+      "key": "rubik",
+      "label": "רוביק — מודרני ועגול"
+    },
+    {
+      "key": "heebo",
+      "label": "חיבו — גיאומטרי"
+    },
+    {
+      "key": "assistant",
+      "label": "אסיסטנט — קריא במיוחד"
+    },
+    {
+      "key": "alef",
+      "label": "אלף — קלאסי"
+    },
+    {
+      "key": "varela",
+      "label": "ורלה ראונד — ידידותי"
+    },
+    {
+      "key": "frank",
+      "label": "פרנק-רוהל — ספרותי"
+    },
+    {
+      "key": "david",
+      "label": "דוד — מסורתי"
+    },
+    {
+      "key": "miriam",
+      "label": "מרים — רזה ואלגנטי"
+    },
+    {
+      "key": "secular",
+      "label": "סקולר — כותרות בולטות"
+    }
+  ],
+  "scales": [
+    {
+      "key": "90",
+      "label": "קטן"
+    },
+    {
+      "key": "100",
+      "label": "רגיל"
+    },
+    {
+      "key": "115",
+      "label": "גדול"
+    },
+    {
+      "key": "130",
+      "label": "גדול מאוד"
+    },
+    {
+      "key": "150",
+      "label": "ענק"
+    }
+  ]
+}

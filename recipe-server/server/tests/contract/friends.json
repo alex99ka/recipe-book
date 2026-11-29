@@ -1,0 +1,17 @@
+[
+  {
+    "uid": "friend",
+    "name": "Friend",
+    "chosen": "Friend",
+    "alias": "",
+    "avatar": null
+  },
+  {
+    "uid": "avital",
+    "name": "Avital",
+    "chosen": "Avital",
+    "alias": "",
+    "avatar": null,
+    "mate": true
+  }
+]

@@ -1,0 +1,66 @@
+[
+  {
+    "uid": "admin",
+    "email": "admin@example.com",
+    "name": "Admin",
+    "blocked": false,
+    "admin": true,
+    "books": [
+      {
+        "title": "ספר אישי",
+        "recipes": 0,
+        "createdThisMonth": 0
+      }
+    ],
+    "firstSeen": "2026-11-29T14:27:56.319617+00:00",
+    "lastSeen": "2026-11-29T14:27:56.498535+00:00"
+  },
+  {
+    "uid": "alex",
+    "email": "alex@example.com",
+    "name": "Alex",
+    "blocked": false,
+    "admin": false,
+    "books": [
+      {
+        "title": "הבית",
+        "recipes": 1,
+        "createdThisMonth": 0
+      }
+    ],
+    "firstSeen": "2026-11-29T14:27:56.124743+00:00",
+    "lastSeen": "2026-11-29T14:27:56.486447+00:00"
+  },
+  {
+    "uid": "friend",
+    "email": "friend@example.com",
+    "name": "Friend",
+    "blocked": false,
+    "admin": false,
+    "books": [
+      {
+        "title": "Friends",
+        "recipes": 1,
+        "createdThisMonth": 0
+      }
+    ],
+    "firstSeen": "2026-11-29T14:27:56.198183+00:00",
+    "lastSeen": "2026-11-29T14:27:56.465869+00:00"
+  },
+  {
+    "uid": "avital",
+    "email": "avital@example.com",
+    "name": "Avital",
+    "blocked": false,
+    "admin": false,
+    "books": [
+      {
+        "title": "הבית",
+        "recipes": 1,
+        "createdThisMonth": 0
+      }
+    ],
+    "firstSeen": "2026-11-29T14:27:56.179213+00:00",
+    "lastSeen": "2026-11-29T14:27:56.180942+00:00"
+  }
+]
