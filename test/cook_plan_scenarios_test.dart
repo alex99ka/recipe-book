@@ -133,6 +133,9 @@ List<String> stepsOf(List<CookStage> plan) => [
 /// Every pair (both orders), every triple and every fourth four-recipe mix of [pool].
 Iterable<List<CookRecipe>> mixes() sync* {
   for (final a in pool) {
+    yield [a]; // ADHD mode on a single recipe
+  }
+  for (final a in pool) {
     for (final b in pool) {
       if (a != b) yield [a, b];
     }

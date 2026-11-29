@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 
 import '../core/errors.dart';
+import '../core/settings_store.dart';
 import '../core/wake_lock.dart';
 import '../core/tour.dart';
 import '../recipes/api.dart';
 import '../recipes/links.dart';
 import '../recipes/offline.dart';
 import '../recipes/scaling.dart';
+import 'cook_together_screen.dart';
 import 'cookbook_screen.dart';
 import 'edit_recipe_screen.dart';
 import 'export_dialog.dart';
@@ -373,6 +375,12 @@ class _RecipeScreenState extends State<RecipeScreen> {
           ];
     return Scaffold(
       appBar: AppBar(title: Text(r?.title ?? widget.title), actions: [
+        if (r != null && SettingsStore.instance.cookTogether)
+          IconButton(
+              tooltip: t('מצב ADHD'),
+              icon: const Icon(Icons.checklist_rtl),
+              onPressed: () => Navigator.push(context,
+                  MaterialPageRoute<void>(builder: (_) => CookTogetherScreen([widget.id])))),
         if (r != null)
           IconButton(tooltip: t('מצב בישול'), icon: Icon(_cookingMode ? Icons.light_mode : Icons.light_mode_outlined),
             onPressed: () => _toggleCookingMode(!_cookingMode)),

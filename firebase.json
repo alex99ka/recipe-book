@@ -15,6 +15,10 @@
       {
         "source": "/panel/**",
         "destination": "/index.html"
+      },
+      {
+        "source": "/recipe/**",
+        "destination": "/index.html"
       }
     ],
     "headers": [

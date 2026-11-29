@@ -14,6 +14,7 @@ import '../core/tour.dart';
 import '../core/update.dart';
 import '../core/web_update.dart';
 import '../recipes/api.dart';
+import '../recipes/invite.dart';
 import '../recipes/offline.dart';
 import 'add_recipe_screen.dart';
 import 'avatar.dart';
@@ -97,6 +98,8 @@ class _HomeScreenState extends State<HomeScreen> {
       if (action == 'add' && mounted) _add();
     });
     _openShared(); // the share that started the app
+    pendingRecipe.addListener(_openLinked);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openLinked()); // the link that started it
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         setUpNotifications(ScaffoldMessenger.of(context), onOpen: _openPushed).ignore();
@@ -112,6 +115,14 @@ class _HomeScreenState extends State<HomeScreen> {
         builder: (_) => recipe != null
             ? RecipeScreen(recipe, title: data['title'] as String? ?? '')
             : const InboxScreen()));
+  }
+
+  /// A recipe's link (`/recipe/<id>`) that opened the app.
+  void _openLinked() {
+    final id = pendingRecipe.value;
+    if (id == null || !mounted) return;
+    pendingRecipe.value = null;
+    Navigator.push(context, MaterialPageRoute<void>(builder: (_) => RecipeScreen(id)));
   }
 
   void _checkUpdates() {
@@ -156,6 +167,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _widgetTaps?.cancel();
     shareArrived.removeListener(_openShared);
+    pendingRecipe.removeListener(_openLinked);
     _lifecycle.dispose();
     _debounce?.cancel();
     _search.dispose();
@@ -425,7 +437,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           listenable: SettingsStore.instance,
                           builder: (context, _) =>
                               !SettingsStore.instance.cookTogether ||
-                                  all!.length < 2
+                                  all!.isEmpty
                               ? const SizedBox.shrink()
                               : Padding(
                                   padding: const EdgeInsets.fromLTRB(
@@ -436,7 +448,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   ),
                                   child: FilledButton.tonalIcon(
                                     icon: const Icon(Icons.checklist_rtl),
-                                    label: Text(t('מבשלים כמה מתכונים יחד')),
+                                    label: Text(t('מבשלים בצעדים קטנים')),
                                     onPressed: () => Navigator.push(
                                       context,
                                       MaterialPageRoute<void>(

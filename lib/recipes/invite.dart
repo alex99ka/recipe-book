@@ -16,6 +16,12 @@ final pendingPanelCode = ValueNotifier<String?>(null);
 
 String? panelCode(String path) => RegExp(r'^/panel/(\d{6})(?:[/?#]|$)').firstMatch(path)?.group(1);
 
+/// A recipe's link (`…/recipe/<Mealie id>`; the id, unlike the slug, survives
+/// a rename), waiting for the home screen to open it.
+final pendingRecipe = ValueNotifier<String?>(null);
+
+String? recipeId(String path) => RegExp(r'^/recipe/([^/?#]+)').firstMatch(path)?.group(1);
+
 /// Before runApp: the link that started the app (on the web, the page's own
 /// address), and any link that arrives while it runs (an Android App Link).
 void listenForInvites() {
@@ -24,10 +30,11 @@ void listenForInvites() {
 }
 
 bool _take(String path) {
-  final token = inviteToken(path), code = panelCode(path);
+  final token = inviteToken(path), code = panelCode(path), recipe = recipeId(path);
   if (token != null) pendingInvite.value = token;
   if (code != null) pendingPanelCode.value = code;
-  return token != null || code != null;
+  if (recipe != null) pendingRecipe.value = Uri.decodeComponent(recipe);
+  return token != null || code != null || recipe != null;
 }
 
 class _Links with WidgetsBindingObserver {

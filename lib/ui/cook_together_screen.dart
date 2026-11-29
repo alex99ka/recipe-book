@@ -33,8 +33,8 @@ class _CookPickScreenState extends State<CookPickScreen> {
         ? list
         : list.where((r) => r.title.toLowerCase().contains(_q)).toList();
     return Scaffold(
-      appBar: AppBar(title: Text(t('מה מבשלים יחד?'))),
-      floatingActionButton: _picked.length < 2
+      appBar: AppBar(title: Text(t('מה מבשלים?'))),
+      floatingActionButton: _picked.isEmpty
           ? null
           : FloatingActionButton.extended(
               icon: const Icon(Icons.play_arrow),
@@ -55,7 +55,7 @@ class _CookPickScreenState extends State<CookPickScreen> {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
             child: Text(
               t(
-                'בוחרים שניים או יותר. מקבלים רשימה אחת של צעדים קטנים, עם חיתוך משותף ושטיפת כלים בדרך.',
+                'בוחרים מתכון אחד או כמה. מקבלים רשימה אחת של צעדים קטנים, עם חיתוך מראש ושטיפת כלים בדרך.',
               ),
               style: TextStyle(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -179,7 +179,7 @@ class _CookTogetherScreenState extends State<CookTogetherScreen> {
     final done = _done.length.clamp(0, total);
     return Scaffold(
       appBar: AppBar(
-        title: Text(t('מבשלים יחד')),
+        title: Text(widget.ids.length > 1 ? t('מבשלים יחד') : t('צעד אחר צעד')),
         actions: [
           IconButton(
             tooltip: t('מתחילים מחדש'),

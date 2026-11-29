@@ -10,6 +10,13 @@ void main() {
     expect(inviteToken('/recipes/invite/abc'), isNull);
   });
 
+  test('recipe links give the recipe id', () {
+    expect(recipeId('/recipe/0b1c2d3e-aaaa-4bbb-8ccc-123456789abc'), '0b1c2d3e-aaaa-4bbb-8ccc-123456789abc');
+    expect(recipeId('/recipe/r1/'), 'r1');
+    expect(recipeId('/recipe/'), isNull);
+    expect(recipeId('/recipes/r1'), isNull);
+  });
+
   test("a kitchen screen's QR gives its 6-digit code", () {
     expect(panelCode('/panel/042517'), '042517');
     expect(panelCode('/panel/042517/'), '042517');

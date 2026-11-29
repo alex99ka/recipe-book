@@ -353,7 +353,7 @@ class _SettingsPageState extends State<SettingsPage> {
           title: Text(t('מצב ADHD')),
           subtitle: Text(
             t(
-              'בוחרים כמה מתכונים ומבשלים אותם יחד לפי רשימה אחת של צעדים קטנים',
+              'מבשלים מתכון אחד, או כמה יחד, לפי רשימה אחת של צעדים קטנים',
             ),
           ),
           value: SettingsStore.instance.cookTogether,
