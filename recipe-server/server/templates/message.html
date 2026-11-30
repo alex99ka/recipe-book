@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face {
+    font-family: 'Hebrew';
+    src: url('file://{{ font_regular }}') format('truetype');
+    font-weight: {% if font_variable %}100 900{% else %}400{% endif %};
+  }
+{% if not font_variable %}  @font-face {
+    font-family: 'Hebrew';
+    src: url('file://{{ font_bold }}') format('truetype');
+    font-weight: 700;
+  }
+{% endif %}  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 800px; height: 480px; overflow: hidden;
+    font-family: 'Hebrew', sans-serif; background: #fff; color: #000;
+  }
+  body { display: flex; justify-content: center; align-items: center; padding: 30px 40px; }
+  #t {
+    font-weight: 700; line-height: 1.25; text-align: center;
+    white-space: pre-wrap; overflow-wrap: anywhere; max-width: 720px;
+  }
+</style>
+</head>
+<body>
+  <div id="t" dir="auto">{{ text|e }}</div>
+  <script>
+    // Largest size that fits in 720x420; called by render.py once the font is loaded.
+    function fit() {
+      const t = document.getElementById('t');
+      for (let s = 150; s >= 18; s -= 4) {
+        t.style.fontSize = s + 'px';
+        if (t.scrollHeight <= 420 && t.scrollWidth <= 720) break;
+      }
+    }
+  </script>
+</body>
+</html>

@@ -303,6 +303,14 @@ abstract final class Api {
   /// The idle screen (calendars) on the screen's next wake.
   static Future<void> showIdle() => server('POST', '/panel/idle');
 
+  /// Text or a photo on the panel for [seconds] from its next wake, then back to what it showed.
+  static Future<void> panelMessage(int seconds, {String? text, (List<int>, String)? photo}) =>
+      serverUpload('POST', '/panel/message',
+          files: {'photo': ?photo}, fields: {'seconds': '$seconds', 'text': ?text});
+
+  /// Takes back a message the panel hasn't shown yet.
+  static Future<void> cancelPanelMessage() => server('DELETE', '/panel/message');
+
   /// With the code the unlinked screen shows.
   static Future<PanelState> linkPanel(String code) async =>
       _panel(await server('POST', '/panel/link', {'code': code}));

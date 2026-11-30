@@ -1862,6 +1862,7 @@ def _panel_view() -> dict:
     return {"state": "mine", "battery": web._battery_view(),
             "last_seen_at": db.get_state("last_seen_at"),
             "idle_queued": db.get_state("force_idle") == "1",
+            "message": web.message_view(),
             "font": style["font"], "scale": style["scale"],
             # The screen settings: {key: value}; what each key allows is in app.DISPLAY.
             "display": style["display"],
@@ -1895,6 +1896,44 @@ def queue_idle(ctx: Ctx = Depends(current)):
     """The idle screen on the panel's next wake (it sleeps; nothing can be pushed)."""
     with db.on_panel(_panel_book(ctx)):
         _web()._queue_idle()
+    return Response(status_code=204)
+
+
+@router.post("/panel/message", status_code=204)
+async def panel_message(seconds: int = Form(...), text: str = Form(""),
+                        photo: Optional[UploadFile] = File(None), ctx: Ctx = Depends(current)):
+    """Text or a photo on the panel for `seconds`, then back to what it showed.
+    It appears on the panel's next wake (a button, or its 30-minute timer)."""
+    lo, hi = _web().MESSAGE_SECONDS
+    if not lo <= seconds <= hi:
+        raise ApiError(422, "bad_seconds", "משך ההצגה: בין 5 שניות ל-24 שעות.")
+    data = await _read_upload(photo)
+    text = text.strip()[:500]
+    if not data and not text:
+        raise ApiError(422, "empty", "כתבו טקסט או בחרו תמונה.")
+    p = _panel_book(ctx)
+
+    def work():
+        from PIL import Image, UnidentifiedImageError
+        import render
+        with db.on_panel(p):
+            web = _web()
+            try:
+                png = (render.render_photo_png(data) if data
+                       else render.render_message_png(text, style=web._style()))
+            except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+                raise ApiError(415, "bad_type", "את התמונה הזו אי אפשר לקרוא. שלחו JPG, PNG או WebP.")
+            web.queue_message(png, seconds)
+    await run_in_threadpool(work)
+    return Response(status_code=204)
+
+
+@router.delete("/panel/message", status_code=204)
+def cancel_panel_message(ctx: Ctx = Depends(current)):
+    """Drops a message that hasn't reached the panel yet (one on show ends on its own)."""
+    with db.on_panel(_panel_book(ctx)):
+        if db.get_state("msg_state") == "queued":
+            db.set_states({"msg_state": "", "msg_png": ""})
     return Response(status_code=204)
 
 

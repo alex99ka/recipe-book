@@ -13,7 +13,7 @@ from jinja2 import Environment, FileSystemLoader
 
 import fonts
 import scaling
-from PIL import Image
+from PIL import Image, ImageOps
 from playwright.sync_api import sync_playwright
 
 BASE_DIR = Path(__file__).parent
@@ -152,6 +152,41 @@ def render_error_png(title: str, detail: str, fix: str = "",
             return _to_device_png(page.screenshot())
         finally:
             browser.close()
+
+
+def render_message_png(text: str, style: dict | None = None) -> bytes:
+    """A message from the app: the text alone, as large as fits the screen."""
+    st = _style(style)
+    html = _env.get_template("message.html").render(
+        text=text, font_regular=st["font"]["regular"], font_bold=st["font"]["bold"],
+        font_variable=st["font"]["variable"])
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": PANEL_WIDTH, "height": PANEL_HEIGHT})
+            page.set_content(html, wait_until="networkidle")
+            page.evaluate("document.fonts.ready.then(fit)")
+            return _to_device_png(page.screenshot())
+        finally:
+            browser.close()
+
+
+def render_photo_png(data: bytes) -> bytes:
+    """A photo from the app, for a black-and-white 800x480 panel: turned the way
+    the camera held it, fitted whole (white bars, never cropped), contrast
+    stretched, then dithered like every other screen. Anything Pillow reads
+    (JPEG, PNG, WebP, GIF's first frame, BMP); raises on anything else (HEIC)."""
+    img = ImageOps.exif_transpose(Image.open(BytesIO(data)))
+    if img.mode in ("RGBA", "LA", "P", "PA"):    # transparent areas go white, not black
+        img = img.convert("RGBA")
+        img = Image.alpha_composite(Image.new("RGBA", img.size, "white"), img)
+    img = ImageOps.contain(img.convert("L"), (PANEL_WIDTH, PANEL_HEIGHT), Image.LANCZOS)
+    img = ImageOps.autocontrast(img, cutoff=1)
+    canvas = Image.new("L", (PANEL_WIDTH, PANEL_HEIGHT), 255)
+    canvas.paste(img, ((PANEL_WIDTH - img.width) // 2, (PANEL_HEIGHT - img.height) // 2))
+    out = BytesIO()
+    canvas.save(out, format="PNG")
+    return _to_device_png(out.getvalue())
 
 
 def fetch_page_text(url: str) -> str:

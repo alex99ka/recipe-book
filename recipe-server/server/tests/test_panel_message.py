@@ -1,0 +1,77 @@
+"""A message from the app (text or a photo) on the panel for N seconds, then back."""
+from io import BytesIO
+
+from PIL import Image
+
+import db
+import render
+from conftest import HOME_KEY, auth
+
+
+def _jpeg(w, h):
+    out = BytesIO()
+    Image.new("RGB", (w, h), (200, 30, 30)).save(out, "JPEG")
+    return out.getvalue()
+
+
+def test_a_photo_becomes_a_black_and_white_panel_screen():
+    img = Image.open(BytesIO(render.render_photo_png(_jpeg(1200, 1600))))   # portrait: white bars
+    assert img.size == (800, 480)
+    assert set(img.convert("L").getdata()) <= {0, 255}
+    assert img.getpixel((5, 240)) == 255 and img.getpixel((400, 240)) == 0   # bar, photo
+
+
+def test_a_message_shows_for_its_seconds_then_the_old_screen(client, monkeypatch):
+    import app as web
+    monkeypatch.setattr(render, "render_message_png", lambda text, style=None: b"MSG:" + text.encode())
+    monkeypatch.setattr(web, "_idle_png", lambda battery_mv=None: b"IDLE")
+    db.set_state("orphan_book", HOME_KEY)
+    h = auth("tok-alex")
+    send = lambda **kw: client.post("/api/v1/panel/message", data=kw, headers=h)  # noqa: E731
+
+    assert send(seconds=3, text="x").status_code == 422           # too short
+    assert send(seconds=90000, text="x").status_code == 422       # over a day
+    assert send(seconds=30, text="  ").status_code == 422         # nothing to show
+    assert client.post("/api/v1/panel/message", data={"seconds": 30},
+                       files={"photo": ("a.heic", b"not an image", "image/heic")},
+                       headers=h).status_code == 415
+    assert client.post("/api/v1/panel/message", data={"seconds": 30, "text": "x"},
+                       headers=auth("tok-friend")).status_code == 404       # not their panel
+
+    # The calendar was on, recently touched: after the message, the calendar again.
+    db.set_states({"showing": "idle", "force_idle": "", "last_press_at": ""})
+    assert send(seconds=30, text="ארוחה!").status_code == 204
+    assert client.get("/api/v1/panel", headers=h).json()["message"]["state"] == "queued"
+    assert client.get("/device/wake?v=2&cause=timer").text != "message.png:30"   # old firmware: never
+    assert client.get("/device/wake?v=3&cause=timer").text == "message.png:30"
+    assert client.get("/device/message.png").content == "MSG:ארוחה!".encode()
+    shown = client.get("/api/v1/panel", headers=h).json()["message"]
+    assert shown["state"] == "shown" and shown["until"]
+    assert client.get("/device/wake?v=3&cause=timer").text == "back.png"
+    assert client.get("/device/back.png").content == b"IDLE"
+    assert client.get("/api/v1/panel", headers=h).json()["message"]["state"] == ""
+
+    # A recipe page was on: a button dismisses the photo, and the same page comes back.
+    db.set_states({"showing": "recipe", "page_slug": "soup", "page_index": 1})
+    monkeypatch.setattr(web, "_idle_due", lambda: False)
+    monkeypatch.setattr(web, "_cached", lambda slug, low: True)
+    monkeypatch.setattr(web, "_get_device_pages", lambda slug, low: [b"P0", b"P1", b"P2"])
+    r = client.post("/api/v1/panel/message", data={"seconds": 120},
+                    files={"photo": ("p.jpg", _jpeg(640, 480), "image/jpeg")}, headers=h)
+    assert r.status_code == 204
+    assert client.get("/device/wake?v=3&cause=load").text == "message.png:120"
+    assert client.get("/device/message.png").content.startswith(b"\x89PNG")
+    assert client.get("/device/wake?v=3&cause=next").text == "back.png"
+    assert client.get("/device/back.png").content == b"P1"
+
+    # ...unless it has gone untouched for idle_after meanwhile: then the calendar.
+    send(seconds=60, text="x")
+    client.get("/device/wake?v=3&cause=timer"), client.get("/device/message.png")
+    monkeypatch.setattr(web, "_idle_due", lambda: True)
+    assert client.get("/device/wake?v=3&cause=timer").text == "back.png"
+    assert client.get("/device/back.png").content == b"IDLE"
+
+    # A queued one can be taken back.
+    send(seconds=60, text="x")
+    assert client.delete("/api/v1/panel/message", headers=h).status_code == 204
+    assert client.get("/device/wake?v=3&cause=load").text == "load.png"

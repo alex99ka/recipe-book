@@ -167,9 +167,11 @@
 
   <div class="calbar">
     <span class="calhead">היומן</span>
+    {# Only calendars with an event in these days: an empty one costs a slot for nothing. #}
+    {% set used = days|map(attribute='events')|sum(start=[])|map(attribute='cal_name')|list %}
     {% if calendars|length > 1 %}
     <span class="legend">
-      {% for c in calendars %}
+      {% for c in calendars if c.name in used %}
       <span><span class="cal s{{ c.shade }}"></span><span class="n">{{ c.name }}</span></span>
       {% endfor %}
     </span>

@@ -10,6 +10,11 @@
   },
   "last_seen_at": null,
   "idle_queued": false,
+  "message": {
+    "state": "",
+    "seconds": 0,
+    "until": null
+  },
   "font": "noto",
   "scale": "100",
   "display": {

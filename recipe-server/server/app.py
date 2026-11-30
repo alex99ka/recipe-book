@@ -8,6 +8,7 @@ the e-ink device as a PNG.
 
 Run with: uvicorn app:app --host 0.0.0.0 --port 8000
 """
+import base64
 import hashlib
 import json
 import os
@@ -1610,6 +1611,15 @@ def device_wake(battery_mv: Optional[int] = None, cause: str = "load", v: int = 
     """
     if battery_mv is not None:
         _record_battery(battery_mv)
+    # A message from the app (queue_message). Once on the panel, the next wake
+    # ends it: the timer it slept for, or a button pressed to dismiss it.
+    msg = db.get_states(["msg_state", "msg_seconds"])
+    if msg["msg_state"] == "shown":
+        db.set_states({"msg_state": "", "msg_png": "", "msg_until": ""})
+        return PlainTextResponse("back.png")
+    # v=3 firmware reads "message.png:<seconds>" and sleeps exactly that long.
+    if msg["msg_state"] == "queued" and v >= 3 and cause != "pair":
+        return PlainTextResponse(f"message.png:{msg['msg_seconds']}")
     if cause in ("timer", "reset"):
         # A queued screensaver should appear without waiting for a button.
         if db.get_state("force_idle") == "1":
@@ -1637,6 +1647,62 @@ def device_wake(battery_mv: Optional[int] = None, cause: str = "load", v: int = 
     # happened".
     page = cause if cause in ("load", "prev", "next") else "load"
     return PlainTextResponse(f"{page}.png")
+
+
+MESSAGE_SECONDS = (5, 24 * 3600)
+
+
+def queue_message(png: bytes, seconds: int):
+    """Text or a photo from the app, on the panel's next wake for `seconds`.
+
+    It leaves the recipe, the page and the idle clock alone, so when it ends
+    the panel goes back to what it had, or to the calendar if it has been
+    untouched for idle_after by then (see device_back)."""
+    db.set_states({"msg_png": base64.b64encode(png).decode("ascii"), "msg_seconds": seconds,
+                   "msg_state": "queued", "msg_until": ""})
+
+
+def message_view() -> dict:
+    """For the app: "" (none), "queued" (waits for a wake) or "shown" (until `until`)."""
+    m = db.get_states(["msg_state", "msg_seconds", "msg_until"])
+    return {"state": m["msg_state"] or "", "seconds": int(m["msg_seconds"] or 0),
+            "until": m["msg_until"] or None}
+
+
+@app.get("/device/message.png")
+def device_message():
+    m = db.get_states(["msg_png", "msg_seconds"])
+    if not m["msg_png"]:
+        return Response(status_code=204)
+    until = datetime.now(timezone.utc) + timedelta(seconds=int(m["msg_seconds"] or 0))
+    db.set_states({"msg_state": "shown", "msg_until": until.isoformat()})
+    return Response(content=base64.b64decode(m["msg_png"]), media_type="image/png")
+
+
+@app.get("/device/back.png")
+def device_back(battery_mv: Optional[int] = None):
+    """After a message: the screen it covered. The calendar if that was it, if
+    one was queued meanwhile, or if the panel has gone untouched for idle_after
+    (the usual rule); otherwise the recipe page it was on, not advanced."""
+    if db.get_state("showing") == "idle" or db.get_state("force_idle") == "1" or _idle_due():
+        png = _idle_png(battery_mv)
+        if png:
+            db.set_states({"force_idle": "", "showing": "idle",
+                           "idle_shown_date": render._local_now().date().isoformat()})
+            return Response(content=png, media_type="image/png")
+    state = db.get_states(["page_slug", "page_index"])
+    low_battery = battery_mv is not None and battery_mv < 3300
+    slug = state["page_slug"]
+    if slug and _cached(slug, low_battery):
+        pages = _get_device_pages(slug, low_battery)
+        if pages:
+            try:
+                idx = int(state["page_index"] or 0)
+            except ValueError:
+                idx = 0
+            return Response(content=pages[min(idx, len(pages) - 1)], media_type="image/png")
+    png = _idle_png(battery_mv)
+    return Response(content=png, media_type="image/png") if png else Response(status_code=204)
 
 
 @app.get("/device/idle.png")

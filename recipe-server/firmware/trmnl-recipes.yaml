@@ -36,7 +36,7 @@ substitutions:
   # This build's version. Bump it for every build that panels should install
   # by themselves; firmware/publish.py puts the build on the server, and each
   # panel takes it on its next wake (see "update" below).
-  fw_version: "5"
+  fw_version: "6"
 
   # EXPERIMENT — partial refresh.
   #
@@ -266,7 +266,8 @@ wifi:
             // called /device/stay, which 404s and draws a failure screen — and
             // v=1 firmware is exactly what is running when you are trying to
             // replace it. Bump this whenever the reply vocabulary grows.
-            return std::string("${server_url}/device/wake?v=2&cause=")
+            // v=3: also "message.png:<seconds>" (text or a photo from the app).
+            return std::string("${server_url}/device/wake?v=3&cause=")
                    + id(wake_cause) + "&battery_mv="
                    + std::to_string(int(id(battery_voltage).state * 1000)) + "&panel=${panel}"
                    + "&fw=${fw_version}";
@@ -278,6 +279,12 @@ wifi:
                   while (!page.empty() && (page.back() == '\n' || page.back() == '\r' ||
                                            page.back() == ' ')) {
                     page.pop_back();
+                  }
+                  // A message from the app: draw it, then sleep exactly that long;
+                  // the wake after it gets the old screen back (back.png).
+                  if (page.rfind("message.png:", 0) == 0) {
+                    id(msg_seconds) = atoi(page.c_str() + 12);
+                    page = "message.png";
                   }
                   id(next_page) = page;
                   ESP_LOGI("wake", "server says: %s", page.c_str());
@@ -388,6 +395,11 @@ globals:
     type: bool
     restore_value: false
     initial_value: 'false'
+  # How long the message on show stays up (the server's "message.png:<seconds>").
+  - id: msg_seconds
+    type: int
+    restore_value: false
+    initial_value: '0'
 
 captive_portal:
 
@@ -513,7 +525,19 @@ image:
     update_interval: never  # fetched explicitly on WiFi connect, not polled
     on_download_finished:
       - component.update: eink_display
-      - script.execute: sleep_soon
+      - if:
+          condition:
+            lambda: 'return id(next_page) == "message.png" && id(msg_seconds) > 0;'
+          then:
+            # Nobody pages through a message: sleep for its time right away
+            # (a button press wakes it early and dismisses it).
+            - delay: 2s
+            - script.stop: sleep_soon
+            - deep_sleep.enter:
+                id: deep_sleep_1
+                sleep_duration: !lambda 'return (uint32_t) id(msg_seconds) * 1000;'
+          else:
+            - script.execute: sleep_soon
     on_error:
       # Nothing is drawn. The panel keeps the last picture it was given, which
       # on an idle device is the screensaver and otherwise is the recipe someone

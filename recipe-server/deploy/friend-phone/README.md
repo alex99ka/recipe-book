@@ -68,5 +68,5 @@ Note 10  :8001 ---- Tailscale (encrypted) ----> :8001  recipe server (all panels
   `setup-phone.bat` again (or edit `~/.config/recipe-relay/relay.conf` in Termux).
 - Optional: in the Tailscale admin console, add an ACL so the phone can only
   reach the Pi on port 8001.
-- `../recipe-server-friend` (a second server copy) is from the earlier plan and
-  is no longer needed.
+- The second server copy from the earlier plan (`../recipe-server-friend`) was
+  removed on 2026-11-30.

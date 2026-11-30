@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/errors.dart';
 import '../recipes/api.dart';
+import 'pick.dart';
 import 'recipe_widgets.dart';
 import 'skeleton.dart';
 import '../core/i18n.dart';
@@ -131,6 +133,101 @@ class _PanelScreenState extends State<PanelScreen> {
       await _load();
     } catch (e) {
       showError(_messenger, e, t('מסך המנוחה לא הוזמן'));
+    }
+  }
+
+  /// Text or a photo for a whole number of seconds or minutes, then the panel
+  /// goes back to the recipe or calendar it had.
+  Future<void> _message() async {
+    final text = TextEditingController();
+    final amount = TextEditingController(text: '30');
+    var minutes = false;
+    Picked? photo;
+    final send = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) {
+          final n = int.tryParse(amount.text) ?? 0;
+          final secs = minutes ? n * 60 : n;
+          final ok = secs >= 5 && secs <= 86400 && (photo != null || text.text.trim().isNotEmpty);
+          return AlertDialog(
+            title: Text(t('הודעה במסך')),
+            content: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                if (photo == null)
+                  TextField(
+                    controller: text,
+                    autofocus: true,
+                    minLines: 1,
+                    maxLines: 4,
+                    maxLength: 500,
+                    decoration: InputDecoration(hintText: t('מה לכתוב על המסך')),
+                    onChanged: (_) => set(() {}),
+                  ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.image_outlined),
+                  title: Text(photo == null ? t('או תמונה') : photo!.$2),
+                  subtitle: Text(t('בשחור-לבן, 800×480; נכנסת שלמה, עם שוליים לבנים')),
+                  trailing: photo == null ? null : const Icon(Icons.close),
+                  onTap: () async {
+                    if (photo != null) return set(() => photo = null);
+                    final p = await pickPhoto(ctx);
+                    if (p != null) set(() => photo = p);
+                  },
+                ),
+                Row(children: [
+                  Expanded(
+                    child: TextField(
+                      controller: amount,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: InputDecoration(labelText: t('למשך')),
+                      onChanged: (_) => set(() {}),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  DropdownButton<bool>(
+                    value: minutes,
+                    items: [
+                      DropdownMenuItem(value: false, child: Text(t('שניות'))),
+                      DropdownMenuItem(value: true, child: Text(t('דקות'))),
+                    ],
+                    onChanged: (v) => set(() => minutes = v!),
+                  ),
+                ]),
+                if (n > 0 && !(secs >= 5 && secs <= 86400))
+                  Text(t('בין 5 שניות ל-24 שעות'), style: TextStyle(color: Theme.of(ctx).colorScheme.error)),
+              ]),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: Text(t('ביטול'))),
+              FilledButton(onPressed: ok ? () => Navigator.pop(ctx, true) : null, child: Text(t('שליחה'))),
+            ],
+          );
+        },
+      ),
+    );
+    if (send != true) return;
+    final n = int.parse(amount.text);
+    setState(() => _busy = true);
+    try {
+      await Api.panelMessage(minutes ? n * 60 : n, text: photo == null ? text.text.trim() : null, photo: photo);
+      _messenger.showSnackBar(SnackBar(content: Text(t('ההודעה תופיע כשהמסך יתעורר: בלחיצה על כפתור, או תוך חצי שעה.'))));
+      await _load();
+    } catch (e) {
+      showError(_messenger, e, t('ההודעה לא נשלחה'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _cancelMessage() async {
+    try {
+      await Api.cancelPanelMessage();
+      await _load();
+    } catch (e) {
+      showError(_messenger, e, t('ההודעה לא בוטלה'));
     }
   }
 
@@ -392,6 +489,23 @@ class _PanelScreenState extends State<PanelScreen> {
                           : t('השעה, היומנים ומזג האוויר, במקום המתכון'),
                     ),
                     onTap: panel.idleQueued ? null : _showIdle,
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.chat_outlined),
+                    title: Text(t('הודעה במסך')),
+                    subtitle: Text(switch ((panel.messageState, panel.messageUntil)) {
+                      ('queued', _) => t('ממתינה: תופיע כשהמסך יתעורר'),
+                      ('shown', final u?) => t('על המסך עד {0}, ואז חוזר למה שהיה', [_when(u)]),
+                      _ => t('טקסט או תמונה לזמן קצוב, ואז חוזר למה שהיה'),
+                    }),
+                    trailing: panel.messageState == 'queued'
+                        ? IconButton(
+                            icon: const Icon(Icons.close),
+                            tooltip: t('ביטול ההודעה'),
+                            onPressed: _cancelMessage,
+                          )
+                        : null,
+                    onTap: _busy ? null : _message,
                   ),
                   const Divider(),
                   Padding(

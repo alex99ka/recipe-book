@@ -192,6 +192,10 @@ extension type PanelInfo(Map<String, dynamic> j) {
   double? get daysLeft => (_battery['days_left'] as num?)?.toDouble();
   DateTime? get lastSeen => DateTime.tryParse(j['last_seen_at'] as String? ?? '')?.toLocal();
   bool get idleQueued => j['idle_queued'] as bool? ?? false;
+
+  /// A message sent from the app: '' none, 'queued' (waits for a wake), 'shown' (until [messageUntil]).
+  String get messageState => (j['message'] as Map?)?['state'] as String? ?? '';
+  DateTime? get messageUntil => DateTime.tryParse((j['message'] as Map?)?['until'] as String? ?? '')?.toLocal();
   String get font => j['font'] as String? ?? '';
   String get scale => j['scale'] as String? ?? '';
   List<({String key, String label})> get fonts => _choices(j['fonts']);
