@@ -588,6 +588,49 @@ def app_config():
             "message": os.environ.get("APP_MIN_MESSAGE", "")}
 
 
+# Apps that may ask for their releases here: name -> GitHub repo.
+RELEASE_REPOS = {"recipe-book": "alex99ka/recipe-book", "todo-shopping": "alex99ka/todo-shopping"}
+RELEASES_TTL = 600                     # seconds between GitHub calls per app
+_releases: dict[str, tuple[float, list]] = {}
+_releases_lock = threading.Lock()
+
+
+@router.get("/releases/{app_name}")
+def releases(app_name: str):
+    """Public: GitHub's newest 10 releases of one app, as GitHub sends them.
+
+    The apps used to ask GitHub themselves, and GitHub allows 60 unsigned
+    calls an hour per internet address: every phone, tablet and PC at home
+    shared that, and the update check failed (U1) once it ran out. Here
+    GitHub is asked at most every 10 minutes per app, with GITHUB_TOKEN from
+    .env when set (5000 an hour), and the last good list is served while
+    GitHub refuses."""
+    repo = RELEASE_REPOS.get(app_name)
+    if repo is None:
+        raise ApiError(404, "not_found", "אין אפליקציה כזו.")
+    with _releases_lock:
+        at, cached = _releases.get(app_name, (0.0, None))
+        if time.time() - at < RELEASES_TTL:
+            if cached is None:
+                raise ApiError(502, "backend_unavailable", "לא הצלחתי לבדוק עדכונים ב-GitHub.")
+            return cached
+        headers = {"Accept": "application/vnd.github+json"}
+        if os.environ.get("GITHUB_TOKEN"):
+            headers["Authorization"] = f"Bearer {os.environ['GITHUB_TOKEN']}"
+        try:
+            r = requests.get(f"https://api.github.com/repos/{repo}/releases?per_page=10",
+                             headers=headers, timeout=15)
+            r.raise_for_status()
+            _releases[app_name] = (time.time(), r.json())
+        except (requests.RequestException, ValueError):
+            if cached is None:
+                # Not again for a minute: calls while GitHub refuses still count against the limit.
+                _releases[app_name] = (time.time() - RELEASES_TTL + 60, None)
+                raise ApiError(502, "backend_unavailable", "לא הצלחתי לבדוק עדכונים ב-GitHub.")
+            _releases[app_name] = (time.time(), cached)   # stale, and don't retry every call
+        return _releases[app_name][1]
+
+
 class Report(BaseModel):
     text: str
     email: Optional[str] = None

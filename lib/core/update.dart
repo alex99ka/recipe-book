@@ -100,8 +100,20 @@ class GitHubUpdateSource implements UpdateSource {
 
   @override
   Future<Release?> latest(String platform, {required bool early}) async {
-    final list = jsonDecode(await _get(
-        'https://api.github.com/repos/${AppConfig.githubRepo}/releases?per_page=10'));
+    // The server asks GitHub for every device at home (GitHub allows 60 unsigned
+    // calls an hour per internet address: U1 once they ran out); GitHub directly only if it can't.
+    final String body;
+    try {
+      body = await _get('${AppConfig.serverUrl}/releases/${AppConfig.githubRepo.split('/').last}');
+    } on Object {
+      return _latestFrom(await _get(
+          'https://api.github.com/repos/${AppConfig.githubRepo}/releases?per_page=10'), platform, early: early);
+    }
+    return _latestFrom(body, platform, early: early);
+  }
+
+  Future<Release?> _latestFrom(String body, String platform, {required bool early}) async {
+    final list = jsonDecode(body);
     runningBeta = isPrerelease(list as List, AppInfo.version);
     final r = pickRelease(list, early: early);
     if (r == null) return null;
