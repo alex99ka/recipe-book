@@ -38,6 +38,22 @@ def test_a_plain_background_is_trimmed_and_heic_reads():
     assert Image.open(BytesIO(render.render_photo_png(heic.getvalue()))).size == (800, 480)
 
 
+def test_the_chosen_crop_shows_and_past_the_edge_is_white(monkeypatch):
+    img = Image.new("L", (1000, 600), 255)
+    img.paste(0, (0, 0, 500, 600))                               # left half black
+    out = BytesIO()
+    img.save(out, "PNG")
+    left = Image.open(BytesIO(render.render_photo_png(out.getvalue(), crop=(0, 0, 0.5, 0.5))))
+    assert set(left.getdata()) == {0}                            # only the black part
+    edge = Image.open(BytesIO(render.render_photo_png(out.getvalue(), crop=(-0.5, 0, 1, 1))))
+    assert edge.getpixel((100, 240)) == 255 and edge.getpixel((600, 240)) == 0   # white past the edge
+
+    import cutout                                                # the model is not run here
+    monkeypatch.setattr(cutout, "subject_mask", lambda im: Image.new("L", im.size, 0))
+    gone = Image.open(BytesIO(render.render_photo_png(out.getvalue(), crop=(0, 0, 0.5, 0.5), nobg=True)))
+    assert set(gone.getdata()) == {255}                          # all background: white
+
+
 def test_a_message_shows_for_its_seconds_then_the_old_screen(client, monkeypatch):
     import app as web
     seen = {}
@@ -59,6 +75,8 @@ def test_a_message_shows_for_its_seconds_then_the_old_screen(client, monkeypatch
 
     assert send(seconds=30, text="x", font="comic").status_code == 422     # no such font
     assert send(seconds=30, text="x", size=500).status_code == 422
+    for bad in ("1,2,3", "0,0,nan,1", "0,0,0,1", "a,b,c,d", "0,0,99,1"):
+        assert send(seconds=30, text="x", crop=bad).status_code == 422, bad
     r = client.post("/api/v1/panel/message/preview", data={"text": "שלום", "font": "rubik", "size": 60,
                                                           "bold": "false"}, headers=h)
     assert r.content == "MSG:שלום".encode() and seen == {"font": "rubik", "size": 60, "bold": False}

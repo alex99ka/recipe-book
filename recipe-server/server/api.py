@@ -1943,8 +1943,10 @@ def queue_idle(ctx: Ctx = Depends(current)):
 
 
 async def _message_png(ctx: Ctx, text: str, photo: Optional[UploadFile], font: str,
-                       size: int, bold: bool, fill: bool = False) -> tuple[str, bytes]:
-    """(panel, the picture) for a message: the text in its font and size, or the photo."""
+                       size: int, bold: bool, fill: bool = False, crop: str = "",
+                       nobg: bool = False) -> tuple[str, bytes]:
+    """(panel, the picture) for a message: the text in its font and size, or the photo
+    (`crop` "x,y,w,h" as fractions of it, chosen in the app; `nobg` cuts the subject out)."""
     import fonts
     data = await _read_upload(photo)
     text = text.strip()[:500]
@@ -1952,13 +1954,22 @@ async def _message_png(ctx: Ctx, text: str, photo: Optional[UploadFile], font: s
         raise ApiError(422, "empty", "כתבו טקסט או בחרו תמונה.")
     if (font and font not in fonts.FONTS) or not 0 <= size <= 200:
         raise ApiError(422, "bad_style", "אין גופן או גודל כזה.")
+    box = None
+    if crop:
+        try:
+            box = tuple(float(v) for v in crop.split(","))
+        except ValueError:
+            box = ()
+        # NaN fails every comparison, so it lands here too
+        if len(box) != 4 or not all(-20 <= v <= 20 for v in box) or min(box[2:]) < 0.01:
+            raise ApiError(422, "bad_crop", "החיתוך של התמונה לא תקין.")
     p = _panel_book(ctx)
 
     def work():
         from PIL import Image, UnidentifiedImageError
         import render
         try:
-            return (render.render_photo_png(data, fill) if data
+            return (render.render_photo_png(data, fill, box, nobg) if data
                     else render.render_message_png(text, font=font, size=size, bold=bold))
         except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
             raise ApiError(415, "bad_type", "את התמונה הזו אי אפשר לקרוא. שלחו JPG, PNG, WebP או HEIC.")
@@ -1969,15 +1980,17 @@ async def _message_png(ctx: Ctx, text: str, photo: Optional[UploadFile], font: s
 async def panel_message(seconds: int = Form(...), text: str = Form(""),
                         photo: Optional[UploadFile] = File(None), font: str = Form(""),
                         size: int = Form(0), bold: bool = Form(True), fill: bool = Form(False),
-                        ctx: Ctx = Depends(current)):
+                        crop: str = Form(""), nobg: bool = Form(False), ctx: Ctx = Depends(current)):
     """Text or a photo on the panel for `seconds`, then back to what it showed.
     It appears on the panel's next wake (a button, or its 30-minute timer).
     Text: `font` a fonts.FONTS key, `size` px (0: as large as fits), `bold`.
-    Photo: `fill` crops it to the whole screen, else it fits whole with white bars."""
+    Photo: `crop` "x,y,w,h" (fractions; may reach past the edges: white), else
+    `fill` crops it to the whole screen or it fits whole with white bars;
+    `nobg` replaces its background with white."""
     lo, hi = _web().MESSAGE_SECONDS
     if not lo <= seconds <= hi:
         raise ApiError(422, "bad_seconds", "משך ההצגה: בין 5 שניות ל-24 שעות.")
-    p, png = await _message_png(ctx, text, photo, font, size, bold, fill)
+    p, png = await _message_png(ctx, text, photo, font, size, bold, fill, crop, nobg)
     with db.on_panel(p):
         _web().queue_message(png, seconds)
     return Response(status_code=204)
@@ -1986,9 +1999,10 @@ async def panel_message(seconds: int = Form(...), text: str = Form(""),
 @router.post("/panel/message/preview")
 async def panel_message_preview(text: str = Form(""), photo: Optional[UploadFile] = File(None),
                                 font: str = Form(""), size: int = Form(0), bold: bool = Form(True),
-                                fill: bool = Form(False), ctx: Ctx = Depends(current)):
+                                fill: bool = Form(False), crop: str = Form(""), nobg: bool = Form(False),
+                                ctx: Ctx = Depends(current)):
     """Exactly what the panel would show for these fields (800x480, black and white)."""
-    _, png = await _message_png(ctx, text, photo, font, size, bold, fill)
+    _, png = await _message_png(ctx, text, photo, font, size, bold, fill, crop, nobg)
     return Response(content=png, media_type="image/png")
 
 

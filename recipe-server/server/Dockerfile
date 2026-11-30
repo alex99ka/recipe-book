@@ -6,6 +6,9 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 RUN playwright install --with-deps chromium
 
+# Background removal for panel photos (cutout.py): rembg's IS-Net general model, 170 MB
+ADD https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx /models/isnet-general-use.onnx
+
 COPY . .
 
 EXPOSE 8000

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../core/errors.dart';
 import '../core/i18n.dart';
 import '../recipes/api.dart';
+import 'photo_frame.dart';
 import 'pick.dart';
 
 /// Text (font, size, bold) or a photo for the kitchen panel, with a preview of
@@ -28,13 +29,14 @@ class _PanelMessageScreenState extends State<PanelMessageScreen> {
   late String _font = widget.panel.font;
   int _size = 0;
   bool _bold = true;
-  bool _fill = false;
+  String? _crop;
+  bool _nobg = false;
   bool _minutes = false;
   (List<int>, String)? _photo;
   Uint8List? _preview;
   bool _busy = false;
 
-  PanelText get _msg => PanelText(text: _text.text, photo: _photo, font: _font, size: _size, bold: _bold, fill: _fill);
+  PanelText get _msg => PanelText(text: _text.text, photo: _photo, font: _font, size: _size, bold: _bold, crop: _crop, nobg: _nobg);
   int get _seconds => (int.tryParse(_amount.text) ?? 0) * (_minutes ? 60 : 1);
   bool get _durationOk => _seconds >= 5 && _seconds <= 86400;
 
@@ -140,19 +142,34 @@ class _PanelMessageScreenState extends State<PanelMessageScreen> {
             subtitle: Text(t('כל תמונה, בשחור-לבן, 800×480')),
             trailing: _photo == null ? null : const Icon(Icons.close),
             onTap: () async {
-              if (_photo != null) return _changed(() => _photo = null);
+              if (_photo != null) {
+                return _changed(() {
+                  _photo = null;
+                  _crop = null;
+                });
+              }
               final p = await pickPhoto(context);
-              if (p != null) _changed(() => _photo = p);
+              if (p != null) {
+                _changed(() {
+                  _photo = p;
+                  _crop = null;
+                });
+              }
             },
           ),
-          if (_photo != null)
+          if (_photo != null) ...[
+            Text(t('מה יופיע במסך: הזיזו והגדילו בשתי אצבעות'), style: Theme.of(context).textTheme.bodySmall),
+            const SizedBox(height: 4),
+            // Keyed by the photo: a new one starts unzoomed.
+            PhotoFrame(key: ObjectKey(_photo), bytes: _photo!.$1, onCrop: (c) => _changed(() => _crop = c)),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text(t('למלא את כל המסך')),
-              subtitle: Text(t(_fill ? 'חותך את מה שלא נכנס' : 'כל התמונה, עם שוליים לבנים')),
-              value: _fill,
-              onChanged: (v) => _changed(() => _fill = v),
+              title: Text(t('להסיר את הרקע')),
+              subtitle: Text(t('הרקע נהיה לבן; לוקח כמה שניות')),
+              value: _nobg,
+              onChanged: (v) => _changed(() => _nobg = v),
             ),
+          ],
           Row(children: [
             Expanded(
               child: TextField(

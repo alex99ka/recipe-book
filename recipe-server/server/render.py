@@ -191,29 +191,57 @@ def render_message_png(text: str, font: str = "", size: int = 0, bold: bool = Tr
             browser.close()
 
 
-def render_photo_png(data: bytes, fill: bool = False) -> bytes:
+def render_photo_png(data: bytes, fill: bool = False, crop: tuple | None = None,
+                     nobg: bool = False) -> bytes:
     """A photo from the app, for a black-and-white 800x480 panel: turned the way
-    the camera held it, a plain background around the subject trimmed, then
-    cropped to fill the screen (`fill`) or fitted whole with white bars;
-    contrast stretched, near-white made paper-white (no stray dots), dithered
-    like every other screen. JPEG, PNG, WebP, GIF, BMP, HEIC/HEIF."""
-    img = ImageOps.exif_transpose(Image.open(BytesIO(data)))
-    if img.mode in ("RGBA", "LA", "P", "PA"):    # transparent areas go white, not black
-        img = img.convert("RGBA")
-        img = Image.alpha_composite(Image.new("RGBA", img.size, "white"), img)
-    img = _trim_plain_border(img.convert("L"))
+    the camera held it (and with `nobg` its background made white). `crop`
+    (x, y, w, h as fractions, chosen in the app; past an edge is white) is
+    what shows; without it a plain background around the subject is trimmed,
+    then it is cropped to fill the screen (`fill`) or fitted whole with white
+    bars. Contrast stretched, near-white made paper-white (no stray dots),
+    dithered like every other screen. JPEG, PNG, WebP, GIF, BMP, HEIC/HEIF."""
+    img = _upright_grey(data, nobg)
     size = (PANEL_WIDTH, PANEL_HEIGHT)
-    if fill:    # a tall picture keeps its top: faces sit high
-        img = ImageOps.fit(img, size, Image.LANCZOS,
-                           centering=(0.5, 0.3 if img.height > img.width else 0.5))
+    if crop:
+        x, y, w, h = crop
+        W, H = img.size
+        k = min(PANEL_WIDTH / (w * W), PANEL_HEIGHT / (h * H))    # photo px -> screen px
+        part = Image.new("L", (max(round(w * W * k), 1), max(round(h * H * k), 1)), 255)
+        inside = (max(x, 0) * W, max(y, 0) * H, min(x + w, 1) * W, min(y + h, 1) * H)
+        if inside[2] - inside[0] >= 1 and inside[3] - inside[1] >= 1:
+            piece = img.crop(tuple(round(v) for v in inside))
+            piece = piece.resize((max(round(piece.width * k), 1), max(round(piece.height * k), 1)),
+                                 Image.LANCZOS)
+            part.paste(piece, (round((inside[0] - x * W) * k), round((inside[1] - y * H) * k)))
+        img = ImageOps.fit(part, size, Image.LANCZOS)
     else:
-        img = ImageOps.contain(img, size, Image.LANCZOS)
+        img = _trim_plain_border(img)
+        if fill:    # a tall picture keeps its top: faces sit high
+            img = ImageOps.fit(img, size, Image.LANCZOS,
+                               centering=(0.5, 0.3 if img.height > img.width else 0.5))
+        else:
+            img = ImageOps.contain(img, size, Image.LANCZOS)
     img = ImageOps.autocontrast(img, cutoff=1).point(lambda v: 255 if v >= 235 else v)
     canvas = Image.new("L", size, 255)
     canvas.paste(img, ((PANEL_WIDTH - img.width) // 2, (PANEL_HEIGHT - img.height) // 2))
     out = BytesIO()
     canvas.save(out, format="PNG")
     return _to_device_png(out.getvalue())
+
+
+@functools.lru_cache(maxsize=4)    # preview then send: the cut-out runs once
+def _upright_grey(data: bytes, nobg: bool) -> Image.Image:
+    """The photo upright and grey, transparent areas (and with `nobg` the
+    background) white. Callers must not change the image it returns."""
+    img = ImageOps.exif_transpose(Image.open(BytesIO(data)))
+    if img.mode in ("RGBA", "LA", "P", "PA"):    # transparent areas go white, not black
+        img = img.convert("RGBA")
+        img = Image.alpha_composite(Image.new("RGBA", img.size, "white"), img)
+    img = img.convert("RGB")
+    if nobg:
+        import cutout
+        img = Image.composite(img, Image.new("RGB", img.size, "white"), cutout.subject_mask(img))
+    return img.convert("L")
 
 
 def _trim_plain_border(img: Image.Image) -> Image.Image:
