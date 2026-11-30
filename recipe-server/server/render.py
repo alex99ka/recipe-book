@@ -15,7 +15,10 @@ from jinja2 import Environment, FileSystemLoader
 
 import fonts
 import scaling
-from PIL import Image, ImageOps
+from PIL import Image, ImageChops, ImageOps
+from pillow_heif import register_heif_opener
+
+register_heif_opener()    # phones save HEIC
 from playwright.sync_api import sync_playwright
 
 BASE_DIR = Path(__file__).parent
@@ -188,22 +191,41 @@ def render_message_png(text: str, font: str = "", size: int = 0, bold: bool = Tr
             browser.close()
 
 
-def render_photo_png(data: bytes) -> bytes:
+def render_photo_png(data: bytes, fill: bool = False) -> bytes:
     """A photo from the app, for a black-and-white 800x480 panel: turned the way
-    the camera held it, fitted whole (white bars, never cropped), contrast
-    stretched, then dithered like every other screen. Anything Pillow reads
-    (JPEG, PNG, WebP, GIF's first frame, BMP); raises on anything else (HEIC)."""
+    the camera held it, a plain background around the subject trimmed, then
+    cropped to fill the screen (`fill`) or fitted whole with white bars;
+    contrast stretched, near-white made paper-white (no stray dots), dithered
+    like every other screen. JPEG, PNG, WebP, GIF, BMP, HEIC/HEIF."""
     img = ImageOps.exif_transpose(Image.open(BytesIO(data)))
     if img.mode in ("RGBA", "LA", "P", "PA"):    # transparent areas go white, not black
         img = img.convert("RGBA")
         img = Image.alpha_composite(Image.new("RGBA", img.size, "white"), img)
-    img = ImageOps.contain(img.convert("L"), (PANEL_WIDTH, PANEL_HEIGHT), Image.LANCZOS)
-    img = ImageOps.autocontrast(img, cutoff=1)
-    canvas = Image.new("L", (PANEL_WIDTH, PANEL_HEIGHT), 255)
+    img = _trim_plain_border(img.convert("L"))
+    size = (PANEL_WIDTH, PANEL_HEIGHT)
+    if fill:    # a tall picture keeps its top: faces sit high
+        img = ImageOps.fit(img, size, Image.LANCZOS,
+                           centering=(0.5, 0.3 if img.height > img.width else 0.5))
+    else:
+        img = ImageOps.contain(img, size, Image.LANCZOS)
+    img = ImageOps.autocontrast(img, cutoff=1).point(lambda v: 255 if v >= 235 else v)
+    canvas = Image.new("L", size, 255)
     canvas.paste(img, ((PANEL_WIDTH - img.width) // 2, (PANEL_HEIGHT - img.height) // 2))
     out = BytesIO()
     canvas.save(out, format="PNG")
     return _to_device_png(out.getvalue())
+
+
+def _trim_plain_border(img: Image.Image) -> Image.Image:
+    """Crop away an even background (the corner's shade, +-24) around the
+    subject, keeping a 3% margin; the picture as is if nothing is plain."""
+    bg = Image.new("L", img.size, img.getpixel((0, 0)))
+    box = ImageChops.difference(img, bg).point(lambda v: 255 if v > 24 else 0).getbbox()
+    if not box:
+        return img
+    m = round(0.03 * max(img.size))
+    return img.crop((max(box[0] - m, 0), max(box[1] - m, 0),
+                     min(box[2] + m, img.width), min(box[3] + m, img.height)))
 
 
 def fetch_page_text(url: str) -> str:

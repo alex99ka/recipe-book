@@ -339,16 +339,18 @@ abstract final class Api {
   static Future<void> deleteCalendar(int index) => server('DELETE', '/calendars/$index');
 }
 
-/// A message for the panel: [text] in [font] at [size] px (0: as large as fits), or a [photo].
+/// A message for the panel: [text] in [font] at [size] px (0: as large as fits), or a [photo] ([fill]).
 class PanelText {
-  const PanelText({this.text = '', this.photo, this.font = '', this.size = 0, this.bold = true});
+  const PanelText({this.text = '', this.photo, this.font = '', this.size = 0, this.bold = true, this.fill = false});
   final String text;
   final (List<int>, String)? photo;
   final String font;
   final int size;
   final bool bold;
+  /// A photo cropped to the whole screen; false: whole, with white bars.
+  final bool fill;
 
   bool get isEmpty => photo == null && text.trim().isEmpty;
   Map<String, String> get fields =>
-      photo != null ? {} : {'text': text.trim(), 'font': font, 'size': '$size', 'bold': '$bold'};
+      photo != null ? {'fill': '$fill'} : {'text': text.trim(), 'font': font, 'size': '$size', 'bold': '$bold'};
 }

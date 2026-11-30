@@ -15,10 +15,27 @@ def _jpeg(w, h):
 
 
 def test_a_photo_becomes_a_black_and_white_panel_screen():
-    img = Image.open(BytesIO(render.render_photo_png(_jpeg(1200, 1600))))   # portrait: white bars
-    assert img.size == (800, 480)
-    assert set(img.convert("L").getdata()) <= {0, 255}
-    assert img.getpixel((5, 240)) == 255 and img.getpixel((400, 240)) == 0   # bar, photo
+    whole = Image.open(BytesIO(render.render_photo_png(_jpeg(1200, 1600))))  # portrait: white bars
+    assert whole.size == (800, 480)
+    assert set(whole.convert("L").getdata()) <= {0, 255}
+    assert whole.getpixel((5, 240)) == 255 and whole.getpixel((400, 240)) == 0   # bar, photo
+    filled = Image.open(BytesIO(render.render_photo_png(_jpeg(1200, 1600), fill=True)))     # cropped: no bars
+    assert 0 in filled.crop((0, 200, 10, 280)).getdata()
+
+
+def test_a_plain_background_is_trimmed_and_heic_reads():
+    img = Image.new("RGB", (1000, 2000), (245, 245, 245))      # a dog low on a white page
+    img.paste((20, 20, 20), (300, 1400, 700, 1900))
+    out = BytesIO()
+    img.save(out, "JPEG")
+    shown = Image.open(BytesIO(render.render_photo_png(out.getvalue()))).convert("L")
+    dark = shown.point(lambda v: 255 - v).getbbox()
+    assert dark[3] - dark[1] > 350                              # fills the height, not a sliver
+    assert 255 in shown.getdata() and shown.getpixel((10, 10)) == 255   # background stays clean
+    import pillow_heif
+    heic = BytesIO()
+    pillow_heif.from_pillow(Image.new("RGB", (64, 64), (0, 0, 0))).save(heic)
+    assert Image.open(BytesIO(render.render_photo_png(heic.getvalue()))).size == (800, 480)
 
 
 def test_a_message_shows_for_its_seconds_then_the_old_screen(client, monkeypatch):

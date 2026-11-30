@@ -28,12 +28,13 @@ class _PanelMessageScreenState extends State<PanelMessageScreen> {
   late String _font = widget.panel.font;
   int _size = 0;
   bool _bold = true;
+  bool _fill = false;
   bool _minutes = false;
   (List<int>, String)? _photo;
   Uint8List? _preview;
   bool _busy = false;
 
-  PanelText get _msg => PanelText(text: _text.text, photo: _photo, font: _font, size: _size, bold: _bold);
+  PanelText get _msg => PanelText(text: _text.text, photo: _photo, font: _font, size: _size, bold: _bold, fill: _fill);
   int get _seconds => (int.tryParse(_amount.text) ?? 0) * (_minutes ? 60 : 1);
   bool get _durationOk => _seconds >= 5 && _seconds <= 86400;
 
@@ -136,7 +137,7 @@ class _PanelMessageScreenState extends State<PanelMessageScreen> {
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.image_outlined),
             title: Text(_photo == null ? t('או תמונה במקום טקסט') : _photo!.$2),
-            subtitle: Text(t('בשחור-לבן, 800×480; נכנסת שלמה, עם שוליים לבנים')),
+            subtitle: Text(t('כל תמונה, בשחור-לבן, 800×480')),
             trailing: _photo == null ? null : const Icon(Icons.close),
             onTap: () async {
               if (_photo != null) return _changed(() => _photo = null);
@@ -144,6 +145,14 @@ class _PanelMessageScreenState extends State<PanelMessageScreen> {
               if (p != null) _changed(() => _photo = p);
             },
           ),
+          if (_photo != null)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(t('למלא את כל המסך')),
+              subtitle: Text(t(_fill ? 'חותך את מה שלא נכנס' : 'כל התמונה, עם שוליים לבנים')),
+              value: _fill,
+              onChanged: (v) => _changed(() => _fill = v),
+            ),
           Row(children: [
             Expanded(
               child: TextField(

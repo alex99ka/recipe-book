@@ -1943,7 +1943,7 @@ def queue_idle(ctx: Ctx = Depends(current)):
 
 
 async def _message_png(ctx: Ctx, text: str, photo: Optional[UploadFile], font: str,
-                       size: int, bold: bool) -> tuple[str, bytes]:
+                       size: int, bold: bool, fill: bool = False) -> tuple[str, bytes]:
     """(panel, the picture) for a message: the text in its font and size, or the photo."""
     import fonts
     data = await _read_upload(photo)
@@ -1958,24 +1958,26 @@ async def _message_png(ctx: Ctx, text: str, photo: Optional[UploadFile], font: s
         from PIL import Image, UnidentifiedImageError
         import render
         try:
-            return (render.render_photo_png(data) if data
+            return (render.render_photo_png(data, fill) if data
                     else render.render_message_png(text, font=font, size=size, bold=bold))
         except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
-            raise ApiError(415, "bad_type", "את התמונה הזו אי אפשר לקרוא. שלחו JPG, PNG או WebP.")
+            raise ApiError(415, "bad_type", "את התמונה הזו אי אפשר לקרוא. שלחו JPG, PNG, WebP או HEIC.")
     return p, await run_in_threadpool(work)
 
 
 @router.post("/panel/message", status_code=204)
 async def panel_message(seconds: int = Form(...), text: str = Form(""),
                         photo: Optional[UploadFile] = File(None), font: str = Form(""),
-                        size: int = Form(0), bold: bool = Form(True), ctx: Ctx = Depends(current)):
+                        size: int = Form(0), bold: bool = Form(True), fill: bool = Form(False),
+                        ctx: Ctx = Depends(current)):
     """Text or a photo on the panel for `seconds`, then back to what it showed.
     It appears on the panel's next wake (a button, or its 30-minute timer).
-    Text: `font` a fonts.FONTS key, `size` px (0: as large as fits), `bold`."""
+    Text: `font` a fonts.FONTS key, `size` px (0: as large as fits), `bold`.
+    Photo: `fill` crops it to the whole screen, else it fits whole with white bars."""
     lo, hi = _web().MESSAGE_SECONDS
     if not lo <= seconds <= hi:
         raise ApiError(422, "bad_seconds", "משך ההצגה: בין 5 שניות ל-24 שעות.")
-    p, png = await _message_png(ctx, text, photo, font, size, bold)
+    p, png = await _message_png(ctx, text, photo, font, size, bold, fill)
     with db.on_panel(p):
         _web().queue_message(png, seconds)
     return Response(status_code=204)
@@ -1984,9 +1986,9 @@ async def panel_message(seconds: int = Form(...), text: str = Form(""),
 @router.post("/panel/message/preview")
 async def panel_message_preview(text: str = Form(""), photo: Optional[UploadFile] = File(None),
                                 font: str = Form(""), size: int = Form(0), bold: bool = Form(True),
-                                ctx: Ctx = Depends(current)):
+                                fill: bool = Form(False), ctx: Ctx = Depends(current)):
     """Exactly what the panel would show for these fields (800x480, black and white)."""
-    _, png = await _message_png(ctx, text, photo, font, size, bold)
+    _, png = await _message_png(ctx, text, photo, font, size, bold, fill)
     return Response(content=png, media_type="image/png")
 
 
