@@ -5,12 +5,12 @@
 <style>
   @font-face {
     font-family: 'Hebrew';
-    src: url('file://{{ font_regular }}') format('truetype');
+    src: url('{{ font_regular|font_src }}') format('truetype');
     font-weight: {% if font_variable %}100 900{% else %}400{% endif %};
   }
 {% if not font_variable %}  @font-face {
     font-family: 'Hebrew';
-    src: url('file://{{ font_bold }}') format('truetype');
+    src: url('{{ font_bold|font_src }}') format('truetype');
     font-weight: 700;
   }
 {% endif %}  /* One multiplier drives every text size on the page, so the size

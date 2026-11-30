@@ -36,7 +36,7 @@ substitutions:
   # This build's version. Bump it for every build that panels should install
   # by themselves; firmware/publish.py puts the build on the server, and each
   # panel takes it on its next wake (see "update" below).
-  fw_version: "6"
+  fw_version: "7"
 
   # EXPERIMENT — partial refresh.
   #
@@ -259,6 +259,91 @@ wifi:
                   lambda: 'return digitalRead(2) == HIGH;'
                 timeout: 7s
             - lambda: 'if (digitalRead(2) == LOW) id(wake_cause) = "pair";'
+      - script.execute: ask_server
+
+# ---- No locally drawn failure screen, on purpose.
+#
+# There used to be one: three lines of pre-reversed Hebrew saying "no connection
+# to the server", drawn by the device when a fetch failed. It was removed at the
+# user's request, and removing it is the right call rather than a concession.
+#
+# E-ink holds its picture with no power at all. So when the server cannot be
+# reached, doing nothing leaves the panel showing the recipe or the screensaver
+# it was already showing — which is both more useful and more honest than an
+# error nobody in a kitchen can act on. The message also had nothing to say: by
+# the time it appeared the cause was already over, and the panel would redraw
+# correctly on the next press regardless.
+#
+# This also deletes the only reason this config needed fonts. ESPHome ships no
+# Hebrew glyphset and its renderer has no bidi handling, so that screen needed
+# an explicit glyph list and strings stored backwards; all of that is gone with
+# it, along with the flash the glyphs cost.
+
+globals:
+  # Which image the server told us to fetch this wake, or "none". Carried in a
+  # global because the decision is made in one automation and acted on in the
+  # next.
+  - id: next_page
+    type: std::string
+    restore_value: false
+    initial_value: '""'
+  # What woke us (timer/prev/next/load/pair/reset), decided before the request.
+  - id: wake_cause
+    type: std::string
+    restore_value: false
+    initial_value: '"reset"'
+  # Setup mode (long_press: setup): kept across the reboot that starts it and
+  # across sleeps, until the household's Wi-Fi connects.
+  - id: setup_mode
+    type: bool
+    restore_value: true
+    initial_value: 'false'
+  # KEY1 was held 8 s from waking (timed in on_boot, priority 600).
+  - id: long_held
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+  # on_boot has decided whether a held KEY1 starts setup; on_connect waits for it.
+  # Setup mode: a phone has joined the hotspot, so the screen shows page 2.
+  # Forward only: the hotspot closes as the panel joins the home Wi-Fi, and
+  # flashing back to page 1 then would mislead.
+  - id: phone_joined
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+  - id: press_checked
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+  # How long the message on show stays up (the server's "message.png:<seconds>").
+  - id: msg_seconds
+    type: int
+    restore_value: false
+    initial_value: '0'
+
+captive_portal:
+
+# Sleeping the moment a page is drawn meant every single page turn paid the full
+# wake + WiFi-associate cost (~2-3s) before it could even ask for the next
+# image. Paging through a recipe is bursty — several presses in a row — so the
+# device now stays up briefly after each draw. mode: restart means each new
+# press pushes the sleep back, so a run of page turns keeps WiFi up and only
+# costs a fetch and a refresh.
+#
+# Window length is the speed/battery dial, set here for speed by preference.
+# Rough cost on the 2000mAh cell, at ~100mA awake with WiFi up:
+#   40s  -> ~1mAh per session  -> many months
+#   5min -> ~8mAh per session  -> ~3-4 weeks at 10 sessions/day
+#  10min -> ~17mAh per session -> ~1.5 weeks
+# Only the first press of a session ever pays the wake+associate cost; within
+# the window a press is just a fetch and a refresh.
+script:
+  # Ask the server what to draw (id(wake_cause) says why) and draw it. Every
+  # press goes through here, awake or waking: a press that fetched its page
+  # directly never heard of a queued message (5.22.0's first bug).
+  - id: ask_server
+    mode: single
+    then:
       - http_request.get:
           url: !lambda |-
             // v=2 says this build understands the "stay" reply. A server that
@@ -340,84 +425,6 @@ wifi:
               # better answer than an error message nobody can act on.
               - logger.log: "server unreachable — leaving the panel as it is"
               - deep_sleep.enter: deep_sleep_1
-
-# ---- No locally drawn failure screen, on purpose.
-#
-# There used to be one: three lines of pre-reversed Hebrew saying "no connection
-# to the server", drawn by the device when a fetch failed. It was removed at the
-# user's request, and removing it is the right call rather than a concession.
-#
-# E-ink holds its picture with no power at all. So when the server cannot be
-# reached, doing nothing leaves the panel showing the recipe or the screensaver
-# it was already showing — which is both more useful and more honest than an
-# error nobody in a kitchen can act on. The message also had nothing to say: by
-# the time it appeared the cause was already over, and the panel would redraw
-# correctly on the next press regardless.
-#
-# This also deletes the only reason this config needed fonts. ESPHome ships no
-# Hebrew glyphset and its renderer has no bidi handling, so that screen needed
-# an explicit glyph list and strings stored backwards; all of that is gone with
-# it, along with the flash the glyphs cost.
-
-globals:
-  # Which image the server told us to fetch this wake, or "none". Carried in a
-  # global because the decision is made in one automation and acted on in the
-  # next.
-  - id: next_page
-    type: std::string
-    restore_value: false
-    initial_value: '""'
-  # What woke us (timer/prev/next/load/pair/reset), decided before the request.
-  - id: wake_cause
-    type: std::string
-    restore_value: false
-    initial_value: '"reset"'
-  # Setup mode (long_press: setup): kept across the reboot that starts it and
-  # across sleeps, until the household's Wi-Fi connects.
-  - id: setup_mode
-    type: bool
-    restore_value: true
-    initial_value: 'false'
-  # KEY1 was held 8 s from waking (timed in on_boot, priority 600).
-  - id: long_held
-    type: bool
-    restore_value: false
-    initial_value: 'false'
-  # on_boot has decided whether a held KEY1 starts setup; on_connect waits for it.
-  # Setup mode: a phone has joined the hotspot, so the screen shows page 2.
-  # Forward only: the hotspot closes as the panel joins the home Wi-Fi, and
-  # flashing back to page 1 then would mislead.
-  - id: phone_joined
-    type: bool
-    restore_value: false
-    initial_value: 'false'
-  - id: press_checked
-    type: bool
-    restore_value: false
-    initial_value: 'false'
-  # How long the message on show stays up (the server's "message.png:<seconds>").
-  - id: msg_seconds
-    type: int
-    restore_value: false
-    initial_value: '0'
-
-captive_portal:
-
-# Sleeping the moment a page is drawn meant every single page turn paid the full
-# wake + WiFi-associate cost (~2-3s) before it could even ask for the next
-# image. Paging through a recipe is bursty — several presses in a row — so the
-# device now stays up briefly after each draw. mode: restart means each new
-# press pushes the sleep back, so a run of page turns keeps WiFi up and only
-# costs a fetch and a refresh.
-#
-# Window length is the speed/battery dial, set here for speed by preference.
-# Rough cost on the 2000mAh cell, at ~100mA awake with WiFi up:
-#   40s  -> ~1mAh per session  -> many months
-#   5min -> ~8mAh per session  -> ~3-4 weeks at 10 sessions/day
-#  10min -> ~17mAh per session -> ~1.5 weeks
-# Only the first press of a session ever pays the wake+associate cost; within
-# the window a press is just a fetch and a refresh.
-script:
   - id: sleep_soon
     mode: restart
     then:
@@ -638,9 +645,8 @@ binary_sensor:
             then:
               - logger.log: "KEY1 pressed — load the recipe chosen in the app"
               - script.execute: sleep_soon    # pressing again pushes the sleep back
-              - online_image.set_url:
-                  id: recipe_image
-                  url: "${server_url}/device/load.png?panel=${panel}"
+              - lambda: 'id(wake_cause) = "load";'
+              - script.execute: ask_server
     # Held 8s while awake: pairing mode, as a long press from sleep is above.
     on_multi_click:
       - timing:
@@ -684,9 +690,8 @@ binary_sensor:
             then:
               - logger.log: "KEY2 pressed — previous page"
               - script.execute: sleep_soon    # pressing again pushes the sleep back
-              - online_image.set_url:
-                  id: recipe_image
-                  url: "${server_url}/device/prev.png?panel=${panel}"
+              - lambda: 'id(wake_cause) = "prev";'
+              - script.execute: ask_server
 
   - platform: gpio
     id: key3
@@ -710,9 +715,8 @@ binary_sensor:
             then:
               - logger.log: "KEY3 pressed — next page"
               - script.execute: sleep_soon    # pressing again pushes the sleep back
-              - online_image.set_url:
-                  id: recipe_image
-                  url: "${server_url}/device/next.png?panel=${panel}"
+              - lambda: 'id(wake_cause) = "next";'
+              - script.execute: ask_server
 
 # Setup mode: page 2 of the setup screen as soon as a phone joins the hotspot.
 interval:

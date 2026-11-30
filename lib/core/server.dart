@@ -81,5 +81,6 @@ Future<dynamic> _send(http.BaseRequest req, {required Duration timeout}) async {
     } catch (_) {}
     throw ServerException(res.statusCode, message);
   }
+  if (res.headers['content-type']?.startsWith('image/') ?? false) return res.bodyBytes; // a preview
   return res.bodyBytes.isEmpty ? null : jsonDecode(utf8.decode(res.bodyBytes));
 }

@@ -1899,33 +1899,52 @@ def queue_idle(ctx: Ctx = Depends(current)):
     return Response(status_code=204)
 
 
-@router.post("/panel/message", status_code=204)
-async def panel_message(seconds: int = Form(...), text: str = Form(""),
-                        photo: Optional[UploadFile] = File(None), ctx: Ctx = Depends(current)):
-    """Text or a photo on the panel for `seconds`, then back to what it showed.
-    It appears on the panel's next wake (a button, or its 30-minute timer)."""
-    lo, hi = _web().MESSAGE_SECONDS
-    if not lo <= seconds <= hi:
-        raise ApiError(422, "bad_seconds", "משך ההצגה: בין 5 שניות ל-24 שעות.")
+async def _message_png(ctx: Ctx, text: str, photo: Optional[UploadFile], font: str,
+                       size: int, bold: bool) -> tuple[str, bytes]:
+    """(panel, the picture) for a message: the text in its font and size, or the photo."""
+    import fonts
     data = await _read_upload(photo)
     text = text.strip()[:500]
     if not data and not text:
         raise ApiError(422, "empty", "כתבו טקסט או בחרו תמונה.")
+    if (font and font not in fonts.FONTS) or not 0 <= size <= 200:
+        raise ApiError(422, "bad_style", "אין גופן או גודל כזה.")
     p = _panel_book(ctx)
 
     def work():
         from PIL import Image, UnidentifiedImageError
         import render
-        with db.on_panel(p):
-            web = _web()
-            try:
-                png = (render.render_photo_png(data) if data
-                       else render.render_message_png(text, style=web._style()))
-            except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
-                raise ApiError(415, "bad_type", "את התמונה הזו אי אפשר לקרוא. שלחו JPG, PNG או WebP.")
-            web.queue_message(png, seconds)
-    await run_in_threadpool(work)
+        try:
+            return (render.render_photo_png(data) if data
+                    else render.render_message_png(text, font=font, size=size, bold=bold))
+        except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+            raise ApiError(415, "bad_type", "את התמונה הזו אי אפשר לקרוא. שלחו JPG, PNG או WebP.")
+    return p, await run_in_threadpool(work)
+
+
+@router.post("/panel/message", status_code=204)
+async def panel_message(seconds: int = Form(...), text: str = Form(""),
+                        photo: Optional[UploadFile] = File(None), font: str = Form(""),
+                        size: int = Form(0), bold: bool = Form(True), ctx: Ctx = Depends(current)):
+    """Text or a photo on the panel for `seconds`, then back to what it showed.
+    It appears on the panel's next wake (a button, or its 30-minute timer).
+    Text: `font` a fonts.FONTS key, `size` px (0: as large as fits), `bold`."""
+    lo, hi = _web().MESSAGE_SECONDS
+    if not lo <= seconds <= hi:
+        raise ApiError(422, "bad_seconds", "משך ההצגה: בין 5 שניות ל-24 שעות.")
+    p, png = await _message_png(ctx, text, photo, font, size, bold)
+    with db.on_panel(p):
+        _web().queue_message(png, seconds)
     return Response(status_code=204)
+
+
+@router.post("/panel/message/preview")
+async def panel_message_preview(text: str = Form(""), photo: Optional[UploadFile] = File(None),
+                                font: str = Form(""), size: int = Form(0), bold: bool = Form(True),
+                                ctx: Ctx = Depends(current)):
+    """Exactly what the panel would show for these fields (800x480, black and white)."""
+    _, png = await _message_png(ctx, text, photo, font, size, bold)
+    return Response(content=png, media_type="image/png")
 
 
 @router.delete("/panel/message", status_code=204)

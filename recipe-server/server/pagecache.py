@@ -30,6 +30,10 @@ CACHE_DIR = Path(os.environ.get("PAGE_CACHE_DIR", "/app/cache/pages"))
 # going into a path, so they get filtered anyway rather than trusted.
 _SAFE = re.compile(r"[^a-z0-9._-]+")
 
+# Part of every key: bump when the renderer itself draws differently, so the
+# old pages are rendered again. 2: the fonts actually load (render._font_src).
+VERSION = "2"
+
 
 def _entry(slug: str, low_battery: bool, font: str, scale, qty_scale) -> Path:
     """One directory per distinct rendering of one recipe.
@@ -40,7 +44,7 @@ def _entry(slug: str, low_battery: bool, font: str, scale, qty_scale) -> Path:
     """
     safe = _SAFE.sub("-", (slug or "").lower())[:60] or "unknown"
     digest = hashlib.sha256(
-        "|".join([slug, str(bool(low_battery)), str(font), str(scale), str(qty_scale)])
+        "|".join([slug, str(bool(low_battery)), str(font), str(scale), str(qty_scale), VERSION])
         .encode("utf-8")
     ).hexdigest()[:16]
     return CACHE_DIR / f"{safe}__{digest}"

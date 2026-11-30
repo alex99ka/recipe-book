@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config.dart';
@@ -304,9 +306,14 @@ abstract final class Api {
   static Future<void> showIdle() => server('POST', '/panel/idle');
 
   /// Text or a photo on the panel for [seconds] from its next wake, then back to what it showed.
-  static Future<void> panelMessage(int seconds, {String? text, (List<int>, String)? photo}) =>
-      serverUpload('POST', '/panel/message',
-          files: {'photo': ?photo}, fields: {'seconds': '$seconds', 'text': ?text});
+  /// Text: [font] a key from [PanelInfo.fonts], [size] px (0: as large as fits).
+  static Future<void> panelMessage(int seconds, PanelText msg) =>
+      serverUpload('POST', '/panel/message', files: {'photo': ?msg.photo}, fields: {'seconds': '$seconds', ...msg.fields});
+
+  /// What the panel would show for [msg]: an 800x480 black-and-white PNG.
+  static Future<Uint8List> previewPanelMessage(PanelText msg) async =>
+      await serverUpload('POST', '/panel/message/preview', files: {'photo': ?msg.photo}, fields: msg.fields)
+          as Uint8List;
 
   /// Takes back a message the panel hasn't shown yet.
   static Future<void> cancelPanelMessage() => server('DELETE', '/panel/message');
@@ -330,4 +337,18 @@ abstract final class Api {
       server('PATCH', '/calendars/$index', {'name': name});
 
   static Future<void> deleteCalendar(int index) => server('DELETE', '/calendars/$index');
+}
+
+/// A message for the panel: [text] in [font] at [size] px (0: as large as fits), or a [photo].
+class PanelText {
+  const PanelText({this.text = '', this.photo, this.font = '', this.size = 0, this.bold = true});
+  final String text;
+  final (List<int>, String)? photo;
+  final String font;
+  final int size;
+  final bool bold;
+
+  bool get isEmpty => photo == null && text.trim().isEmpty;
+  Map<String, String> get fields =>
+      photo != null ? {} : {'text': text.trim(), 'font': font, 'size': '$size', 'bold': '$bold'};
 }

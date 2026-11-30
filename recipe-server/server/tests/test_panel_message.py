@@ -23,7 +23,9 @@ def test_a_photo_becomes_a_black_and_white_panel_screen():
 
 def test_a_message_shows_for_its_seconds_then_the_old_screen(client, monkeypatch):
     import app as web
-    monkeypatch.setattr(render, "render_message_png", lambda text, style=None: b"MSG:" + text.encode())
+    seen = {}
+    monkeypatch.setattr(render, "render_message_png",
+                        lambda text, **kw: seen.update(kw) or b"MSG:" + text.encode())
     monkeypatch.setattr(web, "_idle_png", lambda battery_mv=None: b"IDLE")
     db.set_state("orphan_book", HOME_KEY)
     h = auth("tok-alex")
@@ -37,6 +39,13 @@ def test_a_message_shows_for_its_seconds_then_the_old_screen(client, monkeypatch
                        headers=h).status_code == 415
     assert client.post("/api/v1/panel/message", data={"seconds": 30, "text": "x"},
                        headers=auth("tok-friend")).status_code == 404       # not their panel
+
+    assert send(seconds=30, text="x", font="comic").status_code == 422     # no such font
+    assert send(seconds=30, text="x", size=500).status_code == 422
+    r = client.post("/api/v1/panel/message/preview", data={"text": "שלום", "font": "rubik", "size": 60,
+                                                          "bold": "false"}, headers=h)
+    assert r.content == "MSG:שלום".encode() and seen == {"font": "rubik", "size": 60, "bold": False}
+    assert client.get("/api/v1/panel", headers=h).json()["message"]["state"] == ""   # a preview sends nothing
 
     # The calendar was on, recently touched: after the message, the calendar again.
     db.set_states({"showing": "idle", "force_idle": "", "last_press_at": ""})

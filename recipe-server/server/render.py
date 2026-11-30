@@ -3,6 +3,8 @@
 Uses a real browser engine (Playwright/Chromium) so Hebrew RTL text layout is
 handled correctly, instead of hand-rolling bitmap fonts on the device.
 """
+import base64
+import functools
 import os
 from datetime import datetime
 from io import BytesIO
@@ -24,6 +26,20 @@ PANEL_WIDTH = 800
 PANEL_HEIGHT = 480
 
 _env = Environment(loader=FileSystemLoader(TEMPLATES_DIR))
+
+
+@functools.lru_cache(maxsize=32)
+def _font_src(path: str) -> str:
+    """A font file as a data: URL. Chromium won't load file:// fonts into a
+    set_content page (about:blank), so every screen used to fall back to a
+    system font whatever the font setting said."""
+    try:
+        return "data:font/ttf;base64," + base64.b64encode(Path(path).read_bytes()).decode("ascii")
+    except OSError:
+        return ""          # the browser's own font, as before
+
+
+_env.filters["font_src"] = lambda path: _font_src(str(path)) if path else ""
 
 
 def _style(style: dict | None) -> dict:
@@ -154,12 +170,13 @@ def render_error_png(title: str, detail: str, fix: str = "",
             browser.close()
 
 
-def render_message_png(text: str, style: dict | None = None) -> bytes:
-    """A message from the app: the text alone, as large as fits the screen."""
-    st = _style(style)
+def render_message_png(text: str, font: str = "", size: int = 0, bold: bool = True) -> bytes:
+    """A message from the app: the text alone in `font` (a fonts.FONTS key), at
+    `size` px, or smaller if it doesn't fit (0: as large as fits)."""
+    f = fonts.resolve(font or fonts.DEFAULT_FONT)
     html = _env.get_template("message.html").render(
-        text=text, font_regular=st["font"]["regular"], font_bold=st["font"]["bold"],
-        font_variable=st["font"]["variable"])
+        text=text, font_regular=f["regular"], font_bold=f["bold"], font_variable=f["variable"],
+        size=size or 150, weight=700 if bold else 400)
     with sync_playwright() as p:
         browser = p.chromium.launch()
         try:
