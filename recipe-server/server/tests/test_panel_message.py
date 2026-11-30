@@ -53,6 +53,25 @@ def test_the_chosen_crop_shows_and_past_the_edge_is_white(monkeypatch):
     gone = Image.open(BytesIO(render.render_photo_png(out.getvalue(), crop=(0, 0, 0.5, 0.5), nobg=True)))
     assert set(gone.getdata()) == {255}                          # all background: white
 
+    keep = BytesIO()                                             # fixed by hand: keep it all
+    Image.new("L", (100, 60), 255).save(keep, "PNG")
+    kept = Image.open(BytesIO(render.render_photo_png(out.getvalue(), crop=(0, 0, 0.5, 0.5),
+                                                      nobg=True, mask=keep.getvalue())))
+    assert set(kept.getdata()) == {0}                            # the hand's mask wins
+    small = Image.open(BytesIO(render.subject_mask_png(out.getvalue())))
+    assert small.size == (1000, 600) and small.mode == "L"      # under 1024: as is
+
+
+def test_the_mask_route_gives_the_models_guess(client, monkeypatch):
+    import cutout
+    monkeypatch.setattr(cutout, "subject_mask", lambda im: Image.new("L", im.size, 255))
+    db.set_state("orphan_book", HOME_KEY)
+    r = client.post("/api/v1/panel/message/mask", files={"photo": ("a.jpg", _jpeg(2048, 1024), "image/jpeg")},
+                    headers=auth("tok-alex"))
+    assert r.status_code == 200 and Image.open(BytesIO(r.content)).size == (1024, 512)
+    assert client.post("/api/v1/panel/message/mask", files={"photo": ("a.heic", b"nope", "image/heic")},
+                       headers=auth("tok-alex")).status_code == 415
+
 
 def test_a_message_shows_for_its_seconds_then_the_old_screen(client, monkeypatch):
     import app as web

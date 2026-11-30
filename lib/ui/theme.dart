@@ -28,6 +28,10 @@ abstract final class AppTokens {
   static const skeletonLight = Color(0xFFEEE5DA);
   static const skeletonDark = Color(0xFF2E2620);
 
+  /// A photo's background mask (the panel message): white keeps, black removes.
+  static const maskKeep = Color(0xFFFFFFFF);
+  static const maskDrop = Color(0xFF000000);
+
   static const all = <Color>[
     seed, lightPrimary, lightBg, lightCard, lightInk, lightMuted, darkBg, darkCard, darkInk,
     darkMuted, danger, dangerDark, skeletonLight, skeletonDark,

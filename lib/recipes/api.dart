@@ -308,12 +308,16 @@ abstract final class Api {
   /// Text or a photo on the panel for [seconds] from its next wake, then back to what it showed.
   /// Text: [font] a key from [PanelInfo.fonts], [size] px (0: as large as fits).
   static Future<void> panelMessage(int seconds, PanelText msg) =>
-      serverUpload('POST', '/panel/message', files: {'photo': ?msg.photo}, fields: {'seconds': '$seconds', ...msg.fields});
+      serverUpload('POST', '/panel/message', files: msg.files, fields: {'seconds': '$seconds', ...msg.fields});
 
   /// What the panel would show for [msg]: an 800x480 black-and-white PNG.
   static Future<Uint8List> previewPanelMessage(PanelText msg) async =>
-      await serverUpload('POST', '/panel/message/preview', files: {'photo': ?msg.photo}, fields: msg.fields)
+      await serverUpload('POST', '/panel/message/preview', files: msg.files, fields: msg.fields)
           as Uint8List;
+
+  /// The server's guess at what to keep in [photo]: a grey PNG, white = keep, to fix by hand.
+  static Future<Uint8List> panelPhotoMask((List<int>, String) photo) async =>
+      await serverUpload('POST', '/panel/message/mask', files: {'photo': photo}) as Uint8List;
 
   /// Takes back a message the panel hasn't shown yet.
   static Future<void> cancelPanelMessage() => server('DELETE', '/panel/message');
@@ -341,7 +345,7 @@ abstract final class Api {
 
 /// A message for the panel: [text] in [font] at [size] px (0: as large as fits), or a [photo] ([crop], [nobg]).
 class PanelText {
-  const PanelText({this.text = '', this.photo, this.font = '', this.size = 0, this.bold = true, this.crop, this.nobg = false});
+  const PanelText({this.text = '', this.photo, this.font = '', this.size = 0, this.bold = true, this.crop, this.nobg = false, this.mask});
   final String text;
   final (List<int>, String)? photo;
   final String font;
@@ -351,6 +355,10 @@ class PanelText {
   final String? crop;
   /// Photo background made white (cut out on the server).
   final bool nobg;
+  /// What to keep (PNG, white), fixed by hand; replaces the server's guess.
+  final List<int>? mask;
+
+  Map<String, (List<int>, String)> get files => {'photo': ?photo, if (mask != null) 'mask': (mask!, 'mask.png')};
 
   bool get isEmpty => photo == null && text.trim().isEmpty;
   Map<String, String> get fields =>

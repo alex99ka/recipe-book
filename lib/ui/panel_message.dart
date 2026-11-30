@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../core/errors.dart';
 import '../core/i18n.dart';
 import '../recipes/api.dart';
+import 'mask_editor.dart';
 import 'photo_frame.dart';
 import 'pick.dart';
 
@@ -31,12 +32,13 @@ class _PanelMessageScreenState extends State<PanelMessageScreen> {
   bool _bold = true;
   String? _crop;
   bool _nobg = false;
+  Uint8List? _mask;   // fixed by hand; null: the server's guess
   bool _minutes = false;
   (List<int>, String)? _photo;
   Uint8List? _preview;
   bool _busy = false;
 
-  PanelText get _msg => PanelText(text: _text.text, photo: _photo, font: _font, size: _size, bold: _bold, crop: _crop, nobg: _nobg);
+  PanelText get _msg => PanelText(text: _text.text, photo: _photo, font: _font, size: _size, bold: _bold, crop: _crop, nobg: _nobg, mask: _nobg ? _mask : null);
   int get _seconds => (int.tryParse(_amount.text) ?? 0) * (_minutes ? 60 : 1);
   bool get _durationOk => _seconds >= 5 && _seconds <= 86400;
 
@@ -70,6 +72,16 @@ class _PanelMessageScreenState extends State<PanelMessageScreen> {
         final png = await Api.previewPanelMessage(_msg);
         if (mounted) setState(() => _preview = png);
       }, t('התצוגה המקדימה נכשלה'));
+
+  /// The server's guess (or the last fix) to paint on; the result replaces it.
+  Future<void> _editMask() => _run(() async {
+        final photo = _photo!;
+        final mask = _mask ?? await Api.panelPhotoMask(photo);
+        if (!mounted) return;
+        final fixed = await Navigator.push<Uint8List>(context,
+            MaterialPageRoute(builder: (_) => MaskEditorScreen(photo: Uint8List.fromList(photo.$1), mask: mask)));
+        if (fixed != null && mounted) _changed(() => _mask = fixed);
+      }, t('לא הצלחתי להכין את הרקע'));
 
   Future<void> _send() => _run(() async {
         await Api.panelMessage(_seconds, _msg);
@@ -146,6 +158,7 @@ class _PanelMessageScreenState extends State<PanelMessageScreen> {
                 return _changed(() {
                   _photo = null;
                   _crop = null;
+                  _mask = null;
                 });
               }
               final p = await pickPhoto(context);
@@ -153,6 +166,7 @@ class _PanelMessageScreenState extends State<PanelMessageScreen> {
                 _changed(() {
                   _photo = p;
                   _crop = null;
+                  _mask = null;
                 });
               }
             },
@@ -169,6 +183,15 @@ class _PanelMessageScreenState extends State<PanelMessageScreen> {
               value: _nobg,
               onChanged: (v) => _changed(() => _nobg = v),
             ),
+            if (_nobg)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.brush_outlined),
+                title: Text(t('לתקן מה נמחק')),
+                subtitle: Text(t(_mask == null ? 'לצבוע באצבע מה להשאיר ומה למחוק' : 'תוקן ביד')),
+                enabled: !_busy,
+                onTap: _editMask,
+              ),
           ],
           Row(children: [
             Expanded(

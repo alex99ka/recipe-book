@@ -35,3 +35,13 @@ def test_releases_are_cached_and_survive_githubs_limit(client, monkeypatch):
     assert client.get("/api/v1/releases/todo-shopping").status_code == 502   # nothing cached yet
     assert client.get("/api/v1/releases/todo-shopping").status_code == 502 and len(calls) == 3  # not retried
     assert client.get("/api/v1/releases/other").status_code == 404
+
+
+def test_the_last_list_survives_a_restart(client, monkeypatch):
+    answer = [_Res(200, [{"tag_name": "5.26.0"}])]
+    monkeypatch.setattr(api.requests, "get", lambda url, **kw: answer[0])
+    monkeypatch.setattr(api, "_releases", {})
+    assert client.get("/api/v1/releases/recipe-book").status_code == 200
+    monkeypatch.setattr(api, "_releases", {})                   # restarted
+    answer[0] = _Res(403)                                       # and GitHub refuses
+    assert client.get("/api/v1/releases/recipe-book").json() == [{"tag_name": "5.26.0"}]

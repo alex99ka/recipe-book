@@ -15,7 +15,7 @@ from jinja2 import Environment, FileSystemLoader
 
 import fonts
 import scaling
-from PIL import Image, ImageChops, ImageOps
+from PIL import Image, ImageChops, ImageFilter, ImageOps
 from pillow_heif import register_heif_opener
 
 register_heif_opener()    # phones save HEIC
@@ -192,15 +192,16 @@ def render_message_png(text: str, font: str = "", size: int = 0, bold: bool = Tr
 
 
 def render_photo_png(data: bytes, fill: bool = False, crop: tuple | None = None,
-                     nobg: bool = False) -> bytes:
+                     nobg: bool = False, mask: bytes | None = None) -> bytes:
     """A photo from the app, for a black-and-white 800x480 panel: turned the way
-    the camera held it (and with `nobg` its background made white). `crop`
+    the camera held it (with `nobg` or a hand-fixed `mask` its background
+    made white). `crop`
     (x, y, w, h as fractions, chosen in the app; past an edge is white) is
     what shows; without it a plain background around the subject is trimmed,
     then it is cropped to fill the screen (`fill`) or fitted whole with white
     bars. Contrast stretched, near-white made paper-white (no stray dots),
     dithered like every other screen. JPEG, PNG, WebP, GIF, BMP, HEIC/HEIF."""
-    img = _upright_grey(data, nobg)
+    img = _upright_grey(data, nobg, mask)
     size = (PANEL_WIDTH, PANEL_HEIGHT)
     if crop:
         x, y, w, h = crop
@@ -229,19 +230,46 @@ def render_photo_png(data: bytes, fill: bool = False, crop: tuple | None = None,
     return _to_device_png(out.getvalue())
 
 
-@functools.lru_cache(maxsize=4)    # preview then send: the cut-out runs once
-def _upright_grey(data: bytes, nobg: bool) -> Image.Image:
-    """The photo upright and grey, transparent areas (and with `nobg` the
-    background) white. Callers must not change the image it returns."""
+def _upright_grey(data: bytes, nobg: bool, mask: bytes | None = None) -> Image.Image:
+    """The photo upright and grey, transparent areas white; its background
+    white too with a `mask` (any image, white = keep, fixed by hand in the
+    app) or with `nobg` (the model's own mask)."""
+    img = _upright(data)
+    if mask:
+        m = Image.open(BytesIO(mask)).convert("L").resize(img.size, Image.LANCZOS)
+    elif nobg:
+        m = subject_mask(data)
+    else:
+        return img.convert("L")
+    m = m.filter(ImageFilter.GaussianBlur(max(img.size) / 800))    # a soft edge, not a jagged one
+    return Image.composite(img, Image.new("RGB", img.size, "white"), m).convert("L")
+
+
+@functools.lru_cache(maxsize=4)
+def _upright(data: bytes) -> Image.Image:
+    """The photo turned the way the camera held it, RGB, transparent areas white.
+    Callers must not change the image it returns."""
     img = ImageOps.exif_transpose(Image.open(BytesIO(data)))
     if img.mode in ("RGBA", "LA", "P", "PA"):    # transparent areas go white, not black
         img = img.convert("RGBA")
         img = Image.alpha_composite(Image.new("RGBA", img.size, "white"), img)
-    img = img.convert("RGB")
-    if nobg:
-        import cutout
-        img = Image.composite(img, Image.new("RGB", img.size, "white"), cutout.subject_mask(img))
-    return img.convert("L")
+    return img.convert("RGB")
+
+
+@functools.lru_cache(maxsize=4)    # mask, preview, then send: the model runs once
+def subject_mask(data: bytes) -> Image.Image:
+    """The model's guess at the subject of the photo: L, its size, 255 = keep."""
+    import cutout
+    return cutout.subject_mask(_upright(data))
+
+
+def subject_mask_png(data: bytes) -> bytes:
+    """subject_mask for the app to fix by hand: at most 1024 px on a side."""
+    m = subject_mask(data).copy()
+    m.thumbnail((1024, 1024), Image.LANCZOS)
+    out = BytesIO()
+    m.save(out, format="PNG")
+    return out.getvalue()
 
 
 def _trim_plain_border(img: Image.Image) -> Image.Image:

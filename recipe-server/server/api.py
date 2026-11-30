@@ -622,7 +622,12 @@ def releases(app_name: str):
                              headers=headers, timeout=15)
             r.raise_for_status()
             _releases[app_name] = (time.time(), r.json())
+            # Kept across restarts: a restart with GitHub refusing would otherwise have nothing.
+            db.set_state(f"releases:{app_name}", json.dumps(r.json()))
         except (requests.RequestException, ValueError):
+            if cached is None:
+                saved = db.get_state(f"releases:{app_name}")
+                cached = json.loads(saved) if saved else None
             if cached is None:
                 # Not again for a minute: calls while GitHub refuses still count against the limit.
                 _releases[app_name] = (time.time() - RELEASES_TTL + 60, None)
@@ -1944,11 +1949,13 @@ def queue_idle(ctx: Ctx = Depends(current)):
 
 async def _message_png(ctx: Ctx, text: str, photo: Optional[UploadFile], font: str,
                        size: int, bold: bool, fill: bool = False, crop: str = "",
-                       nobg: bool = False) -> tuple[str, bytes]:
+                       nobg: bool = False, mask: Optional[UploadFile] = None) -> tuple[str, bytes]:
     """(panel, the picture) for a message: the text in its font and size, or the photo
-    (`crop` "x,y,w,h" as fractions of it, chosen in the app; `nobg` cuts the subject out)."""
+    (`crop` "x,y,w,h" as fractions of it, chosen in the app; `nobg` cuts the subject out,
+    `mask` an image of what to keep, white, fixed by hand in the app)."""
     import fonts
     data = await _read_upload(photo)
+    mask_data = await _read_upload(mask)
     text = text.strip()[:500]
     if not data and not text:
         raise ApiError(422, "empty", "כתבו טקסט או בחרו תמונה.")
@@ -1969,7 +1976,7 @@ async def _message_png(ctx: Ctx, text: str, photo: Optional[UploadFile], font: s
         from PIL import Image, UnidentifiedImageError
         import render
         try:
-            return (render.render_photo_png(data, fill, box, nobg) if data
+            return (render.render_photo_png(data, fill, box, nobg, mask_data) if data
                     else render.render_message_png(text, font=font, size=size, bold=bold))
         except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
             raise ApiError(415, "bad_type", "את התמונה הזו אי אפשר לקרוא. שלחו JPG, PNG, WebP או HEIC.")
@@ -1980,17 +1987,18 @@ async def _message_png(ctx: Ctx, text: str, photo: Optional[UploadFile], font: s
 async def panel_message(seconds: int = Form(...), text: str = Form(""),
                         photo: Optional[UploadFile] = File(None), font: str = Form(""),
                         size: int = Form(0), bold: bool = Form(True), fill: bool = Form(False),
-                        crop: str = Form(""), nobg: bool = Form(False), ctx: Ctx = Depends(current)):
+                        crop: str = Form(""), nobg: bool = Form(False),
+                        mask: Optional[UploadFile] = File(None), ctx: Ctx = Depends(current)):
     """Text or a photo on the panel for `seconds`, then back to what it showed.
     It appears on the panel's next wake (a button, or its 30-minute timer).
     Text: `font` a fonts.FONTS key, `size` px (0: as large as fits), `bold`.
     Photo: `crop` "x,y,w,h" (fractions; may reach past the edges: white), else
     `fill` crops it to the whole screen or it fits whole with white bars;
-    `nobg` replaces its background with white."""
+    `nobg` replaces its background with white, or `mask` (white = keep) does."""
     lo, hi = _web().MESSAGE_SECONDS
     if not lo <= seconds <= hi:
         raise ApiError(422, "bad_seconds", "משך ההצגה: בין 5 שניות ל-24 שעות.")
-    p, png = await _message_png(ctx, text, photo, font, size, bold, fill, crop, nobg)
+    p, png = await _message_png(ctx, text, photo, font, size, bold, fill, crop, nobg, mask)
     with db.on_panel(p):
         _web().queue_message(png, seconds)
     return Response(status_code=204)
@@ -2000,10 +2008,29 @@ async def panel_message(seconds: int = Form(...), text: str = Form(""),
 async def panel_message_preview(text: str = Form(""), photo: Optional[UploadFile] = File(None),
                                 font: str = Form(""), size: int = Form(0), bold: bool = Form(True),
                                 fill: bool = Form(False), crop: str = Form(""), nobg: bool = Form(False),
-                                ctx: Ctx = Depends(current)):
+                                mask: Optional[UploadFile] = File(None), ctx: Ctx = Depends(current)):
     """Exactly what the panel would show for these fields (800x480, black and white)."""
-    _, png = await _message_png(ctx, text, photo, font, size, bold, fill, crop, nobg)
+    _, png = await _message_png(ctx, text, photo, font, size, bold, fill, crop, nobg, mask)
     return Response(content=png, media_type="image/png")
+
+
+@router.post("/panel/message/mask")
+async def panel_message_mask(photo: UploadFile = File(...), ctx: Ctx = Depends(current)):
+    """The model's guess at what to keep in `photo` (grey PNG, white = keep, at most
+    1024 px a side), for the app to fix by hand and send back as `mask`."""
+    _panel_book(ctx)
+    data = await _read_upload(photo)
+    if not data:
+        raise ApiError(422, "empty", "בחרו תמונה.")
+
+    def work():
+        from PIL import Image, UnidentifiedImageError
+        import render
+        try:
+            return render.subject_mask_png(data)
+        except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+            raise ApiError(415, "bad_type", "את התמונה הזו אי אפשר לקרוא. שלחו JPG, PNG, WebP או HEIC.")
+    return Response(content=await run_in_threadpool(work), media_type="image/png")
 
 
 @router.delete("/panel/message", status_code=204)
