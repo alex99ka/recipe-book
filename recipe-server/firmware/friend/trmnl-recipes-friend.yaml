@@ -40,3 +40,11 @@ wifi:
   fast_connect: !remove
   # Your panel skips DHCP with a hard-coded IP on YOUR network; theirs differs.
   manual_ip: !remove
+
+# This panel's screen draws some rows grey instead of black with the fast
+# driver our own panel uses (7.50inv2p), even on a full redraw; the plain
+# full-refresh one is even (tested over USB 2026-12-01). ~5 s per redraw.
+display:
+  - id: !extend eink_display
+    model: 7.50inv2
+    full_update_every: !remove
