@@ -38,6 +38,7 @@ import api  # noqa: E402
 import app as web  # noqa: E402
 import db  # noqa: E402
 import mealie_client  # noqa: E402
+import netguard  # noqa: E402
 
 
 # ---------- fake Mealie ----------
@@ -229,6 +230,10 @@ def client(mealie_fake):
     mp.setattr(ai, "translate_texts", fake_translate_texts)
     mp.setattr(ai, "parse_recipe", fake_parse)
     mp.setattr(ai, "grocery_list", fake_grocery)
+    # No DNS in tests: the made-up hosts count as public, everything else is really checked.
+    real_public = netguard.public_url
+    mp.setattr(netguard, "public_url", lambda url: url.split("/")[2].endswith(
+        (".example", "youtu.be", "youtube.com")) or real_public(url))
     mp.setattr(web, "_prerender_all", lambda: None)   # no Chromium in tests
     mp.setattr(web, "_ensure_photo", lambda slug: None)
     mp.setattr(web, "_autotag", lambda slug, owner="": None)

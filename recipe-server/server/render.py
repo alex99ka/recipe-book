@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from jinja2 import Environment, FileSystemLoader
 
 import fonts
+import netguard
 import scaling
 from PIL import Image, ImageChops, ImageFilter, ImageOps
 from pillow_heif import register_heif_opener
@@ -247,13 +248,17 @@ def _upright_grey(data: bytes, nobg: bool, mask: bytes | None = None) -> Image.I
 
 @functools.lru_cache(maxsize=4)
 def _upright(data: bytes) -> Image.Image:
-    """The photo turned the way the camera held it, RGB, transparent areas white.
-    Callers must not change the image it returns."""
+    """The photo turned the way the camera held it, RGB, transparent areas white,
+    at most 2048 px a side (the panel is 800 wide, the mask editor 1024; kept in a
+    cache, so a 24 MP photo would hold ~70 MB on a 4 GB Pi). Callers must not
+    change the image it returns."""
     img = ImageOps.exif_transpose(Image.open(BytesIO(data)))
     if img.mode in ("RGBA", "LA", "P", "PA"):    # transparent areas go white, not black
         img = img.convert("RGBA")
         img = Image.alpha_composite(Image.new("RGBA", img.size, "white"), img)
-    return img.convert("RGB")
+    img = img.convert("RGB")
+    img.thumbnail((2048, 2048), Image.LANCZOS)
+    return img
 
 
 @functools.lru_cache(maxsize=4)    # mask, preview, then send: the model runs once
@@ -295,6 +300,9 @@ def fetch_page_text(url: str) -> str:
         browser = p.chromium.launch()
         try:
             page = browser.new_page(viewport={"width": 1280, "height": 2000})
+            # Every request, redirects and subresources too: never this server or the home network.
+            page.route("**/*", lambda route: route.continue_() if netguard.public_url(route.request.url)
+                       else route.abort())
             page.goto(url, wait_until="domcontentloaded", timeout=45000)
             page.wait_for_timeout(1500)  # let late-loading recipe content settle
             return page.evaluate("() => document.body.innerText")

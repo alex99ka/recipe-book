@@ -42,6 +42,7 @@ import books
 import cookbooks
 import db
 import mealie_client
+import netguard
 import pricing
 import push
 
@@ -978,6 +979,8 @@ def create_recipe(body: NewRecipe, ctx: Ctx = Depends(current)):
     url, text = body.url.strip(), body.text.strip()
     if url and not url.startswith(("http://", "https://")):
         raise ApiError(422, "bad_url", "הקישור צריך להתחיל ב-http.")
+    if url and not netguard.public_url(url):
+        raise ApiError(422, "bad_url", "אפשר לייבא רק מקישור לאתר ציבורי.")
     if not url and not text:
         raise ApiError(422, "empty", "הדביקו קישור או טקסט של מתכון.")
     # Checked before anything is created or counted against the monthly cap.

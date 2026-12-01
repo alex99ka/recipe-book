@@ -208,6 +208,9 @@ def test_create_rejects_non_recipe_and_bad_input(client):
     assert client.post("/api/v1/recipes", json={}, headers=h).status_code == 422
     assert client.post("/api/v1/recipes", json={"url": "file:///etc/passwd"},
                        headers=h).json()["error"] == "bad_url"
+    # The server's own LAN pages and the home network, through the import.
+    for url in ("http://localhost:8000/recipe/x", "http://192.168.1.1/"):
+        assert client.post("/api/v1/recipes", json={"url": url}, headers=h).json()["error"] == "bad_url"
 
 
 def test_monthly_cap_per_book_and_admin_exempt(client):
