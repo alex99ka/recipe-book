@@ -41,10 +41,15 @@ wifi:
   # Your panel skips DHCP with a hard-coded IP on YOUR network; theirs differs.
   manual_ip: !remove
 
-# This panel's screen draws some rows grey instead of black with the fast
-# driver our own panel uses (7.50inv2p), even on a full redraw; the plain
-# full-refresh one is even (tested over USB 2026-12-01). ~5 s per redraw.
-display:
-  - id: !extend eink_display
-    model: 7.50inv2
-    full_update_every: !remove
+
+# This panel's screen draws some rows grey with the stock fast driver
+# (7.50inv2p), even on full redraws, and the slow 7.50inv2 is ~5 s. The fast
+# driver makes the screen use its quickest waveform by telling it it's 90 C;
+# ../components/waveshare_epaper is ESPHome 2026.8.2's driver with that set to
+# 45 C (FAST_TEMP_C): black and even, still fast (tested over USB 2026-12-01).
+# Re-copy and re-patch it when ESPHome is upgraded.
+external_components:
+  - source:
+      type: local
+      path: ../components
+    components: [waveshare_epaper]
