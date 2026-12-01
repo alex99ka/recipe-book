@@ -1,0 +1,91 @@
+# Side-by-side test of page-turn (partial) updates at different fake
+# temperatures (components/waveshare_epaper, FAST_TEMP_C; a page turn tells
+# the screen FAST_TEMP_C + 20). Flash over USB:
+#   esphome run parttest.yaml --device COM8
+# The screen is cleared to white once (full redraw), then each temperature adds
+# its own black square, with 1 and 2 px lines, in a fresh area. A partial
+# update leaves unchanged pixels alone, so every square stays as its own
+# temperature drew it: compare them side by side. Times go to the log. Reflash
+# the panel's own firmware afterwards.
+esphome:
+  name: trmnl-parttest
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          extern bool fast_temp_force_full;
+          extern int fast_temp_c;
+          fast_temp_c = 45;
+          fast_temp_force_full = true;     // one full redraw: all white
+          id(eink_display).update();
+          fast_temp_force_full = false;    // then page-turn updates only
+      - delay: 3s
+      - repeat:
+          count: 6
+          then:
+            - lambda: |-
+                extern int fast_temp_c;
+                static const int bases[] = {45, 60, 75, 80, 85, 90};
+                fast_temp_c = bases[id(shown)];
+                id(shown) += 1;
+                uint32_t t = millis();
+                id(eink_display).update();
+                id(took)[id(shown) - 1] = millis() - t;
+                ESP_LOGI("parttest", "%d C page turn took %u ms", fast_temp_c + 20, id(took)[id(shown) - 1]);
+            - delay: 5s
+
+esp32:
+  board: seeed_xiao_esp32s3
+  variant: esp32s3
+  framework:
+    type: arduino
+
+logger:
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [waveshare_epaper]
+
+globals:
+  - id: shown
+    type: int
+    initial_value: '0'
+  - id: took
+    type: uint32_t[6]
+
+font:
+  - file: "gfonts://Roboto@700"
+    id: label
+    size: 30
+
+spi:
+  clk_pin: GPIO7
+  mosi_pin: GPIO9
+
+display:
+  - platform: waveshare_epaper
+    id: eink_display
+    model: 7.50inv2p
+    full_update_every: 100
+    cs_pin: GPIO44
+    dc_pin: GPIO10
+    busy_pin:
+      number: GPIO4
+      inverted: true
+    reset_pin: GPIO38
+    update_interval: never
+    lambda: |-
+      static const int bases[] = {45, 60, 75, 80, 85, 90};
+      for (int i = 0; i < id(shown); i++) {
+        int x = 30 + (i % 3) * 260, y = 15 + (i / 3) * 235;
+        it.filled_rectangle(x, y, 210, 150);         // the black to judge
+        it.filled_rectangle(x, y + 160, 210, 2);     // a 2 px line
+        it.filled_rectangle(x, y + 168, 210, 1);     // a 1 px line
+        it.printf(x, y + 178, id(label), "%d C", bases[i] + 20);   // labels never change once drawn
+      }

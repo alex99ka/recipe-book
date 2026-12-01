@@ -1,0 +1,118 @@
+# Test card for choosing the fake temperature the fast e-ink driver tells a
+# screen (components/waveshare_epaper, FAST_TEMP_C). Flash over USB, watch:
+#   esphome run temptest.yaml --device COM8
+# It draws the card once per temperature (white first, then a full redraw, held 15 s), logs
+# how long each redraw took, then shows all the times. Reflash the panel's own
+# firmware afterwards. Black block, lines 1-4 px and a 2 px checkerboard show
+# how black and how even; the white margin shows how clean.
+esphome:
+  name: trmnl-temptest
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          extern bool fast_temp_force_full;
+          fast_temp_force_full = true;
+      - delay: 1s
+      - repeat:
+          count: 6
+          then:
+            - lambda: |-
+                extern int fast_temp_c;
+                static const int temps[] = {70, 75, 80, 85, 90, 45, 0, 0, 0, 0};
+                fast_temp_c = temps[id(step)];
+                id(blank) = true;              // start every card from white
+                id(eink_display).update();
+                id(blank) = false;
+                uint32_t t = millis();
+                id(eink_display).update();
+                id(took)[id(step)] = millis() - t;
+                ESP_LOGI("temptest", "%d C: redraw took %u ms", fast_temp_c, id(took)[id(step)]);
+            - delay: 15s
+            - lambda: 'id(step) += 1;'
+      - lambda: |-
+          extern int fast_temp_c;
+          fast_temp_c = 45;
+          id(summary) = true;
+          id(eink_display).update();
+
+esp32:
+  board: seeed_xiao_esp32s3
+  variant: esp32s3
+  framework:
+    type: arduino
+
+logger:
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [waveshare_epaper]
+
+globals:
+  - id: step
+    type: int
+    initial_value: '0'
+  - id: took
+    type: uint32_t[10]
+  - id: summary
+    type: bool
+    initial_value: 'false'
+  - id: blank
+    type: bool
+    initial_value: 'false'
+
+font:
+  - file: "gfonts://Roboto@700"
+    id: big
+    size: 90
+  - file: "gfonts://Roboto@400"
+    id: small
+    size: 26
+
+spi:
+  clk_pin: GPIO7
+  mosi_pin: GPIO9
+
+display:
+  - platform: waveshare_epaper
+    id: eink_display
+    model: 7.50inv2p
+    full_update_every: 8
+    cs_pin: GPIO44
+    dc_pin: GPIO10
+    busy_pin:
+      number: GPIO4
+      inverted: true
+    reset_pin: GPIO38
+    update_interval: never
+    lambda: |-
+      extern int fast_temp_c;
+      static const int temps[] = {70, 75, 80, 85, 90, 45, 0, 0, 0, 0};
+      if (id(blank)) return;
+      if (id(summary)) {
+        it.print(20, 10, id(small), "Redraw time per temperature:");
+        for (int i = 0; i < 6; i++)
+          it.printf(40 + (i / 3) * 380, 60 + (i % 3) * 50, id(small), "%d C: %.1f s", temps[i], id(took)[i] / 1000.0);
+        return;
+      }
+      // Solid black block: the darkest black this temperature gives.
+      it.filled_rectangle(20, 20, 300, 300);
+      // Lines 1-4 px thick, across and down.
+      for (int w = 1; w <= 4; w++) {
+        it.filled_rectangle(350, 20 + (w - 1) * 30, 430, w);
+        it.filled_rectangle(350 + (w - 1) * 30, 150, w, 170);
+      }
+      // 2 px checkerboard.
+      for (int y = 150; y < 320; y += 2)
+        for (int x = 500; x < 780; x += 2)
+          if (((x + y) / 2) % 2 == 0) it.filled_rectangle(x, y, 2, 2);
+      it.printf(20, 340, id(big), "%d C", fast_temp_c);
+      it.printf(400, 380, id(small), "%s", id(step) > 0 ? "previous redraw:" : "");
+      if (id(step) > 0)
+        it.printf(400, 415, id(small), "%.1f s", id(took)[id(step) - 1] / 1000.0);

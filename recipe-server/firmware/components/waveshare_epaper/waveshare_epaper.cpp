@@ -1,8 +1,11 @@
 #include "waveshare_epaper.h"
 // Friend panel (2026-12-01): the temperature the 7.50inv2p driver tells the
 // screen, in degrees C. Stock is 90 (0x5A), +20 for partial updates. Lower =
-// longer pulses = blacker but slower.
-#define FAST_TEMP_C 45
+// longer pulses = blacker but slower. Variables, so firmware/temptest.yaml can
+// step through them (it also sets fast_temp_force_full: every draw a full one).
+int fast_temp_c = 45;
+bool fast_temp_force_full = false;
+#define FAST_TEMP_C fast_temp_c
 #include <bitset>
 #include <cinttypes>
 #include "esphome/core/application.h"
@@ -4276,6 +4279,8 @@ void HOT WaveshareEPaper7P5InV2P::display() {
   this->data(0xA9);
   this->data(0x07);
 
+  if (fast_temp_force_full)
+    this->at_update_ = 0;
   if (this->at_update_ == 0) {
     // Enable fast refresh
     this->command(0xE5);
