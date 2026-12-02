@@ -27,9 +27,9 @@ ol, ul {{ margin: 0; padding-inline-start: 7mm; }} li {{ margin-bottom: 1.6mm; }
 .box {{ border: 2px solid #111; border-radius: 3mm; padding: 2.5mm 4mm; margin: 2mm 0; direction: ltr; text-align: left;
         font-size: 13pt; display: table; margin-inline-start: 0; }}
 .box b {{ font-size: 14pt; }}
-.shot {{ width: 120mm; border: 1px solid #999; display: block; margin: 3mm auto 1mm; }}
+.shot {{ width: 95mm; border: 1px solid #999; display: block; margin: 3mm auto 1mm; }}
 .cap {{ text-align: center; color: #555; font-size: 10.5pt; }}
-table {{ border-collapse: collapse; width: 100%; margin-top: 2mm; }}
+table {{ break-inside: avoid; border-collapse: collapse; width: 100%; margin-top: 2mm; }}
 td {{ border: 1px solid #bbb; padding: 1.5mm 3mm; vertical-align: top; }}
 td:first-child {{ width: 30mm; font-weight: 700; white-space: nowrap; }}
 .tip {{ background: #f2f2f2; border-radius: 2mm; padding: 2.5mm 4mm; margin-top: 3mm; }}
@@ -58,7 +58,25 @@ td:first-child {{ width: 30mm; font-weight: 700; white-space: nowrap; }}
 <img class="shot" src="data:image/png;base64,{img}">
 <div class="cap">מסך ההתקנה</div>
 
-<h2 class="page">שלב 2: חיבור המסך לספר שלכם</h2>
+<h2 class="page">לא רואים את הרשת Recipe-Book-Setup בטלפון?</h2>
+<ol>
+<li><b>המסך לא מציג את מסך ההתקנה?</b> אחרי 20 דקות בלי התקנה המסך נרדם והרשת נכבית. לוחצים על כפתור ומחכים כ-15 שניות.
+  עדיין לא? מחזיקים <b>KEY1 עשר שניות</b> ומשחררים, ומחכים שמסך ההתקנה יופיע.</li>
+<li><b>מרעננים את רשימת הרשתות:</b> מכבים ומדליקים את ה-Wi-Fi בטלפון, ומחכים חצי דקה. עומדים ליד המסך.</li>
+<li><b>סורקים את הקוד שעל המסך</b> במצלמת הטלפון: הטלפון מתחבר לרשת בלי לחפש אותה ברשימה.</li>
+<li><b>הטלפון מתנתק לבד או כותב „אין חיבור לאינטרנט”?</b> זה תקין, לרשת של המסך אין אינטרנט. בוחרים <b>„להישאר מחובר”</b> / „Keep connected”, ומכבים לרגע את הנתונים הסלולריים אם הדף לא נפתח.</li>
+<li><b>המסך לא מגיב בכלל?</b> הסוללה כנראה ריקה: מחברים כבל USB-C לחצי שעה ומנסים שוב.</li>
+</ol>
+
+<h2>לא רואים את ה-Wi-Fi של הבית בדף ההגדרה?</h2>
+<ol>
+<li>המסך מתחבר רק לרשת <b>2.4GHz</b>. רשת שהיא 5GHz בלבד (לפעמים שמה נגמר ב-5G) לא תופיע. בוחרים את הרשת של הבית בלי ה-5G, או מפעילים 2.4GHz בראוטר.</li>
+<li>רשת מוסתרת? מקלידים את השם שלה ידנית בדף.</li>
+<li>המסך רחוק מהראוטר? מקרבים אותו לראוטר להתקנה, ואחר כך מחזירים למטבח.</li>
+<li>טעיתם בסיסמה? המסך לא יציג קוד. מחכים דקה, מתחברים שוב ל-Recipe-Book-Setup ומקלידים מחדש. הרשת לא חוזרת? מחזיקים KEY1 עשר שניות.</li>
+</ol>
+
+<h2>שלב 2: חיבור המסך לספר שלכם</h2>
 <ol>
 <li>סורקים את קוד ה-QR שעל המסך במצלמת הטלפון. האפליקציה נפתחת ומחברת את המסך.</li>
 <li>או, באפליקציה: <b>הגדרות ← המסך ← חיבור מסך עם קוד</b>, ומקלידים את 6 הספרות.</li>

@@ -36,7 +36,7 @@ substitutions:
   # This build's version. Bump it for every build that panels should install
   # by themselves; firmware/publish.py puts the build on the server, and each
   # panel takes it on its next wake (see "update" below).
-  fw_version: "7"
+  fw_version: "8"
 
   # EXPERIMENT — partial refresh.
   #
@@ -431,14 +431,16 @@ script:
       - delay: 5min
       - logger.log: "idle after last press — sleeping"
       - deep_sleep.enter: deep_sleep_1
-  # Forget the Wi-Fi and reboot into setup mode (see on_boot). The saved empty
-  # network never connects, so the setup hotspot comes up and stays.
+  # Forget the Wi-Fi and reboot into setup mode (see on_boot). The saved network
+  # doesn't exist, so the setup hotspot comes up and stays. Not an empty name:
+  # ESPHome takes "" as any open network, joined one nearby (ESP-5084A2) and
+  # that counted as setup done (2026-12-02).
   - id: start_setup
     then:
       - logger.log: "KEY1 held — setup: forgetting the Wi-Fi"
       - lambda: |-
           id(setup_mode) = true;
-          wifi::global_wifi_component->save_wifi_sta("", "");
+          wifi::global_wifi_component->save_wifi_sta("-recipe-book-no-wifi-", "no-such-network");
       - delay: 500ms   # the global writes itself in the next loop
       - lambda: 'global_preferences->sync(); App.safe_reboot();'
   - id: self_update
