@@ -36,7 +36,7 @@ substitutions:
   # This build's version. Bump it for every build that panels should install
   # by themselves; firmware/publish.py puts the build on the server, and each
   # panel takes it on its next wake (see "update" below).
-  fw_version: "8"
+  fw_version: "10"
 
   # EXPERIMENT — partial refresh.
   #
@@ -99,6 +99,9 @@ esphome:
             - deep_sleep.prevent: deep_sleep_1
             # The hotspot now, not after the usual minute of failed connects.
             - lambda: 'wifi::global_wifi_component->set_ap_timeout(1);'
+            # Both setup pages as full redraws: the friend's screen drew page 2
+            # (a partial update) with rows missing, step 4 cut at the top.
+            - lambda: 'id(eink_display).set_full_update_every(1);'
             - component.update: eink_display
             - script.execute: setup_timeout
             - lambda: 'id(press_checked) = true;'

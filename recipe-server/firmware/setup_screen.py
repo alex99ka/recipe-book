@@ -44,14 +44,14 @@ def html(password: str) -> str:
 <style>
 @font-face {{ font-family: H; src: url(data:font/ttf;base64,{font}); }}
 html, body {{ margin: 0; width: 800px; height: 480px; background: #fff; color: #000; overflow: hidden; }}
-body {{ font-family: H; direction: rtl; display: flex; gap: 28px; padding: 28px 32px; box-sizing: border-box; }}
+body {{ font-family: H; font-weight: 700; direction: rtl; display: flex; gap: 28px; padding: 28px 32px; box-sizing: border-box; }}
 .text {{ flex: 1; }}
 h1 {{ font-size: 38px; margin: 0 0 14px; font-weight: 800; }}
 ol {{ margin: 0; padding-inline-start: 30px; font-size: 25px; line-height: 1.3; }}
 li {{ margin-bottom: 12px; }}
 .box {{ border: 3px solid #000; border-radius: 10px; padding: 6px 12px; margin-top: 6px;
         direction: ltr; text-align: left; font-size: 27px; font-weight: 700; }}
-.box span {{ font-weight: 400; font-size: 21px; }}
+.box span {{ font-weight: 600; font-size: 21px; }}
 .qr {{ width: 250px; text-align: center; font-size: 20px; padding-top: 60px; }}
 .qr img {{ width: 250px; height: 250px; image-rendering: pixelated; }}
 </style>
@@ -60,7 +60,7 @@ li {{ margin-bottom: 12px; }}
   <ol>
     <li>מתחברים מהטלפון לרשת של המסך (או סורקים את הקוד):
       <div class="box"><span>Wi-Fi:</span> {SSID}<br><span>Password:</span> {password}</div></li>
-    <li>בדף שנפתח בוחרים את ה־Wi-Fi של הבית ומקלידים את הסיסמה שלו.
+    <li>בדף שנפתח בוחרים את <nobr>ה־Wi-Fi</nobr> של הבית ומקלידים את הסיסמה שלו.
       לא נפתח דף? גולשים ל־192.168.4.1</li>
     <li>המסך יציג קוד. סורקים אותו באפליקציית ספר המתכונים.</li>
   </ol>
@@ -77,7 +77,7 @@ def html_joined(password: str) -> str:
     return head + f"""<div class="text">
   <h1>✓ הטלפון מחובר למסך</h1>
   <ol start="2">
-    <li><b>בטלפון:</b> בדף שנפתח בוחרים את ה־Wi-Fi של הבית, מקלידים את הסיסמה שלו ושומרים.</li>
+    <li><b>בטלפון:</b> בדף שנפתח בוחרים את <nobr>ה־Wi-Fi</nobr> של הבית, מקלידים את הסיסמה שלו ושומרים.</li>
     <li>לא נפתח דף? סורקים את הקוד, או גולשים ל־<b>192.168.4.1</b></li>
     <li>אחרי השמירה המסך יציג קוד. סורקים אותו באפליקציית ספר המתכונים.</li>
   </ol>
@@ -100,7 +100,7 @@ def main():
                             f"--user-data-dir={tmp}", f"--screenshot={shot}", page.as_uri()],
                            check=True, capture_output=True, timeout=60)
             img = Image.open(shot).convert("L").crop((0, 0, 800, 480))
-            img.point(lambda v: 255 if v > 160 else 0).convert("1").save(HERE / name)
+            img.point(lambda v: 255 if v > 200 else 0).convert("1").save(HERE / name)
         print("wrote", HERE / name)
 
 
