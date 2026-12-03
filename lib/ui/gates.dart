@@ -1,8 +1,10 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/app_info.dart';
 import '../core/auth.dart';
+import '../core/diagnostics.dart';
 import '../core/errors.dart';
 import '../core/remote_config.dart';
 import '../core/settings_store.dart';
@@ -15,7 +17,8 @@ import 'skeleton.dart';
 import '../core/i18n.dart';
 
 /// What the user sees, in order: too old → update; signed out → sign in;
-/// not on the allowlist → no access; otherwise the app.
+/// blocked → no access; server unreachable on a device never let in → what
+/// broke; otherwise the app.
 class Gates extends StatefulWidget {
   const Gates({super.key});
 
@@ -57,7 +60,7 @@ class _AccessGate extends StatefulWidget {
 }
 
 class _AccessGateState extends State<_AccessGate> {
-  late Future<bool> _allowed = _check();
+  late Future<Widget> _allowed = _check();
 
   @override
   void initState() {
@@ -89,27 +92,42 @@ class _AccessGateState extends State<_AccessGate> {
     }
   }
 
-  Future<bool> _check() async {
+  void _retry() => setState(() => _allowed = _check());
+
+  Future<Widget> _check() async {
     // First: an invite is what lets a newcomer in.
     _say(await acceptPendingInvite());
+    Object error;
     try {
-      final ok = await _ask();
-      if (ok) _say(await linkPendingPanel()); // the QR that opened the app
-      return ok;
+      return await _shown(await _ask());
     } on ServerException catch (e) {
+      error = e;
       // Signed in once is signed in for good: a refused token gets a fresh one,
       // never the sign-in screen. Only the user's own "יציאה" signs out.
       if (e.status == 401) {
         try {
           await FirebaseAuth.instance.currentUser?.getIdToken(true);
-          return await _ask();
-        } catch (_) {}
+          return await _shown(await _ask());
+        } catch (e2) {
+          error = e2;
+        }
       }
-      return await lastKnownAccess() ?? false;
-    } catch (_) {
-      // Offline: whoever was let in before stays in.
-      return await lastKnownAccess() ?? false;
+    } catch (e) {
+      error = e;
     }
+    // Offline: whoever was let in before stays in.
+    if (await lastKnownAccess() == true) return const HomeScreen();
+    // Never let in here and no answer: not "no access" but which link broke.
+    final links = await diagnoseAccess();
+    final code = accessCode(links) ?? classify(error);
+    recordError(code.code, accessReport(links, error));
+    return _UnreachableScreen(code: code, links: links, report: accessReport(links, error), onRetry: _retry);
+  }
+
+  Future<Widget> _shown(bool ok) async {
+    if (!ok) return const _NoAccessScreen();
+    _say(await linkPendingPanel()); // the QR that opened the app
+    return const HomeScreen();
   }
 
   Future<bool> _ask() async {
@@ -121,12 +139,9 @@ class _AccessGateState extends State<_AccessGate> {
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<bool>(
+  Widget build(BuildContext context) => FutureBuilder<Widget>(
         future: _allowed,
-        builder: (context, snap) {
-          if (!snap.hasData) return const Scaffold(body: SkeletonList());
-          return snap.data! ? const HomeScreen() : const _NoAccessScreen();
-        },
+        builder: (context, snap) => snap.data ?? const Scaffold(body: SkeletonList()),
       );
 }
 
@@ -141,10 +156,10 @@ class _NoAccessScreen extends StatelessWidget {
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               const Icon(Icons.lock_outline, size: 48),
               const SizedBox(height: 16),
-              Text(t('לחשבון {0} אין גישה לאפליקציה הזו (קוד A1).', [FirebaseAuth.instance.currentUser?.email ?? '']),
+              Text(t('החשבון {0} חסום באפליקציה הזו (קוד A1).', [FirebaseAuth.instance.currentUser?.email ?? '']),
                   textAlign: TextAlign.center),
               const SizedBox(height: 8),
-              Text(t('אם זו טעות, מבקשים מהמנהל להוסיף את החשבון.'),
+              Text(t('אם זו טעות, מבקשים מהמנהל לפתוח אותו.'),
                   textAlign: TextAlign.center),
               const SizedBox(height: 24),
               OutlinedButton(
@@ -152,6 +167,59 @@ class _NoAccessScreen extends StatelessWidget {
                 child: Text(t('כניסה עם חשבון אחר')),
               ),
             ]),
+          ),
+        ),
+      );
+}
+
+/// The server didn't answer and this device was never let in: each link from
+/// here to the server, ✓ or ✗, and the copy that tells Alex exactly which.
+class _UnreachableScreen extends StatelessWidget {
+  const _UnreachableScreen(
+      {required this.code, required this.links, required this.report, required this.onRetry});
+  final AppError code;
+  final List<(Check, Object?)> links;
+  final String report;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.cloud_off, size: 48),
+                const SizedBox(height: 16),
+                Text(t('{0} (קוד {1})', [t(code.why), code.code]),
+                    style: Theme.of(context).textTheme.titleMedium, textAlign: TextAlign.center),
+                const SizedBox(height: 8),
+                Text(t(code.todo), textAlign: TextAlign.center),
+                const SizedBox(height: 16),
+                for (final (c, error) in links)
+                  ListTile(
+                    dense: true,
+                    leading: Icon(error == null ? Icons.check_circle : Icons.cancel,
+                        color: error == null ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.error),
+                    title: Text(c.label),
+                    subtitle: error == null ? null : Text(c.value, maxLines: 3, overflow: TextOverflow.ellipsis),
+                  ),
+                const SizedBox(height: 16),
+                Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
+                  FilledButton(onPressed: onRetry, child: Text(t('נסו שוב'))),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.copy),
+                    label: Text(t('העתקת הפרטים למנהל')),
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: report));
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t('הועתק. שולחים למנהל בוואטסאפ'))));
+                    },
+                  ),
+                  TextButton(onPressed: Auth.switchAccount, child: Text(t('כניסה עם חשבון אחר'))),
+                ]),
+              ]),
+            ),
           ),
         ),
       );

@@ -33,9 +33,12 @@ abstract final class Errors {
       'N1', 'אין חיבור לאינטרנט', 'בודקים את החיבור ומנסים שוב');
   static const tooSlow = AppError(
       'N2', 'השרת לא ענה בזמן', 'מנסים שוב בעוד רגע. אם זה חוזר, החיבור איטי');
+  // The internet works but the Pi's address doesn't answer from this device.
+  static const serverUnreachable = AppError('N3', 'המכשיר הזה לא מגיע לשרת בבית',
+      'חוסם פרסומות, אנטי־וירוס או הרשת חוסמים את הכתובת, או שהשרת כבוי. מנסים בחלון גלישה בסתר או ברשת אחרת');
 
-  static const notAllowed = AppError('A1', 'החשבון הזה לא מורשה באפליקציה',
-      'נכנסים עם חשבון מורשה, או מבקשים מהמנהל להוסיף אותו');
+  static const notAllowed = AppError('A1', 'החשבון הזה חסום באפליקציה',
+      'אם זו טעות, מבקשים מהמנהל לפתוח אותו');
   static const signedOut = AppError('A2', 'הכניסה פגה',
       'נכנסים שוב. הנתונים במקומם');
   static const accountDisabled =
@@ -83,7 +86,7 @@ abstract final class Errors {
 
   /// Every code, for the test that keeps them unique.
   static const all = <AppError>[
-    noConnection, tooSlow, notAllowed, signedOut, accountDisabled,
+    noConnection, tooSlow, serverUnreachable, notAllowed, signedOut, accountDisabled,
     tooManyTries, googleCancelled, googleNotSetUp, googleFailed, noPermission,
     dataUnavailable, quotaExceeded, updateCheckFailed, updateCorrupt,
     updateNotAllowed, updateTooOld, serverDown, serverBug, notFound,
@@ -117,7 +120,8 @@ AppError classify(Object e) => switch (e) {
       FirebaseException(code: 'permission-denied') => Errors.noPermission,
       FirebaseException(code: 'unavailable') => Errors.dataUnavailable,
       FirebaseException(code: 'resource-exhausted') => Errors.quotaExceeded,
-      ServerException(status: 401 || 403) => Errors.notAllowed,
+      ServerException(status: 401) => Errors.signedOut,
+      ServerException(status: 403) => Errors.notAllowed,
       ServerException(status: 404) => Errors.notFound,
       ServerException(status: 429) => Errors.tooManyRequests,
       // The recipe server says in Hebrew what was wrong with the request.

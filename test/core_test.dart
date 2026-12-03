@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:recipe_book/core/app_info.dart';
+import 'package:recipe_book/core/diagnostics.dart';
 import 'package:recipe_book/core/errors.dart';
 import 'package:recipe_book/core/tour.dart';
 import 'package:recipe_book/core/update.dart';
@@ -27,12 +28,25 @@ void main() {
     test('server statuses map to codes', () {
       expect(classify(const ServerException(503, '')).code, 'S1');
       expect(classify(const ServerException(403, '')).code, 'A1');
+      expect(classify(const ServerException(401, '')).code, 'A2');
       expect(classify(const ServerException(404, '')).code, 'S3');
       // The recipe server's Hebrew reason is shown as is.
       final bad = classify(const ServerException(422, 'דירוג לא תקין.'));
       expect((bad.code, bad.why), ('S5', 'דירוג לא תקין'));
       expect(classify(const ServerException(422, '')).code, 'S2');
       expect(classify(Exception('boom')).code, 'X1');
+    });
+
+    test('the first broken link names the code', () {
+      List<(Check, Object?)> links(List<Object?> errors) =>
+          [for (final e in errors) (Check('', '', ok: e == null), e)];
+      String? code(List<Object?> errors) => accessCode(links(errors))?.code;
+      expect(code([null, null, null, null]), isNull);
+      expect(code([Exception('x'), Exception('x'), Exception('x'), null]), 'N1');
+      expect(code([null, null, Exception('Failed to fetch'), Exception('x')]), 'N3');
+      expect(code([null, Errors.signedOut, null, null]), 'A2');
+      expect(code([null, null, null, const ServerException(403, '')]), 'A1');
+      expect(code([null, null, null, const ServerException(500, '')]), 'S2');
     });
   });
 
