@@ -32,7 +32,8 @@ _SAFE = re.compile(r"[^a-z0-9._-]+")
 
 # Part of every key: bump when the renderer itself draws differently, so the
 # old pages are rendered again. 2: the fonts actually load (render._font_src).
-VERSION = "2"
+# 3: scaled spoons and cups convert (8 tbsp is 1/2 cup).
+VERSION = "3"
 
 
 def _entry(slug: str, low_battery: bool, font: str, scale, qty_scale) -> Path:

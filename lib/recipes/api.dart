@@ -191,7 +191,7 @@ abstract final class Api {
   /// Want to make it this week, or (false) made it.
   static Future<void> plan(String id, bool on) => server(on ? 'PUT' : 'DELETE', '/recipes/${_q(id)}/plan');
 
-  static Future<void> showOnScreen(String id, int scale) =>
+  static Future<void> showOnScreen(String id, double scale) =>
       server('POST', '/recipes/${_q(id)}/show', {'scale': scale});
 
   /// A copy into the friend's book; the note opens a conversation in it.

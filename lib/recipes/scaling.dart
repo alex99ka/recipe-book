@@ -221,6 +221,71 @@ final _per = RegExp(r'(?:לכל|per|each|на каждый|на)\s+$', caseSensi
 // "כוס וחצי", "2 כוסות וחצי": the half belongs to the amount before it.
 final _andHalf = RegExp(r'^\s+וחצי(?![א-ת])');
 
+// ---- spoons and cups ----
+// Scaled amounts in these units are written in measures a kitchen has, so half
+// a tablespoon is 1 1/2 teaspoons, not "1/2 tbsp". Counted in teaspoons:
+// 1 cup = 16 tbsp = 48 tsp (240 ml, the Israeli and the US cup). A стакан is
+// 200 or 250 ml, so Russian converts its spoons only. Same as scaling.py.
+const _tsp = {'cup': 48, 'tbsp': 3, 'tsp': 1};
+const _volume = {
+  'כוס': 'cup', 'כף': 'tbsp', 'כפית': 'tsp', 'cup': 'cup', 'tablespoon': 'tbsp', 'tbsp': 'tbsp', 'tbs': 'tbsp',
+  'teaspoon': 'tsp', 'tsp': 'tsp', 'ст. л.': 'tbsp', 'ст.л.': 'tbsp', 'ч. л.': 'tsp', 'ч.л.': 'tsp',
+};
+const _write = {
+  // (language, abbreviated) -> how each measure is written
+  (Lang.he, false): {'cup': 'כוס', 'tbsp': 'כף', 'tsp': 'כפית', 'pinch': 'קורט'},
+  (Lang.en, false): {'cup': 'cup', 'tbsp': 'tablespoon', 'tsp': 'teaspoon', 'pinch': 'a pinch'},
+  (Lang.en, true): {'cup': 'cup', 'tbsp': 'tbsp', 'tsp': 'tsp', 'pinch': 'a pinch'},
+  (Lang.ru, false): {'tbsp': 'ст. л.', 'tsp': 'ч. л.', 'pinch': 'щепотка'},
+  (Lang.ru, true): {'tbsp': 'ст.л.', 'tsp': 'ч.л.', 'pinch': 'щепотка'},
+};
+const _and = {Lang.he: ' ו-', Lang.en: ' + ', Lang.ru: ' + '};
+const _cups = [0.0, 1 / 4, 1 / 3, 1 / 2, 2 / 3, 3 / 4]; // the cups in a measuring set
+const _eps = 0.01;
+
+/// [v] is a whole number plus one of [fracs].
+bool _on(double v, List<double> fracs) => fracs.any((f) => (v - (v - f).round() - f).abs() < _eps);
+
+/// Whole tablespoons, then teaspoons.
+List<(String, double)> _spoons(double tsp) {
+  var tb = (tsp / 3 + _eps).floorToDouble();
+  tsp -= tb * 3;
+  if (tb > 0 && (tsp - 1.5).abs() < _eps) (tb, tsp) = (tb + 0.5, 0); // 1 1/2 tbsp, not 1 tbsp + 1 1/2 tsp
+  return [if (tb > 0) ('tbsp', tb), if (tsp >= 1 / 8 - _eps) ('tsp', tsp)];
+}
+
+/// [tsp] teaspoons as (measure, count), largest first: one measure when it
+/// comes out even (1/2 cup, 1 1/2 tbsp, 3/4 tsp), else cups, then whole
+/// tablespoons, then teaspoons. Under 1/8 teaspoon is a pinch.
+List<(String, double)> measures(double tsp, {bool cups = true}) {
+  if (tsp < 1 / 8 - _eps) return [('pinch', 0)];
+  if (cups && tsp >= 12 - _eps && _on(tsp / 48, _cups)) return [('cup', tsp / 48)];
+  final tb = tsp / 3;
+  // past 4 tbsp a cup measure is fewer scoops
+  if (tsp >= 3 - _eps && _on(tb, [0, 0.5]) && (tb <= 4 + _eps || !cups)) return [('tbsp', tb)];
+  if (tsp < 3 - _eps) return [('tsp', tsp)];
+  if (!cups || tsp < 12 - _eps) return _spoons(tsp);
+  // A cup measure and spoons for the rest (under 1/4 cup): the fewest parts,
+  // whole tablespoons over teaspoons, so 3/8 cup is 1/4 cup + 2 tbsp.
+  final n = (tsp / 48 + _eps).floor();
+  List<(String, double)>? best;
+  (int, bool, double)? bestScore;
+  for (final c in {for (final w in [n - 1, n]) for (final f in _cups) if (w + f > 0) w + f}) {
+    final rest = tsp - c * 48;
+    if (rest + _eps < 0 || rest + _eps >= 12) continue;
+    final parts = [('cup', c), ..._spoons(rest)];
+    final score = (parts.length, parts.any((p) => p.$1 == 'tsp'), -c);
+    if (bestScore == null || _less(score, bestScore)) (best, bestScore) = (parts, score);
+  }
+  return best!;
+}
+
+bool _less((int, bool, double) a, (int, bool, double) b) =>
+    a.$1 != b.$1 ? a.$1 < b.$1 : (a.$2 != b.$2 ? !a.$2 : a.$3 < b.$3);
+
+/// "½" for a half, else the number: ×½, ×2.
+String factorLabel(num factor) => factor == 0.5 ? '½' : pretty(factor.toDouble());
+
 double _parse(String s) {
   s = s.trim();
   final mixed = RegExp(r'^(\d+)\s+(\d+)/(\d+)$').firstMatch(s);
@@ -253,7 +318,25 @@ class Amount {
   /// Whether the noun goes from its "one" form to another at [factor].
   bool turns(double factor) => wasOne && noun!.formFor((upTo ?? value) * factor) != noun!.forms[0];
 
-  String render(double factor) {
+  /// The spoons and cups to write instead of this unit, or null to keep it.
+  List<(String, double)>? measured(double factor) {
+    final kind = upTo == null && adjective == null ? _volume[noun?.forms.first] : null;
+    if (kind == null) return null;
+    final out = measures(value * factor * _tsp[kind]!, cups: noun!.lang != _ru);
+    return out.length == 1 && out.first.$1 == kind ? null : out;
+  }
+
+  String render(double factor, {bool convert = true}) {
+    final out = convert ? measured(factor) : null;
+    if (out != null) {
+      final lang = noun!.lang, form = noun!.forms.first;
+      final short = (lang == _en && ['tbsp', 'tbs', 'tsp'].contains(form)) || (lang == _ru && !form.contains(' '));
+      final write = _write[(lang, short)]!;
+      final words = [
+        for (final (k, n) in out) k == 'pinch' ? write['pinch']! : '${pretty(n)} ${_forms[write[k]]!.$1.formFor(n)}',
+      ];
+      return (prefix.isEmpty ? '' : '$prefix-') + words.join(_and[lang]!);
+    }
     final v = value * factor, top = upTo == null ? null : upTo! * factor;
     final form = noun?.formFor(top ?? v);
     // ×2 of "חצי שקית" is "שקית", as a cook would write it
@@ -284,19 +367,22 @@ class ParsedIngredient {
 
   Iterable<Amount> get amounts => parts.whereType<Amount>();
 
-  String scaled(int factor) {
+  String scaled(num factor) {
     if (factor == 1) return source;
     if (amounts.isEmpty) {
       if (_toTaste.hasMatch(source) || source.trimRight().endsWith(':')) return source; // "לציר:" is a heading
       // nothing to multiply: a visible ×N beats being silently wrong
       final head = _section.firstMatch(source)?[0] ?? '';
-      return '$head×$factor ${source.substring(head.length)}';
+      return '$head×${factorLabel(factor)} ${source.substring(head.length)}';
     }
     final out = StringBuffer();
     Object? before;
-    for (final p in parts) {
+    for (final (i, p) in parts.indexed) {
       if (p is Amount) {
-        out.write(p.render(factor.toDouble()));
+        final after = i + 1 < parts.length ? parts[i + 1] : null;
+        // "כוס חד-פעמית", "כף גדושה": that cup or spoon, not a measure to convert
+        final fixed = after is String && _heAdjective.hasMatch(after);
+        out.write(p.render(factor.toDouble(), convert: !fixed));
       } else {
         var text = p as String;
         final m = _heAdjective.firstMatch(text);
@@ -391,4 +477,4 @@ ParsedIngredient parseIngredient(String text) {
 }
 
 /// The line with every amount multiplied by [factor]; units follow their new number.
-String scaleIngredient(String text, int factor) => parseIngredient(text).scaled(factor);
+String scaleIngredient(String text, num factor) => parseIngredient(text).scaled(factor);

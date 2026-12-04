@@ -11,6 +11,7 @@ static/js/scale.js (the old web recipe page) still has the earlier,
 numbers-only rules. shortcut: that page had no visits in the last 30 days of
 logs; port it, or delete the page, if anyone opens it again.
 """
+import math
 import re
 from dataclasses import dataclass, replace
 from typing import Optional
@@ -217,6 +218,71 @@ _AND_HALF = re.compile(r"^\s+וחצי(?![א-ת])")  # "כוס וחצי": the hal
 _DASH = re.compile(r"\s*[-–]\s*")
 
 
+# ---- spoons and cups ----
+# Scaled amounts in these units are written in measures a kitchen has, so half
+# a tablespoon is 1 1/2 teaspoons, not "1/2 tbsp". Counted in teaspoons:
+# 1 cup = 16 tbsp = 48 tsp (240 ml, the Israeli and the US cup). A стакан is
+# 200 or 250 ml, so Russian converts its spoons only.
+_TSP = {"cup": 48, "tbsp": 3, "tsp": 1}
+_VOLUME = {"כוס": "cup", "כף": "tbsp", "כפית": "tsp", "cup": "cup", "tablespoon": "tbsp",
+           "tbsp": "tbsp", "tbs": "tbsp", "teaspoon": "tsp", "tsp": "tsp",
+           "ст. л.": "tbsp", "ст.л.": "tbsp", "ч. л.": "tsp", "ч.л.": "tsp"}
+_WRITE = {  # (language, abbreviated) -> how each measure is written
+    ("he", False): {"cup": "כוס", "tbsp": "כף", "tsp": "כפית", "pinch": "קורט"},
+    ("en", False): {"cup": "cup", "tbsp": "tablespoon", "tsp": "teaspoon", "pinch": "a pinch"},
+    ("en", True): {"cup": "cup", "tbsp": "tbsp", "tsp": "tsp", "pinch": "a pinch"},
+    ("ru", False): {"tbsp": "ст. л.", "tsp": "ч. л.", "pinch": "щепотка"},
+    ("ru", True): {"tbsp": "ст.л.", "tsp": "ч.л.", "pinch": "щепотка"},
+}
+_AND = {"he": " ו-", "en": " + ", "ru": " + "}
+_CUPS = (0, 1 / 4, 1 / 3, 1 / 2, 2 / 3, 3 / 4)  # the cups in a measuring set
+_EPS = 0.01
+
+
+def _on(v: float, fracs) -> bool:
+    """v is a whole number plus one of fracs."""
+    return any(abs(v - round(v - f) - f) < _EPS for f in fracs)
+
+
+def _spoons(tsp: float) -> list:
+    """Whole tablespoons, then teaspoons."""
+    tb = math.floor(tsp / 3 + _EPS)
+    tsp -= tb * 3
+    if tb and abs(tsp - 1.5) < _EPS:
+        tb, tsp = tb + 0.5, 0  # 1 1/2 tbsp, not 1 tbsp + 1 1/2 tsp
+    return ([("tbsp", tb)] if tb else []) + ([("tsp", tsp)] if tsp >= 1 / 8 - _EPS else [])
+
+
+def measures(tsp: float, cups: bool = True) -> list:
+    """tsp teaspoons as [(measure, count)], largest first: one measure when it
+    comes out even (1/2 cup, 1 1/2 tbsp, 3/4 tsp), else cups, then whole
+    tablespoons, then teaspoons. Under 1/8 teaspoon is a pinch."""
+    if tsp < 1 / 8 - _EPS:
+        return [("pinch", 0)]
+    if cups and tsp >= 12 - _EPS and _on(tsp / 48, _CUPS):
+        return [("cup", tsp / 48)]
+    tb = tsp / 3
+    if tsp >= 3 - _EPS and _on(tb, (0, 1 / 2)) and (tb <= 4 + _EPS or not cups):
+        return [("tbsp", tb)]  # past 4 tbsp a cup measure is fewer scoops
+    if tsp < 3 - _EPS:
+        return [("tsp", tsp)]
+    if not cups or tsp < 12 - _EPS:
+        return _spoons(tsp)
+    # A cup measure and spoons for the rest (under 1/4 cup): the fewest
+    # parts, whole tablespoons over teaspoons, so 3/8 cup is 1/4 cup + 2 tbsp.
+    n = math.floor(tsp / 48 + _EPS)
+    options = []
+    for c in {w + f for w in (n - 1, n) for f in _CUPS if w + f > 0}:
+        if 0 <= tsp - c * 48 + _EPS < 12:
+            parts = [("cup", c)] + _spoons(tsp - c * 48)
+            options.append(((len(parts), any(k == "tsp" for k, _ in parts), -c), parts))
+    return min(options)[1]
+
+
+def factor_label(factor: float) -> str:
+    return "½" if factor == 0.5 else pretty(factor)
+
+
 def _parse(s: str) -> float:
     s = s.strip()
     m = re.fullmatch(r"(\d+)\s+(\d+)/(\d+)", s)
@@ -253,7 +319,24 @@ class Amount:
         top = self.up_to if self.up_to is not None else self.value
         return self.was_one and self.noun.form_for(top * factor) != self.noun.forms[0]
 
-    def render(self, factor: float) -> str:
+    def measured(self, factor: float):
+        """The spoons and cups to write instead of this unit, or None to keep it."""
+        kind = (self.noun and self.up_to is None and self.adjective is None
+                and _VOLUME.get(self.noun.forms[0]))
+        if not kind:
+            return None
+        out = measures(self.value * factor * _TSP[kind], self.noun.lang != "ru")
+        return None if len(out) == 1 and out[0][0] == kind else out
+
+    def render(self, factor: float, convert: bool = True) -> str:
+        out = self.measured(factor) if convert else None
+        if out:
+            lang, form = self.noun.lang, self.noun.forms[0]
+            short = lang == "en" and form in ("tbsp", "tbs", "tsp") or lang == "ru" and " " not in form
+            write = _WRITE[(lang, short)]
+            words = [write["pinch"] if k == "pinch" else f"{pretty(n)} {_FORM_OF[write[k]][0].form_for(n)}"
+                     for k, n in out]
+            return (f"{self.prefix}-" if self.prefix else "") + _AND[lang].join(words)
         v = self.value * factor
         top = None if self.up_to is None else self.up_to * factor
         form = self.noun.form_for(top if top is not None else v) if self.noun else None
@@ -280,7 +363,7 @@ class ParsedIngredient:
     def amounts(self):
         return [p for p in self.parts if isinstance(p, Amount)]
 
-    def scaled(self, factor: int) -> str:
+    def scaled(self, factor: float) -> str:
         if factor == 1:
             return self.source
         if not self.amounts:
@@ -289,11 +372,14 @@ class ParsedIngredient:
             # nothing to multiply: a visible ×N beats being silently wrong
             m = _SECTION.match(self.source)
             head = m[0] if m else ""
-            return f"{head}×{factor} {self.source[len(head):]}"
+            return f"{head}×{factor_label(factor)} {self.source[len(head):]}"
         out, before = [], None
-        for p in self.parts:
+        for i, p in enumerate(self.parts):
             if isinstance(p, Amount):
-                out.append(p.render(float(factor)))
+                after = self.parts[i + 1] if i + 1 < len(self.parts) else None
+                # "כוס חד-פעמית", "כף גדושה": that cup or spoon, not a measure to convert
+                fixed = isinstance(after, str) and bool(_HE_ADJECTIVE.match(after))
+                out.append(p.render(float(factor), convert=not fixed))
             else:
                 text = p
                 m = _HE_ADJECTIVE.match(text)
@@ -383,7 +469,7 @@ def parse_ingredient(text: str) -> ParsedIngredient:
     return ParsedIngredient(text, tuple(parts))
 
 
-def scale_ingredients(lines, factor: int):
+def scale_ingredients(lines, factor: float):
     """Each line with its amounts multiplied by factor; units follow their new number."""
     if not factor or factor == 1:
         return list(lines)
@@ -408,10 +494,10 @@ def scale_line(text: str, factor: float) -> str:
     return _NUM.sub(repl, normalise(text))
 
 
-def scale_servings(servings: str, factor: int) -> str:
+def scale_servings(servings: str, factor: float) -> str:
     """Multiply a serving count if it is numeric, else annotate it."""
     if not servings or not factor or factor == 1:
         return servings
     if has_number(servings):
         return scale_line(servings, factor)
-    return f"{servings} ×{factor}"
+    return f"{servings} ×{factor_label(factor)}"

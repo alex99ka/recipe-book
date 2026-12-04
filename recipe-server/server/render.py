@@ -67,7 +67,7 @@ def _render_html(recipe: dict, low_battery: bool = False, style: dict | None = N
         title=recipe["title_he"],
         servings=scaling.scale_servings(recipe["servings"], scale),
         time_minutes=recipe["time_minutes"],
-        qty_scale=scale,      # `scale` in the template is the font multiplier
+        qty_scale="" if scale == 1 else scaling.factor_label(scale),  # `scale` is the font size
         ingredients=scaling.scale_ingredients(
             [line for line in recipe["ingredients_he"].splitlines() if line.strip()], scale),
         steps=[line for line in recipe["steps_he"].splitlines() if line.strip()],
@@ -317,9 +317,9 @@ def _lines(value: str) -> list[str]:
 def _meta_line(recipe, scale: int = 1, style=None) -> str:
     parts = []
     if _style(style)["display"]["meta"] == "off":
-        return f"כמות ×{scale}" if scale and scale > 1 else ""
-    if scale and scale > 1:
-        parts.append(f"כמות ×{scale}")
+        return f"כמות ×{scaling.factor_label(scale)}" if scale and scale != 1 else ""
+    if scale and scale != 1:
+        parts.append(f"כמות ×{scaling.factor_label(scale)}")
     if recipe.get("servings"):
         parts.append("מנות: " + scaling.scale_servings(str(recipe["servings"]), scale))
     if recipe.get("time_minutes"):

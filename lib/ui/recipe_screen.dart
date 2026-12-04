@@ -42,7 +42,7 @@ double? nextRating(double? current, int star) {
 class _RecipeScreenState extends State<RecipeScreen> {
   Recipe? _r;
   Object? _error;
-  int _factor = 1;
+  double _factor = 1;
   bool _shopping = false;
   bool _showing = false;
   bool _cookingMode = false;
@@ -280,9 +280,9 @@ class _RecipeScreenState extends State<RecipeScreen> {
           const SizedBox(height: 8),
           TourTarget(
             'recipe.scale',
-            child: SegmentedButton<int>(
+            child: SegmentedButton<double>(
               segments: [
-                for (final f in [1, 2, 3]) ButtonSegment(value: f, label: Text('×$f')),
+                for (final f in [0.5, 1.0, 2.0, 3.0]) ButtonSegment(value: f, label: Text('×${factorLabel(f)}')),
               ],
               selected: {_factor},
               onSelectionChanged: (s) => setState(() => _factor = s.first),
@@ -291,7 +291,7 @@ class _RecipeScreenState extends State<RecipeScreen> {
           if (_factor != 1)
             Padding(
               padding: const EdgeInsets.only(top: 4),
-              child: Text(t('הכמויות הוכפלו. זמני הבישול לא משתנים.'),
+              child: Text(t(_factor < 1 ? 'הכמויות חולקו בחצי. זמני הבישול לא משתנים.' : 'הכמויות הוכפלו. זמני הבישול לא משתנים.'),
                   style: TextStyle(color: muted)),
             ),
           const SizedBox(height: 8),
@@ -487,7 +487,7 @@ class _Bullet extends StatelessWidget {
 class _CostBox extends StatelessWidget {
   const _CostBox(this.c, {required this.factor});
   final Cost c;
-  final int factor;
+  final double factor;
 
   @override
   Widget build(BuildContext context) {

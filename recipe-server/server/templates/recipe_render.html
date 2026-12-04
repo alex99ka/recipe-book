@@ -69,9 +69,9 @@
 </head>
 <body>
   <h1>{{ title }}</h1>
-  {% if display.meta == 'on' or (qty_scale and qty_scale > 1) or low_battery %}
+  {% if display.meta == 'on' or qty_scale or low_battery %}
   <div class="meta">
-    {% if qty_scale and qty_scale > 1 %}<span class="scaled-by">כמות ×{{ qty_scale }}</span>{% endif %}
+    {% if qty_scale %}<span class="scaled-by">כמות ×{{ qty_scale }}</span>{% endif %}
     {% if display.meta == 'on' and servings %}<span>מנות: {{ servings }}</span>{% endif %}
     {% if display.meta == 'on' and time_minutes %}<span>זמן הכנה: {{ time_minutes }}</span>{% endif %}
     {% if low_battery %}<span class="low-battery">🔋 סוללה חלשה</span>{% endif %}

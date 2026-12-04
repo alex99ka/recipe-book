@@ -730,6 +730,8 @@ def test_only_the_panels_book_puts_a_recipe_on_it(client, mealie_fake, monkeypat
     assert shown == [r["slug"]] and db.get_state("recipe_scale") == "1"
     client.post(f"/api/v1/recipes/{r['id']}/show", json={"scale": 2}, headers=auth("tok-alex"))
     assert db.get_state("recipe_scale") == "2"
+    client.post(f"/api/v1/recipes/{r['id']}/show", json={"scale": 0.5}, headers=auth("tok-alex"))
+    assert db.get_state("recipe_scale") == "0.5" and web._recipe_scale() == 0.5
     shown.clear()
 
     theirs = own(mealie_fake, "Theirs", key=FRIENDS_KEY)

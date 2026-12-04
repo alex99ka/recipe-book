@@ -2079,7 +2079,7 @@ def unlink_panel(ctx: Ctx = Depends(current)):
 
 
 class ShowBody(BaseModel):
-    scale: int = 1
+    scale: float = 1  # 0.5 = half
 
 
 @router.post("/recipes/{recipe_id}/show", status_code=204)
@@ -2092,7 +2092,7 @@ def show_on_panel(recipe_id: str, body: ShowBody = ShowBody(), ctx: Ctx = Depend
         raise ApiError(409, "no_panel", "אין מסך שמחובר לספר הזה. מחברים אותו בהגדרות ← המסך.")
     with db.on_panel(p):
         # Before _select, so its warm-up renders at this scale (as the LAN picker does).
-        db.set_states({"recipe_scale": max(1, min(50, body.scale))})
+        db.set_states({"recipe_scale": _web()._clamp_scale(body.scale)})
         _web()._select(_get(row)["slug"])
     books.set_planned(recipe_id, False)          # on the panel = being made now
     return Response(status_code=204)

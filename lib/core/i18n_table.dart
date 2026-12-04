@@ -276,6 +276,7 @@ const translations = <String, (String, String)>{
   'לסרטון בטיקטוק': ('Видео в TikTok', 'Watch on TikTok'),
   'התרגום בדרך. משכו למטה לרענון בעוד דקה.': ('Перевод в пути. Потяните вниз через минуту, чтобы обновить.', 'The translation is on its way. Pull down to refresh in a minute.'),
   'הכמויות הוכפלו. זמני הבישול לא משתנים.': ('Количества удвоены. Время готовки не меняется.', 'Amounts multiplied. Cooking times stay the same.'),
+  'הכמויות חולקו בחצי. זמני הבישול לא משתנים.': ('Количества уменьшены вдвое. Время готовки не меняется.', 'Amounts halved. Cooking times stay the same.'),
   'מחיר לבדיקה': ('Цену проверить', 'Price to check'),
   'בלי מחיר': ('Без цены', 'No price'),
   'הוספה לספר{0}': ('Добавить в книгу{0}', 'Add to book{0}'),

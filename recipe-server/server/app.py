@@ -41,6 +41,7 @@ import mealie_client
 import pagecache
 import pricing
 import render
+import scaling
 import stock_photos
 import video
 
@@ -267,10 +268,16 @@ def _style() -> dict:
             "display": _display()}
 
 
-def _recipe_scale() -> int:
-    """How many times the displayed recipe is multiplied (1 = as written)."""
+def _clamp_scale(value) -> float:
+    """x1/2 to x50 in halves; a whole number stays an int, so its cache key is "2", not "2.0"."""
+    v = max(0.5, min(50.0, round(float(value or 1) * 2) / 2))
+    return int(v) if v == int(v) else v
+
+
+def _recipe_scale() -> float:
+    """How many times the displayed recipe is multiplied (1 = as written, 0.5 = half)."""
     try:
-        return max(1, min(50, int(db.get_state("recipe_scale") or 1)))
+        return _clamp_scale(db.get_state("recipe_scale"))
     except (TypeError, ValueError):
         return 1
 
@@ -681,7 +688,7 @@ def select_recipe(slug: str, scale: str = Form("1")):
     """Put a recipe on the panel. Resets to its first page so the next button
     press shows the start of the recipe, not wherever the last one left off."""
     try:
-        mult = max(1, min(50, int(scale or 1)))
+        mult = _clamp_scale(scale)
     except ValueError:
         mult = 1
     # Stored before _select so the warm-up renders at the right multiplier
@@ -689,8 +696,8 @@ def select_recipe(slug: str, scale: str = Form("1")):
     db.set_states({"recipe_scale": mult})
     _select(slug)
     note = 'המתכון נבחר! לחצי על הכפתור במסך כדי להציג אותו'
-    if mult > 1:
-        note = f'המתכון נבחר בכמות ×{mult}! לחצי על הכפתור במסך כדי להציג אותו'
+    if mult != 1:
+        note = f'המתכון נבחר בכמות ×{scaling.factor_label(mult)}! לחצי על הכפתור במסך כדי להציג אותו'
     return RedirectResponse(f"/?msg={quote(note)}", status_code=303)
 
 
