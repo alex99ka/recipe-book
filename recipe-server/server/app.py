@@ -1422,6 +1422,10 @@ def _serve_page(battery_mv: Optional[int], step: int, reset: bool) -> Response:
         # A freshly chosen recipe starts at its beginning rather than wherever
         # the previous one happened to be paged to.
         page_index = 0
+    elif step < 0:
+        # Stops at page 1: wrapping sent a "previous" press there to the last page,
+        # which read as "the recipe opened on page 4".
+        page_index = max(0, min(page_index, len(pages)) - 1)
     else:
         page_index = (page_index + step) % len(pages)
     db.set_states({

@@ -1142,3 +1142,17 @@ def test_screen_settings_are_kept_and_shape_the_panel(client):
     # never: a panel on a recipe stays on it
     db.set_states({"showing": "recipe", "last_press_at": "2020-01-01T00:00:00+00:00"})
     assert web._idle_due() is False
+
+
+def test_previous_stops_at_page_one_and_next_wraps(client, monkeypatch):
+    import app as web
+    monkeypatch.setattr(web, "_cached", lambda *a: True)
+    monkeypatch.setattr(web, "_get_device_pages", lambda *a: [b"p1", b"p2", b"p3", b"p4"])
+    books.ensure_book(HOME_KEY, "household", "הבית")
+    db.set_state("orphan_book", HOME_KEY)
+    db.set_states({"selected_slug": "soup", "page_slug": "", "page_index": 0})
+    seen = [client.get(f"/device/{k}.png").content for k in ("prev", "prev", "next", "prev", "prev")]
+    assert seen == [b"p1", b"p1", b"p2", b"p1", b"p1"]
+    for _ in range(3):
+        client.get("/device/next.png")
+    assert client.get("/device/next.png").content == b"p1"
