@@ -1,14 +1,13 @@
 # מה נשאר
 
 ## עליך
-1. הטאבלט על 4.0.0: לפרסם את הגשר 5.13.0 ב-recipe-book-app (הפקודה ב-COMMANDS.md), או לשלוח לו את ה-APK ב-Quick Share. מותקן מעל 4.x בלי להסיר; כניסה עם Google פעם אחת.
-2. בשביל המחשב (Windows): לקוח OAuth מסוג Desktop app בפרויקט `alex-todo-shopping`.
-3. בשביל האתר בערוץ `next`: להוסיף את הדומיין שלו ל-Authorized domains ב-Firebase Auth.
+1. הטאבלט על 4.0.0: הגשר 5.29.0 פורסם ב-recipe-book-app (5.12.2026). לפתוח שם את האפליקציה, לאשר את העדכון ולהתקין; כניסה עם Google פעם אחת. אם לא מציע עדכון: APK ב-Quick Share.
 
 ## אצל Claude
 (אין כרגע)
 
 ## נסגר
+- 2026-12-05: לקוח OAuth למחשב כבר קיים (GOOGLE_DESKTOP_CLIENT_ID ו-SECRET ב-release.yml מאז 16.10). הדומיין של ערוץ next (alex-recipe-book--next-0epaqemd.web.app) נוסף ל-Authorized domains ב-Firebase Auth.
 - 2026-12-05: 5.29.0: ציטוט היום במסך המנוחה, אחרי התאריך (רשימה בהגדרות ← המסך, אקראי כל יום או "ציטוט אחר", עד 100 תווים). /api/v1/quotes. השרת נפרס.
 - 2026-12-04: 5.28.0: ×½ (factor בחצאים, 0.5-50, ShowBody.scale float), המרת כפות/כפיות/כוסות לכמויות מדידות (scaling.py ו-scaling.dart, טבלת ×½ משותפת), pagecache VERSION 3. השרת נפרס.
 - 2026-12-04: "הקודם" בעמוד 1 נשאר בעמוד 1 (4cf2fa7).
