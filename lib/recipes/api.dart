@@ -341,6 +341,21 @@ abstract final class Api {
       server('PATCH', '/calendars/$index', {'name': name});
 
   static Future<void> deleteCalendar(int index) => server('DELETE', '/calendars/$index');
+
+  static Future<Quotes> quotes() async => Quotes(await server('GET', '/quotes') as Map<String, dynamic>);
+
+  static Future<Quotes> addQuote(String text) async =>
+      Quotes(await server('POST', '/quotes', {'text': text}) as Map<String, dynamic>);
+
+  static Future<Quotes> editQuote(int index, String text) async =>
+      Quotes(await server('PATCH', '/quotes/$index', {'text': text}) as Map<String, dynamic>);
+
+  static Future<Quotes> deleteQuote(int index) async =>
+      Quotes(await server('DELETE', '/quotes/$index') as Map<String, dynamic>);
+
+  /// Another quote now; a rest screen already up is redrawn on the panel's next wake.
+  static Future<Quotes> nextQuote() async =>
+      Quotes(await server('POST', '/quotes/next') as Map<String, dynamic>);
 }
 
 /// A message for the panel: [text] in [font] at [size] px (0: as large as fits), or a [photo] ([crop], [nobg]).

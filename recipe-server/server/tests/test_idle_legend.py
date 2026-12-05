@@ -9,3 +9,11 @@ def test_an_empty_calendar_is_left_out_of_the_legend():
         {"label": "ב", "date": 2, "events": []}]
     html = render._env.get_template("idle.html").render(days=days, calendars=cals, weather={})
     assert "בית" in html and "עבודה" in html and "ריק" not in html
+
+
+def test_the_quote_follows_the_date_only_when_there_is_one():
+    html = render._env.get_template("idle.html").render(days=[], calendars=[], weather={},
+                                                         date_label="שבת", quote="לאט ובטוח")
+    assert html.index("שבת") < html.index("לאט ובטוח") < html.index("היומן")
+    assert 'class="quote"' not in render._env.get_template("idle.html").render(
+        days=[], calendars=[], weather={}, quote="")

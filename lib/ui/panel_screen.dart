@@ -19,6 +19,7 @@ class PanelScreen extends StatefulWidget {
 class _PanelScreenState extends State<PanelScreen> {
   PanelInfo? _panel;
   List<CalendarFeed>? _calendars;
+  Quotes? _quotes;
   Object? _error;
   bool _busy = false;
 
@@ -33,8 +34,10 @@ class _PanelScreenState extends State<PanelScreen> {
   Future<void> _load() async {
     try {
       final panel = await Api.panel();
-      final calendars = panel.state == PanelState.mine ? await Api.calendars() : null;
-      if (mounted) setState(() { _panel = panel; _calendars = calendars; _error = null; });
+      final mine = panel.state == PanelState.mine;
+      final calendars = mine ? await Api.calendars() : null;
+      final quotes = mine ? await Api.quotes() : null;
+      if (mounted) setState(() { _panel = panel; _calendars = calendars; _quotes = quotes; _error = null; });
     } catch (e) {
       if (mounted) setState(() => _error = e);
     }
@@ -192,6 +195,33 @@ class _PanelScreenState extends State<PanelScreen> {
       await _load(); // indexes shift after a removal
     } catch (e) {
       showError(_messenger, e, t('היומן לא הוסר'));
+    }
+  }
+
+  /// Runs a quotes call and shows its answer; [failed] on an error.
+  Future<void> _quoteCall(Future<Quotes> Function() call, String failed) async {
+    try {
+      final q = await call();
+      if (mounted) setState(() => _quotes = q);
+    } catch (e) {
+      showError(_messenger, e, failed);
+    }
+  }
+
+  Future<void> _addQuote() async {
+    final text = await _ask(t('ציטוט חדש'), t('הוספה'), maxLength: _quotes?.max);
+    if (text != null) await _quoteCall(() => Api.addQuote(text), t('הציטוט לא נוסף'));
+  }
+
+  Future<void> _editQuote(int index, String old) async {
+    final text = await _ask(t('עריכת ציטוט'), t('שמירה'), initial: old, maxLength: _quotes?.max);
+    if (text != null && text != old) await _quoteCall(() => Api.editQuote(index, text), t('הציטוט לא נשמר'));
+  }
+
+  Future<void> _nextQuote() async {
+    await _quoteCall(Api.nextQuote, t('הציטוט לא הוחלף'));
+    if (mounted) {
+      _messenger.showSnackBar(SnackBar(content: Text(t('הציטוט יתחלף במסך המנוחה כשהמסך יתעורר.'))));
     }
   }
 
@@ -477,6 +507,50 @@ class _PanelScreenState extends State<PanelScreen> {
                         : const Icon(Icons.add),
                     title: Text(t('הוספת יומן')),
                     onTap: _busy ? null : _addCalendar,
+                  ),
+                  const Divider(),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Text(t('ציטוטים'), style: Theme.of(context).textTheme.titleMedium),
+                  ),
+                  note(t('במסך המנוחה, אחרי התאריך: ציטוט אחד מהרשימה, שנבחר באקראי ומתחלף כל יום.')),
+                  if (_quotes case final q? when q.today.isNotEmpty)
+                    ListTile(
+                      leading: const Icon(Icons.format_quote),
+                      title: Text(q.today),
+                      subtitle: Text(t('הציטוט של היום')),
+                      trailing: q.quotes.length > 1
+                          ? IconButton(
+                              tooltip: t('ציטוט אחר'),
+                              icon: const Icon(Icons.shuffle),
+                              onPressed: _nextQuote,
+                            )
+                          : null,
+                    ),
+                  for (final (i, text) in (_quotes?.quotes ?? const <String>[]).indexed)
+                    ListTile(
+                      title: Text(text),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: t('עריכת ציטוט'),
+                            icon: const Icon(Icons.edit_outlined),
+                            onPressed: () => _editQuote(i, text),
+                          ),
+                          IconButton(
+                            tooltip: t('מחיקת ציטוט'),
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: () => _quoteCall(() => Api.deleteQuote(i), t('הציטוט לא נמחק')),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (_quotes?.quotes.isEmpty ?? false) note(t('עוד אין ציטוטים.')),
+                  ListTile(
+                    leading: const Icon(Icons.add),
+                    title: Text(t('הוספת ציטוט')),
+                    onTap: _addQuote,
                   ),
                   Padding(
                     padding: const EdgeInsets.all(16),

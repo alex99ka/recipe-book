@@ -57,6 +57,7 @@ def test_contract_samples(client, mealie_fake, monkeypatch):
     assert client.get("/api/v1/me", headers=h).json()["panel"] is True    # the panel is this book's
     assert client.post("/api/v1/calendars", json={"url": "https://cal.example/home.ics", "name": "בית"},
                        headers=h).status_code == 201
+    assert client.post("/api/v1/quotes", json={"text": "לאט ובטוח"}, headers=h).status_code == 201
     client.get("/api/v1/me", headers=auth("tok-admin"))
 
     url = client.post(f"/api/v1/recipes/{rid}/shopping-list", json={"lines": ["4 עגבניות"]},
@@ -78,6 +79,7 @@ def test_contract_samples(client, mealie_fake, monkeypatch):
         "inbox": get("/inbox", fh),
         "panel": get("/panel"),
         "calendars": get("/calendars"),
+        "quotes": get("/quotes"),
         "admin-users": get("/admin/users", auth("tok-admin")),
         "notify": get("/me/notify"),
     }

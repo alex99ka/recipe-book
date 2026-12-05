@@ -2183,6 +2183,88 @@ def delete_calendar(index: int, ctx: Ctx = Depends(current)):
     return Response(status_code=204)
 
 
+# ---------- routes: the rest screen's quotes ----------
+# Entered in the app; the rest screen shows one after the date, a new one each
+# day or on "another quote".
+
+MAX_QUOTES = 300
+
+
+class QuoteBody(BaseModel):
+    text: str = ""
+
+
+def _quotes_view() -> dict:
+    web = _web()
+    return {"quotes": web._quotes(), "today": web._quote(), "max": web.MAX_QUOTE_CHARS}
+
+
+def _quote_text(body: QuoteBody) -> str:
+    text = " ".join(body.text.split())
+    if not text:
+        raise ApiError(422, "empty", "כתבו ציטוט.")
+    if len(text) > _web().MAX_QUOTE_CHARS:
+        raise ApiError(422, "too_long", f"ציטוט עד {_web().MAX_QUOTE_CHARS} תווים.")
+    return text
+
+
+def _quote_index(index: int) -> list[str]:
+    items = _web()._quotes()
+    if not 0 <= index < len(items):
+        raise ApiError(404, "not_found", "הציטוט לא נמצא.")
+    return items
+
+
+@router.get("/quotes")
+def list_quotes(ctx: Ctx = Depends(current)):
+    with db.on_panel(_panel_book(ctx)):
+        return _quotes_view()
+
+
+@router.post("/quotes", status_code=201)
+def add_quote(body: QuoteBody, ctx: Ctx = Depends(current)):
+    text = _quote_text(body)
+    with db.on_panel(_panel_book(ctx)):
+        items = _web()._quotes()
+        if text in items:
+            raise ApiError(422, "duplicate", "הציטוט הזה כבר ברשימה.")
+        if len(items) >= MAX_QUOTES:
+            raise ApiError(422, "too_many", f"אפשר עד {MAX_QUOTES} ציטוטים.")
+        _web()._save_quotes(items + [text])
+        return _quotes_view()
+
+
+@router.patch("/quotes/{index}")
+def edit_quote(index: int, body: QuoteBody, ctx: Ctx = Depends(current)):
+    text = _quote_text(body)
+    with db.on_panel(_panel_book(ctx)):
+        items = _quote_index(index)
+        items[index] = text
+        _web()._save_quotes(items)
+        return _quotes_view()
+
+
+@router.delete("/quotes/{index}")
+def delete_quote(index: int, ctx: Ctx = Depends(current)):
+    with db.on_panel(_panel_book(ctx)):
+        items = _quote_index(index)
+        items.pop(index)
+        _web()._save_quotes(items)
+        return _quotes_view()
+
+
+@router.post("/quotes/next")
+def next_quote(ctx: Ctx = Depends(current)):
+    """Another quote now. The panel sleeps, so a rest screen already up is
+    redrawn on its next wake (as "show the rest screen" does)."""
+    with db.on_panel(_panel_book(ctx)):
+        web = _web()
+        web._quote(new=True)
+        web._idle_cache.pop(db.panel.get(), None)
+        if db.get_state("showing") == "idle":
+            web._queue_idle()
+        return _quotes_view()
+
 # ---------- routes: images (signed, no bearer: <img> can't send one) ----------
 
 @router.get("/images/{recipe_id}")

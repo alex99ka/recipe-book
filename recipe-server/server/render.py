@@ -116,8 +116,8 @@ _IDLE_MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", 
 
 def render_idle_png(weather: dict, events: list, battery=None,
                     now=None, style: dict | None = None, days=None,
-                    calendars=None) -> bytes:
-    """The idle screen: date, weather and calendar.
+                    calendars=None, quote: str = "") -> bytes:
+    """The idle screen: date (and the day's quote), weather and calendar.
 
     Shown when the panel has been untouched for a while, so the kitchen has
     something useful on it rather than a stale recipe.
@@ -130,6 +130,7 @@ def render_idle_png(weather: dict, events: list, battery=None,
         events=events or [],
         days=days or [],
         calendars=calendars or [],
+        quote=quote,
         battery=battery if st["display"]["battery"] == "on" else None,
         show_weather=st["display"]["weather"] == "on",
         font_regular=st["font"]["regular"],

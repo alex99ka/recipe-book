@@ -720,6 +720,38 @@ def test_calendars_are_managed_by_the_panels_book_only(client, monkeypatch):
     assert client.get("/api/v1/calendars", headers=h).json() == []
 
 
+def test_quotes_for_the_rest_screen(client, monkeypatch):
+    import app as web
+    monkeypatch.setattr(web, "_queue_idle", lambda: db.set_states({"force_idle": "1"}))
+    books.ensure_book(HOME_KEY, "household", "הבית")
+    db.set_state("orphan_book", HOME_KEY)
+    h = auth("tok-alex")
+    assert client.get("/api/v1/quotes", headers=h).json() == {"quotes": [], "today": "", "max": 100}
+    r = client.post("/api/v1/quotes", json={"text": "  לאט   ובטוח "}, headers=h)
+    assert r.status_code == 201 and r.json()["quotes"] == ["לאט ובטוח"] and r.json()["today"] == "לאט ובטוח"
+    for bad in ["", "   ", "א" * 101, "לאט ובטוח"]:
+        assert client.post("/api/v1/quotes", json={"text": bad}, headers=h).status_code == 422
+    client.post("/api/v1/quotes", json={"text": "ב" * 100}, headers=h)
+    assert client.get("/api/v1/quotes", headers=h).json()["today"] == "לאט ובטוח"   # holds for the day
+
+    # "another" always moves to a different one, and a rest screen on show is redrawn
+    db.set_state("showing", "idle")
+    assert client.post("/api/v1/quotes/next", headers=h).json()["today"] == "ב" * 100
+    assert db.get_state("force_idle") == "1"
+    assert client.post("/api/v1/quotes/next", headers=h).json()["today"] == "לאט ובטוח"
+
+    # a new day picks again; removing today's picks again
+    db.set_state("quote_pick", '{"date": "2000-01-01", "text": "לאט ובטוח"}')
+    assert client.get("/api/v1/quotes", headers=h).json()["today"] == "ב" * 100
+    assert client.patch("/api/v1/quotes/0", json={"text": "ג"}, headers=h).json()["quotes"][0] == "ג"
+    assert client.delete("/api/v1/quotes/1", headers=h).json() == {"quotes": ["ג"], "today": "ג", "max": 100}
+    assert client.delete("/api/v1/quotes/5", headers=h).status_code == 404
+
+    fh = auth("tok-friend")                       # another book: no panel, no quotes
+    assert [client.get("/api/v1/quotes", headers=fh).status_code,
+            client.post("/api/v1/quotes", json={"text": "x"}, headers=fh).status_code,
+            client.post("/api/v1/quotes/next", headers=fh).status_code] == [404] * 3
+
 def test_only_the_panels_book_puts_a_recipe_on_it(client, mealie_fake, monkeypatch):
     import app as web
     shown = []

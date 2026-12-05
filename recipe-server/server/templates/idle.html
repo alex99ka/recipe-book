@@ -67,7 +67,14 @@
     display: flex; align-items: baseline; gap: 14px;
     border-bottom: 3px solid #000; padding-bottom: 6px; margin-bottom: 10px;
   }
-  .date { font-size: 24px; font-weight: 700; }
+  .date { font-size: 24px; font-weight: 700; white-space: nowrap; }
+  /* The day's quote, after the date; two lines at most (the app caps its length). */
+  .quote {
+    font-size: 17px; line-height: 1.3; min-width: 0; flex: 1;
+    border-inline-start: 2px solid #000; padding-inline-start: 12px;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .batt { white-space: nowrap; }
   .batt { margin-inline-start: auto; font-size: 15px; }
 
   /* Weather is a strip across the top rather than a side column. As a column it
@@ -143,6 +150,7 @@
 <body>
   <header>
     <span class="date">{{ date_label }}</span>
+    {% if quote %}<span class="quote">{{ quote }}</span>{% endif %}
     {% if battery is not none %}<span class="batt">{{ battery }}% סוללה</span>{% endif %}
   </header>
 

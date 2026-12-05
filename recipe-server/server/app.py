@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import contextvars
+import random
 import threading
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
@@ -885,6 +886,43 @@ def _save_calendars(items: list[dict]):
     _idle_cache.pop(db.panel.get(), None)   # the screensaver is now stale
 
 
+# One line under the rest screen's header (two at most), so a quote is capped.
+MAX_QUOTE_CHARS = 100
+
+
+def _quotes() -> list[str]:
+    """The quotes the rest screen picks from, entered in the app."""
+    try:
+        items = json.loads(db.get_state("quotes") or "[]")
+    except ValueError:
+        items = []
+    return [q for q in items if isinstance(q, str) and q]
+
+
+def _save_quotes(items: list[str]):
+    db.set_state("quotes", json.dumps(items, ensure_ascii=False))
+    _idle_cache.pop(db.panel.get(), None)
+
+
+def _quote(new: bool = False) -> str:
+    """Today's quote: one picked at random each day, or a fresh one on demand
+    (`new`). Kept by text, so editing the list doesn't swap it silently unless
+    it was the one removed. Never the same one twice in a row if there is another."""
+    items = _quotes()
+    if not items:
+        return ""
+    today = render._local_now().date().isoformat()
+    try:
+        pick = json.loads(db.get_state("quote_pick") or "{}")
+    except ValueError:
+        pick = {}
+    if not new and pick.get("date") == today and pick.get("text") in items:
+        return pick["text"]
+    text = random.choice([q for q in items if q != pick.get("text")] or items)
+    db.set_state("quote_pick", json.dumps({"date": today, "text": text}, ensure_ascii=False))
+    return text
+
+
 @app.get("/settings/calendars", response_class=HTMLResponse)
 def calendars_page(request: Request, msg: str = "", err: str = ""):
     cals = _calendars()
@@ -1527,6 +1565,7 @@ def _idle_png(battery_mv=None) -> Optional[bytes]:
         style=_style(),
         days=ambient.get_days(int(_display()["days"]), calendars=cals),
         calendars=cals,
+        quote=_quote(),
     )
     _idle_cache[db.panel.get()] = {"png": png, "at": now}
     return png

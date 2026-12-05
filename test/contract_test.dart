@@ -34,6 +34,7 @@ final objects = <String, List<Map<String, dynamic>> Function()>{
   'AdminUser': () => maps(sample('admin-users')),
   'InboxItem': () => maps(sample('inbox')),
   'CalendarFeed': () => maps(sample('calendars')),
+  'Quotes': () => maps(sample('quotes')),
   'PanelInfo': () => maps(sample('panel')),
 };
 

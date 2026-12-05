@@ -177,6 +177,17 @@ extension type CalendarFeed(Map<String, dynamic> j) {
   String get error => j['error'] as String? ?? '';
 }
 
+/// The rest screen's quotes: one after the date, a new one each day or on demand.
+extension type Quotes(Map<String, dynamic> j) {
+  List<String> get quotes => [for (final q in j['quotes'] as List? ?? const []) q as String];
+
+  /// What the screen shows today; empty with no quotes.
+  String get today => j['today'] as String? ?? '';
+
+  /// The longest quote the server takes.
+  int get max => j['max'] as int? ?? 100;
+}
+
 /// Whose the kitchen screen is: this book's, nobody's (it shows a code), or another book's.
 enum PanelState { mine, free, taken }
 

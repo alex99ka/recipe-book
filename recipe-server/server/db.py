@@ -239,7 +239,7 @@ PANEL_KEYS = {
     "calendars", "charged_at", "font_family", "font_scale", "force_idle", "idle_shown_date",
     "last_battery_mv", "last_keypress_at", "last_keypress_pin", "last_loaded_at",
     "last_press_at", "last_seen_at", "ota_until", "page_index", "page_slug", "panel_book",
-    "panel_pair_code", "panel_pair_until", "panel_prev_book", "recipe_scale", "ref_at",
+    "panel_pair_code", "panel_pair_until", "panel_prev_book", "quote_pick", "quotes", "recipe_scale", "ref_at",
     "ref_pct", "selected_at", "selected_slug", "showing",
 }
 
