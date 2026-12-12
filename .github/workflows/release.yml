@@ -142,6 +142,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # flutter-action unzips the SDK with Git Bash's unzip, gone from the runner image in Dec 2026
+      - name: unzip
+        shell: bash
+        run: command -v unzip || choco install unzip -y --no-progress
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
