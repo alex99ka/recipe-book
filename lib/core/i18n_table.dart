@@ -319,6 +319,7 @@ const translations = <String, (String, String)>{
   'כששולחים מתכון, ההערה פותחת שיחה ששניכם רואים בתוך המתכון': ('Когда отправляете рецепт, заметка открывает переписку, которую вы оба видите в рецепте', 'When you send a recipe, the note starts a conversation you both see inside the recipe'),
   'נשלח ל{0}': ('Отправлено: {0}', 'Sent to {0}'),
   'השליחה נכשלה': ('Отправка не удалась', 'Sending failed'),
+  'לא נשלח ל{0}': ('Не отправлено: {0}', 'Not sent to {0}'),
   '{0}\nבאתר, בכל טלפון, אייפד או מחשב: {1}\nלהתקנה באנדרואיד: https://github.com/{2}/releases/latest': ('{0}\nНа сайте, на любом телефоне, iPad или компьютере: {1}\nУстановка на Android: https://github.com/{2}/releases/latest', '{0}\nOn the web, on any phone, iPad or computer: {1}\nInstall on Android: https://github.com/{2}/releases/latest'),
   'הקישורים הועתקו': ('Ссылки скопированы', 'Links copied'),
   'דיווח על בעיה': ('Сообщить о проблеме', 'Report a problem'),

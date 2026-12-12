@@ -5,17 +5,18 @@ import '../recipes/api.dart';
 import 'friends_screen.dart';
 import '../core/i18n.dart';
 
-/// Picks a friend and a note, then [send]s a copy of a recipe or a whole
-/// cookbook. True once it went; with no friends yet it offers an invite.
+/// Picks one or more friends and a note, then [send]s a copy of a recipe or a
+/// whole cookbook to each. True once any went; with no friends yet it offers an invite.
 Future<bool> sendToFriend(
   BuildContext context, {
   required String title,
   required Future<void> Function(String uid, String note) send,
+  Future<List<Friend>> Function() load = Api.friends, // tests pass their own
 }) async {
   final messenger = ScaffoldMessenger.of(context);
   final List<Friend> friends;
   try {
-    friends = await Api.friends();
+    friends = await load();
   } catch (e) {
     showError(messenger, e, t('החברים לא נטענו'));
     return false;
@@ -38,7 +39,7 @@ Future<bool> sendToFriend(
     }
     return false;
   }
-  var to = friends.first;
+  final to = <String>{if (friends.length == 1) friends.first.uid};
   final note = TextEditingController();
   final go = await showDialog<bool>(
     context: context,
@@ -48,13 +49,12 @@ Future<bool> sendToFriend(
         content: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Text(t('החבר יקבל עותק משלו. שינויים שתעשו אחר כך לא יעברו אליו.')),
-            RadioGroup<String>(
-              groupValue: to.uid,
-              onChanged: (v) => set(() => to = friends.firstWhere((f) => f.uid == v)),
-              child: Column(children: [
-                for (final f in friends) RadioListTile<String>(title: Text(f.name), value: f.uid),
-              ]),
-            ),
+            for (final f in friends)
+              CheckboxListTile(
+                title: Text(f.name),
+                value: to.contains(f.uid),
+                onChanged: (v) => set(() => v == true ? to.add(f.uid) : to.remove(f.uid)),
+              ),
             TextField(
               controller: note,
               maxLength: 1000,
@@ -70,18 +70,29 @@ Future<bool> sendToFriend(
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(t('ביטול'))),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(t('שליחה'))),
+          FilledButton(
+              onPressed: to.isEmpty ? null : () => Navigator.pop(ctx, true), child: Text(t('שליחה'))),
         ],
       ),
     ),
   );
   if (go != true) return false;
-  try {
-    await send(to.uid, note.text.trim());
-    messenger.showSnackBar(SnackBar(content: Text(t('נשלח ל{0}', [to.name]))));
-    return true;
-  } catch (e) {
-    showError(messenger, e, t('השליחה נכשלה'));
-    return false;
+  final sent = <String>[];
+  Object? error;
+  final failed = <String>[];
+  for (final f in friends.where((f) => to.contains(f.uid))) {
+    try {
+      await send(f.uid, note.text.trim());
+      sent.add(f.name);
+    } catch (e) {
+      error ??= e;
+      failed.add(f.name);
+    }
   }
+  if (error != null) {
+    showError(messenger, error, t('לא נשלח ל{0}', [failed.join(', ')]));
+  } else {
+    messenger.showSnackBar(SnackBar(content: Text(t('נשלח ל{0}', [sent.join(', ')]))));
+  }
+  return sent.isNotEmpty;
 }
