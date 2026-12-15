@@ -16,6 +16,7 @@ background after a create, exactly as the web pages do it.
 """
 import base64
 import binascii
+from datetime import date
 import hashlib
 import io
 import ipaddress
@@ -711,6 +712,92 @@ def block_user(uid: str, body: Blocked, ctx: Ctx = Depends(_admin)):
         raise ApiError(422, "admin", "אי אפשר לחסום מנהל.")
     if not books.set_blocked(uid, body.blocked):
         raise ApiError(404, "not_found", "החשבון לא נמצא.")
+    return Response(status_code=204)
+
+
+# ---------- routes: pop-ups (both apps, at open) ----------
+
+POPUP_APPS = ("recipe", "todo")
+MAX_POPUP_TITLE, MAX_POPUP_BODY = 100, 2000
+
+
+class PopupBody(BaseModel):
+    title: str = ""
+    body: str
+    apps: list[str]
+    start: date
+    end: date
+
+
+def _popup_view(r: dict) -> dict:
+    return {"id": r["id"], "title": r["title"], "body": r["body"], "apps": list(r["apps"]),
+            "start": r["start_day"].isoformat(), "end": r["end_day"].isoformat()}
+
+
+def _popup_row(body: PopupBody) -> tuple:
+    title, text = body.title.strip(), body.body.strip()
+    apps = sorted(set(body.apps))
+    if not text:
+        raise ApiError(422, "empty", "כתבו את הטקסט של ההודעה.")
+    if len(title) > MAX_POPUP_TITLE or len(text) > MAX_POPUP_BODY:
+        raise ApiError(422, "too_long", f"כותרת עד {MAX_POPUP_TITLE} תווים, טקסט עד {MAX_POPUP_BODY}.")
+    if not apps or any(a not in POPUP_APPS for a in apps):
+        raise ApiError(422, "bad_apps", "בחרו לפחות אפליקציה אחת.")
+    if body.end < body.start:
+        raise ApiError(422, "bad_dates", "תאריך הסיום לפני תאריך ההתחלה.")
+    return title, text, apps, body.start, body.end
+
+
+_POPUP_COLS = "id, title, body, apps, start_day, end_day"
+
+
+@router.get("/popups")
+def popups(app: str = ""):
+    """Public, before sign-in too (a shutdown notice must reach everyone): the
+    pop-ups active today for one app, oldest start first."""
+    if app not in POPUP_APPS:
+        raise ApiError(422, "bad_app", "app=recipe או app=todo.")
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            f"SELECT {_POPUP_COLS} FROM popups WHERE %s = ANY(apps) "
+            "AND (now() AT TIME ZONE 'Asia/Jerusalem')::date BETWEEN start_day AND end_day "
+            "ORDER BY start_day, id", (app,)).fetchall()
+    return [_popup_view(r) for r in rows]
+
+
+@router.get("/admin/popups")
+def all_popups(ctx: Ctx = Depends(_admin)):
+    """Every pop-up, past and future too, newest start first."""
+    with db.get_conn() as conn:
+        rows = conn.execute(f"SELECT {_POPUP_COLS} FROM popups ORDER BY start_day DESC, id DESC").fetchall()
+    return [_popup_view(r) for r in rows]
+
+
+@router.post("/popups", status_code=201)
+def add_popup(body: PopupBody, ctx: Ctx = Depends(_admin)):
+    with db.get_conn() as conn:
+        r = conn.execute(
+            f"INSERT INTO popups (title, body, apps, start_day, end_day) VALUES (%s, %s, %s, %s, %s) "
+            f"RETURNING {_POPUP_COLS}", _popup_row(body)).fetchone()
+    return _popup_view(r)
+
+
+@router.patch("/popups/{popup_id}")
+def edit_popup(popup_id: int, body: PopupBody, ctx: Ctx = Depends(_admin)):
+    with db.get_conn() as conn:
+        r = conn.execute(
+            "UPDATE popups SET title = %s, body = %s, apps = %s, start_day = %s, end_day = %s "
+            f"WHERE id = %s RETURNING {_POPUP_COLS}", (*_popup_row(body), popup_id)).fetchone()
+    if not r:
+        raise ApiError(404, "not_found", "ההודעה לא נמצאה.")
+    return _popup_view(r)
+
+
+@router.delete("/popups/{popup_id}", status_code=204)
+def delete_popup(popup_id: int, ctx: Ctx = Depends(_admin)):
+    with db.get_conn() as conn:
+        if not conn.execute("DELETE FROM popups WHERE id = %s", (popup_id,)).rowcount:
+            raise ApiError(404, "not_found", "ההודעה לא נמצאה.")
     return Response(status_code=204)
 
 

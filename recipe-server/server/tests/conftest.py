@@ -246,7 +246,7 @@ def client(mealie_fake):
 def clean(client, mealie_fake):
     with db.get_conn() as conn:
         conn.execute("TRUNCATE books, book_recipes, book_usage, app_users, translations, lang_translations, term_translations, friend_aliases, "
-                     "prices, ratings, state, friend_invites, friendships, recipe_comments, push_tokens CASCADE")
+                     "prices, ratings, state, friend_invites, friendships, recipe_comments, push_tokens, popups CASCADE")
     mealie_fake.recipes.clear()
     mealie_fake.images.clear()
     api.limiter.reset()

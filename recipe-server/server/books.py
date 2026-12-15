@@ -178,6 +178,16 @@ CREATE TABLE IF NOT EXISTS friend_aliases (
     alias     TEXT NOT NULL,
     PRIMARY KEY (owner_uid, uid)
 );
+-- Pop-ups both apps show at open (api.popups), written by the admin.
+-- Shown from the start of start_day to the end of end_day, Israel time.
+CREATE TABLE IF NOT EXISTS popups (
+    id        BIGSERIAL PRIMARY KEY,
+    title     TEXT NOT NULL DEFAULT '',
+    body      TEXT NOT NULL,
+    apps      TEXT[] NOT NULL,
+    start_day DATE NOT NULL,
+    end_day   DATE NOT NULL CHECK (end_day >= start_day)
+);
 """
 
 

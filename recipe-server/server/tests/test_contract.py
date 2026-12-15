@@ -2,10 +2,10 @@
 read from this server, saved as JSON in tests/contract/ from the real routes.
 
 The app's test (recipe-book test/contract_test.dart) checks every field its
-models read is in these samples; the to-do app does the same for import.json.
+models read is in these samples; the to-do app does the same for import.json and popups.json.
 This test fails when an answer's shape (keys and value types) moves away from
 the saved sample. After a deliberate change, rerun it with UPDATE_CONTRACT=1
-and commit the new samples (tell the to-do app in OPERATION.md if import.json
+and commit the new samples (tell the to-do app in OPERATION.md if import.json or popups.json
 changed).
 """
 import json
@@ -59,6 +59,9 @@ def test_contract_samples(client, mealie_fake, monkeypatch):
                        headers=h).status_code == 201
     assert client.post("/api/v1/quotes", json={"text": "לאט ובטוח"}, headers=h).status_code == 201
     client.get("/api/v1/me", headers=auth("tok-admin"))
+    assert client.post("/api/v1/popups", headers=auth("tok-admin"), json={
+        "title": "חג שמח", "body": "המטבח סגור ביום שישי.", "apps": ["recipe", "todo"],
+        "start": "2000-01-01", "end": "2099-12-31"}).status_code == 201
 
     url = client.post(f"/api/v1/recipes/{rid}/shopping-list", json={"lines": ["4 עגבניות"]},
                       headers=h).json()["url"]
@@ -82,6 +85,7 @@ def test_contract_samples(client, mealie_fake, monkeypatch):
         "quotes": get("/quotes"),
         "admin-users": get("/admin/users", auth("tok-admin")),
         "notify": get("/me/notify"),
+        "popups": client.get("/api/v1/popups?app=todo"),        # public, also for the to-do app
     }
     samples = {name: a.json() for name, a in answers.items()}
     assert all(a.status_code == 200 for a in answers.values()), \

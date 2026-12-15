@@ -151,6 +151,18 @@ extension type AdminUser(Map<String, dynamic> j) {
   List<Map<String, dynamic>> get books => (j['books'] as List).cast<Map<String, dynamic>>();
 }
 
+/// A message both apps show at open, between [start] and [end] (days, Israel time).
+extension type Popup(Map<String, dynamic> j) {
+  int get id => j['id'] as int;
+  String get title => j['title'] as String? ?? '';
+  String get body => j['body'] as String? ?? '';
+
+  /// 'recipe', 'todo' or both.
+  List<String> get apps => [for (final a in j['apps'] as List? ?? const []) a as String];
+  DateTime get start => DateTime.parse(j['start'] as String);
+  DateTime get end => DateTime.parse(j['end'] as String);
+}
+
 /// Something a friend sent. The copies are already in the book.
 extension type InboxItem(Map<String, dynamic> j) {
   int get id => j['id'] as int;

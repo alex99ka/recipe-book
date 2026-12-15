@@ -20,6 +20,7 @@ import '../core/web_update.dart';
 import '../recipes/api.dart';
 import '../recipes/links.dart';
 import 'admin_screen.dart';
+import 'popups_screen.dart';
 import 'avatar.dart';
 import 'shared_book.dart';
 import 'export_dialog.dart';
@@ -629,7 +630,7 @@ class _SettingsPageState extends State<SettingsPage> {
         _Section(
           t('ניהול'),
           icon: Icons.admin_panel_settings_outlined,
-          searchTerms: ['ניהול משתמשים'],
+          searchTerms: ['ניהול משתמשים', 'הודעות קופצות'],
         ),
         ListTile(
           leading: const Icon(Icons.admin_panel_settings_outlined),
@@ -638,6 +639,15 @@ class _SettingsPageState extends State<SettingsPage> {
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute<void>(builder: (_) => const AdminScreen()),
+          ),
+        ),
+        ListTile(
+          leading: const Icon(Icons.campaign_outlined),
+          title: Text(t('הודעות קופצות')),
+          subtitle: Text(t('הודעה לזמן מוגבל כשפותחים את האפליקציות')),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(builder: (_) => const PopupsScreen()),
           ),
         ),
       ],

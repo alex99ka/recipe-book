@@ -277,6 +277,29 @@ abstract final class Api {
   static Future<void> setBlocked(String uid, bool blocked) =>
       server('PUT', '/admin/users/${_q(uid)}/blocked', {'blocked': blocked});
 
+  /// Every pop-up, past and future too, newest start first.
+  static Future<List<Popup>> allPopups() async =>
+      [for (final p in await server('GET', '/admin/popups') as List) Popup(p as Map<String, dynamic>)];
+
+  static Map<String, dynamic> _popup(String title, String body, Set<String> apps, DateTime start, DateTime end) => {
+        'title': title,
+        'body': body,
+        'apps': apps.toList(),
+        'start': _day(start),
+        'end': _day(end),
+      };
+
+  static String _day(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  static Future<void> addPopup(String title, String body, Set<String> apps, DateTime start, DateTime end) =>
+      server('POST', '/popups', _popup(title, body, apps, start, end));
+
+  static Future<void> editPopup(int id, String title, String body, Set<String> apps, DateTime start, DateTime end) =>
+      server('PATCH', '/popups/$id', _popup(title, body, apps, start, end));
+
+  static Future<void> deletePopup(int id) => server('DELETE', '/popups/$id');
+
   static Future<List<InboxItem>> inbox() async =>
       [for (final i in await server('GET', '/inbox') as List) InboxItem(i as Map<String, dynamic>)];
 

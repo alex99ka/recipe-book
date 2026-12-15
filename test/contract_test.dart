@@ -35,6 +35,7 @@ final objects = <String, List<Map<String, dynamic>> Function()>{
   'InboxItem': () => maps(sample('inbox')),
   'CalendarFeed': () => maps(sample('calendars')),
   'Quotes': () => maps(sample('quotes')),
+  'Popup': () => maps(sample('popups')),
   'PanelInfo': () => maps(sample('panel')),
 };
 
