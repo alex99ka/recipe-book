@@ -438,7 +438,7 @@ def nutrition(ingredients: list[str], servings: str) -> Nutrition:
     a lab result, so Opus would add cost without adding truth."""
     response = client.messages.parse(
         model=LANG_MODEL,
-        max_tokens=1024,
+        max_tokens=4096,         # 1024 cut a fifth of the answers off mid-JSON
         system=NUTRITION_PROMPT,
         messages=[{"role": "user", "content": f"Servings: {servings or '(not stated)'}\n\nIngredients:\n"
                    + "\n".join(f"- {x}" for x in ingredients)}],
