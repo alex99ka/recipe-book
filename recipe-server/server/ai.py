@@ -409,3 +409,39 @@ def grocery_list(ingredients: list[str]) -> GroceryList:
         output_format=GroceryList,
     )
     return response.parsed_output
+
+
+class Nutrition(BaseModel):
+    calories: float
+    protein: float        # grams
+    carbs: float          # grams
+    fat: float            # grams
+    fiber: float          # grams
+    sugar: float          # grams
+    sodium: float         # milligrams
+
+
+NUTRITION_PROMPT = (
+    "You estimate the nutritional values of ONE serving of a home recipe. "
+    "Given the ingredient lines and the number of servings, estimate the whole "
+    "dish from standard food composition data (as eaten: raw weights for raw "
+    "ingredients, oil for frying mostly absorbed only if deep-fried), then "
+    "divide by the servings. If servings is missing, assume a sensible number "
+    "for this dish. Lines like 'salt and pepper to taste' count as a small "
+    "pinch. Return calories in kcal, sodium in milligrams, everything else in "
+    "grams, each rounded to a whole number."
+)
+
+
+def nutrition(ingredients: list[str], servings: str) -> Nutrition:
+    """Per-serving estimate. Sonnet: an estimate from common food data, not
+    a lab result, so Opus would add cost without adding truth."""
+    response = client.messages.parse(
+        model=LANG_MODEL,
+        max_tokens=1024,
+        system=NUTRITION_PROMPT,
+        messages=[{"role": "user", "content": f"Servings: {servings or '(not stated)'}\n\nIngredients:\n"
+                   + "\n".join(f"- {x}" for x in ingredients)}],
+        output_format=Nutrition,
+    )
+    return response.parsed_output

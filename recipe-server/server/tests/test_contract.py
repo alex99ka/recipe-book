@@ -44,6 +44,8 @@ def test_contract_samples(client, mealie_fake, monkeypatch):
             steps=["Chop.", "Cook 20 minutes."])
     db.upsert_translation(r["slug"], "מרק", "בצל 1\nעגבניות 2", "קוצצים.\nמבשלים 20 דקות.", "2",
                           "20 דקות", r["updatedAt"])
+    mealie_fake.set_nutrition(r["slug"], {"calories": 120, "protein": 3, "carbs": 18, "fat": 4,
+                                          "fiber": 4, "sugar": 9, "sodium": 300})
     db.set_prices(r["id"], [{"line": "בצל 1", "price": 2.5}, {"line": "עגבניות 2", "price": None}])
     rid = r["id"]
     client.put(f"/api/v1/recipes/{rid}/rating", json={"stars": 4.5}, headers=h)

@@ -25,6 +25,7 @@ final objects = <String, List<Map<String, dynamic>> Function()>{
   'Shelf': () => [...maps(sample('cookbooks')), ...maps(sample('collections'))],
   'PriceLine': () => maps(sample('recipe')['prices']),
   'Cost': () => maps(sample('recipe')['cost']),
+  'Nutrition': () => maps(sample('recipe')['nutrition']),
   'Recipe': () => maps(sample('recipe')),
   'Comment': () => [
     for (final n in ['comments', 'comments-sent']) ...maps(sample(n)['comments']),

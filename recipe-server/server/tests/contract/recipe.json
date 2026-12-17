@@ -58,5 +58,14 @@
   "book": "household:h1:2026-01-01T00:00:00+00:00",
   "collections": [
     1
-  ]
+  ],
+  "nutrition": {
+    "calories": 120.0,
+    "protein": 3.0,
+    "carbs": 18.0,
+    "fat": 4.0,
+    "fiber": 4.0,
+    "sugar": 9.0,
+    "sodium": 300.0
+  }
 }

@@ -278,3 +278,34 @@ def ingredient_lines(recipe: dict) -> list[str]:
 def instruction_lines(recipe: dict) -> list[str]:
     """Flatten Mealie's structured steps to plain text lines."""
     return [step["text"] for step in recipe.get("recipeInstructions", []) if step.get("text")]
+
+
+# Mealie's own nutrition fields (strings, per serving); ours -> theirs.
+NUTRITION_KEYS = {
+    "calories": "calories", "protein": "proteinContent", "carbs": "carbohydrateContent",
+    "fat": "fatContent", "fiber": "fiberContent", "sugar": "sugarContent", "sodium": "sodiumContent",
+}
+
+
+def set_nutrition(slug: str, values: dict) -> None:
+    """Store per-serving values in Mealie's nutrition block, so a copy keeps them."""
+    recipe = get_recipe(slug)
+    recipe["nutrition"] = {**(recipe.get("nutrition") or {}),
+                           **{NUTRITION_KEYS[k]: str(round(v)) for k, v in values.items()}}
+    settings = recipe.get("settings") or {}
+    settings["showNutrition"] = True
+    recipe["settings"] = settings
+    resp = _session.put(f"{MEALIE_URL}/api/recipes/{slug}", json=recipe, timeout=30)
+    resp.raise_for_status()
+
+
+def nutrition_of(recipe: dict) -> Optional[dict]:
+    """Ours from Mealie's, or None when it was never estimated."""
+    n = recipe.get("nutrition") or {}
+    out = {}
+    for ours, theirs in NUTRITION_KEYS.items():
+        try:
+            out[ours] = float(n.get(theirs))
+        except (TypeError, ValueError):
+            return None
+    return out

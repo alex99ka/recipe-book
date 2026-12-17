@@ -186,7 +186,22 @@ def _ensure_translated(slug: str) -> dict:
         stamp,
     )
     _clear_cache(slug)
+    # Same trigger as the Hebrew: new recipe or changed lines.
+    _estimate_nutrition(slug, translation.ingredients_he, translation.servings_he or servings)
     return db.get_translation(slug)
+
+
+def _estimate_nutrition(slug: str, ingredients: list[str], servings: str) -> bool:
+    """Per-serving nutrition into Mealie. Never fails the caller: the recipe
+    is fine without it, and the backfill script fills gaps later."""
+    if not ingredients:
+        return False
+    try:
+        mealie_client.set_nutrition(slug, ai.nutrition(ingredients, servings).model_dump())
+        return True
+    except Exception as e:
+        print(f"nutrition failed for {slug}: {e}")
+        return False
 
 
 _warming: set[str] = set()

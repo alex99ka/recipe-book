@@ -119,6 +119,10 @@ class FakeMealie:
     def set_source_url(self, slug, url):
         self.recipes[slug]["orgURL"] = url
 
+    def set_nutrition(self, slug, values):
+        self.recipes[slug]["nutrition"] = {
+            mealie_client.NUTRITION_KEYS[k]: str(round(v)) for k, v in values.items()}
+
     def delete_recipe(self, slug):
         if slug not in self.recipes:
             raise self._err(404)
@@ -210,7 +214,7 @@ def client(mealie_fake):
     from fastapi.testclient import TestClient
     mp = pytest.MonkeyPatch()
     for name in ("list_all_recipes", "get_recipe", "create_from_url", "create_recipe",
-                 "fill_recipe", "rename_recipe", "duplicate_recipe", "set_organizers", "set_source_url",
+                 "fill_recipe", "rename_recipe", "duplicate_recipe", "set_organizers", "set_source_url", "set_nutrition",
                  "delete_recipe", "set_recipe_image", "fetch_image"):
         mp.setattr(mealie_client, name, getattr(mealie_fake, name))
 
@@ -230,6 +234,8 @@ def client(mealie_fake):
     mp.setattr(ai, "translate_texts", fake_translate_texts)
     mp.setattr(ai, "parse_recipe", fake_parse)
     mp.setattr(ai, "grocery_list", fake_grocery)
+    mp.setattr(ai, "nutrition", lambda lines, servings: ai.Nutrition(
+        calories=350, protein=12, carbs=40, fat=15, fiber=5, sugar=6, sodium=480))
     # No DNS in tests: the made-up hosts count as public, everything else is really checked.
     real_public = netguard.public_url
     mp.setattr(netguard, "public_url", lambda url: url.split("/")[2].endswith(

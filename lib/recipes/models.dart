@@ -77,6 +77,17 @@ extension type Cost(Map<String, dynamic> j) {
   int get stale => j['stale'] as int? ?? 0;
 }
 
+/// Per serving, estimated by the server: kcal, sodium in mg, the rest in g.
+extension type Nutrition(Map<String, dynamic> j) {
+  double get calories => (j['calories'] as num).toDouble();
+  double get protein => (j['protein'] as num).toDouble();
+  double get carbs => (j['carbs'] as num).toDouble();
+  double get fat => (j['fat'] as num).toDouble();
+  double get fiber => (j['fiber'] as num).toDouble();
+  double get sugar => (j['sugar'] as num).toDouble();
+  double get sodium => (j['sodium'] as num).toDouble();
+}
+
 extension type Recipe(Map<String, dynamic> j) implements Summary {
   List<String> get steps => _strings(j['steps']);
   String get servings => j['servings'] as String? ?? '';
@@ -92,6 +103,8 @@ extension type Recipe(Map<String, dynamic> j) implements Summary {
   List<PriceLine> get prices =>
       [for (final p in j['prices'] as List? ?? const []) PriceLine(p as Map<String, dynamic>)];
   Cost? get cost => j['cost'] == null ? null : Cost(j['cost'] as Map<String, dynamic>);
+  Nutrition? get nutrition =>
+      j['nutrition'] == null ? null : Nutrition(j['nutrition'] as Map<String, dynamic>);
   bool get translating => j['translating'] == true;
   List<int> get collections => [for (final c in j['collections'] as List? ?? const []) c as int];
 }

@@ -129,6 +129,23 @@ def test_detail_translates_in_background(client, mealie_fake, monkeypatch):
     assert second["ingredients"] == ["עב:1 onion"] and second["steps"] == ["עב:Cook."]
 
 
+def test_nutrition_comes_with_the_translation_and_again_after_an_edit(client, mealie_fake, monkeypatch):
+    import ai
+    calls = []
+    monkeypatch.setattr(ai, "nutrition", lambda lines, servings: calls.append(lines) or ai.Nutrition(
+        calories=350.4, protein=12, carbs=40, fat=15, fiber=5, sugar=6, sodium=480))
+    r = own(mealie_fake, "Soup", ingredients=["1 onion"], steps=["Cook."])
+    h = auth("tok-alex")
+    assert client.get(f"/api/v1/recipes/{r['id']}", headers=h).json()["nutrition"] is None
+    assert wait_for(lambda: client.get(f"/api/v1/recipes/{r['id']}", headers=h).json()["nutrition"])
+    n = client.get(f"/api/v1/recipes/{r['id']}", headers=h).json()["nutrition"]
+    assert n == {"calories": 350, "protein": 12, "carbs": 40, "fat": 15, "fiber": 5, "sugar": 6, "sodium": 480}
+    assert calls == [["עב:1 onion"]]                   # from the Hebrew (metric) lines
+    client.patch(f"/api/v1/recipes/{r['id']}", json={"ingredients": ["2 onions"]}, headers=h)
+    client.get(f"/api/v1/recipes/{r['id']}", headers=h)       # the next open re-translates
+    assert wait_for(lambda: len(calls) == 2)
+
+
 def test_search_filter_and_cookbook(client, mealie_fake):
     own(mealie_fake, "Pad Thai", tags=["סדנת תאילנד"], cats=["עיקריות"])
     own(mealie_fake, "Toast", tags=["בוקר"])

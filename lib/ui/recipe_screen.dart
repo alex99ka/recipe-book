@@ -305,6 +305,7 @@ class _RecipeScreenState extends State<RecipeScreen> {
                             ? t('בלי מחיר')
                             : null),
           if (r.cost case final c?) _CostBox(c, factor: _factor),
+          if (r.nutrition case final n?) _NutritionBox(n),
           const SizedBox(height: 16),
           TourTarget(
             'recipe.book',
@@ -482,6 +483,41 @@ class _Bullet extends StatelessWidget {
           ),
         ]),
       );
+}
+
+/// Per serving, so ×2 or ×½ doesn't change it.
+class _NutritionBox extends StatelessWidget {
+  const _NutritionBox(this.n);
+  final Nutrition n;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final muted = TextStyle(color: scheme.onSurfaceVariant);
+    const big = TextStyle(fontSize: 18, fontWeight: FontWeight.w600);
+    Widget cell(String label, double v, String unit) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [Text(t(label), style: muted), Text('${v.round()} ${t(unit)}', style: big)],
+        );
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: scheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(8)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(t('ערכים תזונתיים למנה (הערכה)'), style: muted),
+        const SizedBox(height: 8),
+        Wrap(spacing: 24, runSpacing: 8, children: [
+          cell('קלוריות', n.calories, 'קק״ל'),
+          cell('חלבון', n.protein, 'ג׳'),
+          cell('פחמימות', n.carbs, 'ג׳'),
+          cell('שומן', n.fat, 'ג׳'),
+          cell('סיבים', n.fiber, 'ג׳'),
+          cell('סוכר', n.sugar, 'ג׳'),
+          cell('נתרן', n.sodium, 'מ״ג'),
+        ]),
+      ]),
+    );
+  }
 }
 
 class _CostBox extends StatelessWidget {

@@ -979,6 +979,7 @@ def _detail(r: dict, row: dict, lang: str = "he") -> dict:
         "sourceSteps": mealie_client.instruction_lines(r),
         "prices": prices,
         "cost": pricing.summary(prices, servings),
+        "nutrition": mealie_client.nutrition_of(r),   # per serving; None until estimated
         "translating": (not tr and _translating(r["slug"])) or (r["slug"], lang) in _lang_now,
         "copiedFrom": row.get("copied_from"),
         "book": row["book_key"],
