@@ -27,6 +27,11 @@ Future<dynamic> server(
   return _send(req, timeout: timeout);
 }
 
+/// A GET read in [lang] ('he' = the Hebrew master copy), whatever the app's language.
+Future<dynamic> serverIn(String lang, String path) =>
+    _send(http.Request('GET', Uri.parse('${AppConfig.serverUrl}$path')),
+        timeout: const Duration(seconds: 30), lang: lang);
+
 /// Reading a photo, a PDF or a cooking video takes the server up to two minutes.
 const slowCall = Duration(seconds: 150);
 
@@ -59,12 +64,13 @@ String mimeOf(String fileName) => switch (fileName.split('.').last.toLowerCase()
       _ => 'application/octet-stream',
     };
 
-Future<dynamic> _send(http.BaseRequest req, {required Duration timeout}) async {
+Future<dynamic> _send(http.BaseRequest req, {required Duration timeout, String? lang}) async {
   // Refreshing the token is a call to Google too: it gets a deadline like any other.
   final token = await FirebaseAuth.instance.currentUser
       ?.getIdToken()
       .timeout(const Duration(seconds: 20));
   req.headers.addAll(serverHeaders);
+  if (lang != null) lang == 'he' ? req.headers.remove('X-Lang') : req.headers['X-Lang'] = lang;
   if (token != null) req.headers['Authorization'] = 'Bearer $token';
   final http.Response res;
   try {

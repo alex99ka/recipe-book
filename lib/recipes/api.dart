@@ -160,6 +160,10 @@ abstract final class Api {
       Recipe(await cached('recipe.$id', () => server('GET', '/recipes/${_q(id)}'), recipe: true)
           as Map<String, dynamic>);
 
+  /// The recipe in [lang], uncached (the export's language); `translating` while the server makes it.
+  static Future<Recipe> recipeIn(String id, String lang) async =>
+      Recipe(await serverIn(lang, '/recipes/${_q(id)}') as Map<String, dynamic>);
+
   static Future<Comments> comments(String id) async =>
       Comments(await server('GET', '/recipes/${_q(id)}/comments') as Map<String, dynamic>);
 

@@ -43,6 +43,16 @@ void main() {
     expect(md, endsWith('[מקור](https://example.com/shakshuka)'));
   });
 
+  test('the file\'s words follow the export language, not the app\'s', () async {
+    expect(recipeText(_recipe, _lines, lang: 'en'), contains('Serves 4 · 30 דקות\n\nIngredients\n'));
+    expect(recipeText(_recipe, _lines, lang: 'en'), endsWith('Source: https://example.com/shakshuka'));
+    final md = recipeMarkdown(_recipe, _lines, lang: 'ru');
+    expect(md, contains('## Ингредиенты'));
+    expect(md, contains('## Приготовление'));
+    final font = File('assets/fonts/Rubik.ttf').readAsBytesSync();
+    expect(String.fromCharCodes((await recipePdf(_recipe, _lines, font: font, lang: 'en')).take(5)), '%PDF-');
+  });
+
   test('a recipe as PDF, with the photo and without one it cannot read', () async {
     final font = File('assets/fonts/Rubik.ttf').readAsBytesSync();
     final photo = File('assets/icon.png').readAsBytesSync();

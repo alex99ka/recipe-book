@@ -389,7 +389,7 @@ class _RecipeScreenState extends State<RecipeScreen> {
           IconButton(
               tooltip: t('ייצוא (PDF, טקסט, Markdown)'),
               icon: const Icon(Icons.ios_share),
-              onPressed: () => exportRecipeFile(context, r, _lines)),
+              onPressed: () => exportRecipeFile(context, r, _factor)),
         if (r != null)
           TourTarget(
             'recipe.edit',

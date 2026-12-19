@@ -10,6 +10,8 @@ import 'package:share_plus/share_plus.dart';
 import '../core/errors.dart';
 import '../recipes/api.dart';
 import '../recipes/export.dart';
+import '../recipes/scaling.dart';
+import '../core/settings_store.dart';
 import 'recipe_widgets.dart';
 import '../core/i18n.dart';
 
@@ -81,15 +83,30 @@ Future<void> _handOver(
   }
 }
 
-/// The recipe page's "ייצוא": PDF (with the photo), text or Markdown.
-Future<void> exportRecipeFile(BuildContext context, Recipe r, List<String> lines) async {
+/// The recipe page's "ייצוא": PDF (with the photo), text or Markdown, in the
+/// app's language or another one; [factor] is the scale shown (×1/×2/×3).
+Future<void> exportRecipeFile(BuildContext context, Recipe r, num factor) async {
   final messenger = ScaffoldMessenger.of(context);
   final kind = await showItemMenu(context, t('ייצוא המתכון'), [
     (Icons.picture_as_pdf_outlined, t('PDF עם התמונה')),
     (Icons.notes, t('טקסט (TXT)')),
     (Icons.code, 'Markdown (MD)'),
   ]);
-  if (kind == null) return;
+  if (kind == null || !context.mounted) return;
+  final app = SettingsStore.instance.lang;
+  final order = [app, for (final l in languages.keys) if (l != app) l];
+  final pick = await showItemMenu(context, t('שפת הייצוא'), [
+    for (final l in order)
+      (Icons.translate, l == app ? '${languages[l]} · ${t('שפת האפליקציה')}' : languages[l]!),
+  ]);
+  if (pick == null || !context.mounted) return;
+  final lang = order[pick];
+  if (lang != app) {
+    final other = await _recipeIn(context, r.id, lang);
+    if (other == null) return;
+    r = other;
+  }
+  final lines = [for (final p in r.prices) scaleIngredient(p.line, factor)];
   // Hebrew file names are fine on every system; only what breaks paths goes.
   final cleaned = r.title.replaceAll(RegExp(r'[\\/:*?"<>|]'), ' ').trim();
   final name = cleaned.isEmpty ? 'recipe' : cleaned;
@@ -100,16 +117,65 @@ Future<void> exportRecipeFile(BuildContext context, Recipe r, List<String> lines
           '$name.pdf',
           await recipePdf(r, lines,
               font: (await rootBundle.load('assets/fonts/Rubik.ttf')).buffer.asUint8List(),
-              photo: await _photo(r)),
+              photo: await _photo(r),
+              lang: lang),
           'application/pdf'),
-      1 => _named('$name.txt', utf8.encode(recipeText(r, lines)), 'text/plain'),
-      _ => _named('$name.md', utf8.encode(recipeMarkdown(r, lines)), 'text/markdown'),
+      1 => _named('$name.txt', utf8.encode(recipeText(r, lines, lang: lang)), 'text/plain'),
+      _ => _named('$name.md', utf8.encode(recipeMarkdown(r, lines, lang: lang)), 'text/markdown'),
     };
   } catch (e) {
     showError(messenger, e, t('הייצוא נכשל'));
     return;
   }
   await _handOver(messenger, [file], r.title);
+}
+
+/// The recipe in [lang]: the server's saved copy at once, or it translates
+/// once (in the background) while this waits, up to two minutes. Null when
+/// cancelled, failed or still not ready.
+Future<Recipe?> _recipeIn(BuildContext context, String id, String lang) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final nav = Navigator.of(context);
+  var cancelled = false;
+  showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (c) => AlertDialog(
+      content: Row(children: [
+        const CircularProgressIndicator(),
+        const SizedBox(width: 16),
+        Expanded(child: Text(t('מכין את המתכון: {0}…', [languages[lang]]))),
+      ]),
+      actions: [
+        TextButton(
+            onPressed: () {
+              cancelled = true;
+              Navigator.pop(c);
+            },
+            child: Text(t('ביטול'))),
+      ],
+    ),
+  );
+  try {
+    for (var i = 0; i < 40 && !cancelled; i++) {
+      final r = await Api.recipeIn(id, lang);
+      if (r.translated && !r.translating) {
+        if (!cancelled) nav.pop();
+        return cancelled ? null : r;
+      }
+      await Future<void>.delayed(const Duration(seconds: 3));
+    }
+    if (!cancelled) {
+      nav.pop();
+      messenger.showSnackBar(SnackBar(content: Text(t('התרגום עוד לא מוכן. נסו שוב בעוד דקה.'))));
+    }
+  } catch (e) {
+    if (!cancelled) {
+      nav.pop();
+      showError(messenger, e, t('הייצוא נכשל'));
+    }
+  }
+  return null;
 }
 
 /// The recipe's photo, or null: a PDF without it beats no PDF.
