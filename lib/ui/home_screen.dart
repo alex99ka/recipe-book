@@ -19,6 +19,7 @@ import '../recipes/offline.dart';
 import 'add_recipe_screen.dart';
 import 'avatar.dart';
 import 'cook_together_screen.dart';
+import 'popup_dialog.dart';
 import 'recipe_screen.dart';
 import 'cookbook_screen.dart';
 import 'inbox_screen.dart';
@@ -131,6 +132,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _afterFirstLoad() async {
+    await popupsAtOpen;
     if (!mounted || _error != null) return;
     await askAvatarOnce(context);
     if (!mounted) return;

@@ -203,8 +203,8 @@ abstract final class Api {
       server('POST', '/recipes/${_q(id)}/send', {'to': to, 'note': note});
 
   /// [thread]: a copy of this recipe, to answer in the conversation with that friend.
-  static Future<void> addComment(String id, String body, {String? thread}) =>
-      server('POST', '/recipes/${_q(id)}/comments', {'body': body, 'thread': ?thread});
+  static Future<void> addComment(String id, String body, {String? thread, String? kind}) =>
+      server('POST', '/recipes/${_q(id)}/comments', {'body': body, 'thread': ?thread, 'kind': ?kind});
 
   static Future<void> deleteComment(int id) => server('DELETE', '/comments/$id');
 
@@ -280,6 +280,12 @@ abstract final class Api {
 
   static Future<void> setBlocked(String uid, bool blocked) =>
       server('PUT', '/admin/users/${_q(uid)}/blocked', {'blocked': blocked});
+
+  /// The pop-ups active today, oldest start first; answered before sign-in too.
+  static Future<List<Popup>> popups() async => [
+        for (final p in await server('GET', '/popups?app=recipe', null, const Duration(seconds: 10)) as List)
+          Popup(p as Map<String, dynamic>)
+      ];
 
   /// Every pop-up, past and future too, newest start first.
   static Future<List<Popup>> allPopups() async =>

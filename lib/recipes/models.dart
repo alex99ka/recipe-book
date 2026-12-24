@@ -113,6 +113,9 @@ extension type Comment(Map<String, dynamic> j) {
   int get id => j['id'] as int;
   String get author => j['author'] as String? ?? '';
   String get body => j['body'] as String? ?? '';
+
+  /// A tip for the recipe, shown in its own section.
+  bool get isSuggestion => j['kind'] == 'suggestion';
   bool get mine => j['mine'] == true;
   String get uid => j['uid'] as String? ?? '';
   int? get avatar => j['avatar'] as int?;

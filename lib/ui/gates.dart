@@ -12,6 +12,7 @@ import '../core/update.dart';
 import '../core/web_update.dart';
 import '../recipes/invite.dart';
 import 'home_screen.dart';
+import 'popup_dialog.dart';
 import 'sign_in_screen.dart';
 import 'skeleton.dart';
 import '../core/i18n.dart';
@@ -30,6 +31,12 @@ class _GatesState extends State<Gates> {
   // Kept, not made per build: a new stream on every rebuild shows the skeleton,
   // rebuilds the access gate, calls /me, notifies, rebuilds… forever.
   final _authChanges = FirebaseAuth.instance.authStateChanges();
+
+  @override
+  void initState() {
+    super.initState();
+    showPopupsAtOpen(context); // before sign-in too
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(

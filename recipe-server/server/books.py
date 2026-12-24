@@ -136,6 +136,8 @@ CREATE TABLE IF NOT EXISTS recipe_comments (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS recipe_comments_recipe ON recipe_comments (recipe_id, created_at);
+-- 'comment' or 'suggestion' (a tip for the recipe, shown in its own section).
+ALTER TABLE recipe_comments ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'comment';
 
 -- Push notifications (push.py): each device's FCM token, and the per-type
 -- switches ({"comments": false}; a missing type is on).
@@ -347,17 +349,17 @@ def comments_on(recipe_ids: list[str]) -> list[dict]:
         return []
     with db.get_conn() as conn:
         return conn.execute(
-            "SELECT c.id, c.recipe_id, c.uid, c.body, c.created_at, u.avatar, "
+            "SELECT c.id, c.recipe_id, c.uid, c.body, c.kind, c.created_at, u.avatar, "
             "  coalesce(nullif(u.display_name, ''), nullif(u.name, ''), u.email, '') AS author "
             "FROM recipe_comments c LEFT JOIN app_users u ON u.uid = c.uid "
             "WHERE c.recipe_id = ANY(%s) ORDER BY c.created_at, c.id", (recipe_ids,)).fetchall()
 
 
-def add_comment(recipe_id: str, uid: str, body: str) -> int:
+def add_comment(recipe_id: str, uid: str, body: str, kind: str = "comment") -> int:
     with db.get_conn() as conn:
         return conn.execute(
-            "INSERT INTO recipe_comments (recipe_id, uid, body) VALUES (%s, %s, %s) RETURNING id",
-            (recipe_id, uid, body)).fetchone()["id"]
+            "INSERT INTO recipe_comments (recipe_id, uid, body, kind) VALUES (%s, %s, %s, %s) RETURNING id",
+            (recipe_id, uid, body, kind)).fetchone()["id"]
 
 
 def comment(comment_id: int) -> Optional[dict]:

@@ -27,7 +27,7 @@ import threading
 import time
 from collections import defaultdict, deque
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 from urllib.parse import quote, urlparse
 
 import requests
@@ -1747,13 +1747,14 @@ MAX_COMMENT = 1000
 class CommentBody(BaseModel):
     body: str
     thread: Optional[str] = None         # a copy of this recipe: answer in its conversation
+    kind: Literal["comment", "suggestion"] = "comment"
 
 
 def _comment_out(c: dict, ctx: Ctx, aliases: Optional[dict] = None) -> dict:
     if aliases is None:
         aliases = books.aliases_of(ctx.user.uid)
     return {"id": c["id"], "author": aliases.get(c["uid"]) or c["author"], "body": c["body"],
-            "uid": c["uid"], "avatar": c.get("avatar"),
+            "uid": c["uid"], "avatar": c.get("avatar"), "kind": c["kind"],
             "mine": c["uid"] == ctx.user.uid, "createdAt": c["created_at"].isoformat()}
 
 
@@ -1789,7 +1790,7 @@ def add_comment(recipe_id: str, body: CommentBody, ctx: Ctx = Depends(current)):
             raise ApiError(404, "not_found", "השיחה לא נמצאה.")
         target = copy["recipe_id"]
     _limit(ctx.user.uid, "comment")
-    cid = books.add_comment(target, ctx.user.uid, text)
+    cid = books.add_comment(target, ctx.user.uid, text, body.kind)
     _tell_comment(ctx, target, text)
     return _comment_out(next(c for c in books.comments_on([target]) if c["id"] == cid), ctx)
 

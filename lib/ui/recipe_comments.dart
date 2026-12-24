@@ -5,8 +5,8 @@ import '../recipes/api.dart';
 import 'recipe_widgets.dart';
 import '../core/i18n.dart';
 
-/// Comments at the bottom of a recipe: the book's own, and on an original,
-/// one conversation per friend it was sent to.
+/// At the bottom of a recipe: suggestions for it, then comments (the book's
+/// own, and on an original, one conversation per friend it was sent to).
 class RecipeComments extends StatefulWidget {
   const RecipeComments(this.recipeId, {super.key});
   final String recipeId;
@@ -24,6 +24,8 @@ class RecipeCommentsState extends State<RecipeComments> {
   /// Unsent text per conversation: '' is the recipe's own, otherwise a copy id.
   final _drafts = <String, TextEditingController>{};
 
+  final _suggestion = TextEditingController();
+
   @override
   void initState() {
     super.initState();
@@ -32,6 +34,7 @@ class RecipeCommentsState extends State<RecipeComments> {
 
   @override
   void dispose() {
+    _suggestion.dispose();
     for (final c in _drafts.values) {
       c.dispose();
     }
@@ -62,17 +65,28 @@ class RecipeCommentsState extends State<RecipeComments> {
     }
   }
 
+  Future<void> _suggest() async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await Api.addComment(widget.recipeId, _suggestion.text.trim(), kind: 'suggestion');
+      _suggestion.clear();
+      await load();
+    } catch (e) {
+      showError(messenger, e, t('ההצעה לא נשלחה'));
+    }
+  }
+
   Future<void> _remove(Comment c) async {
     void shown(bool hidden) {
       if (mounted) setState(() => hidden ? _hidden.add(c.id) : _hidden.remove(c.id));
     }
 
     await deleteWithUndo(ScaffoldMessenger.of(context),
-        said: t('התגובה נמחקה'),
+        said: c.isSuggestion ? t('ההצעה נמחקה') : t('התגובה נמחקה'),
         hide: () => shown(true),
         restore: () => shown(false),
         delete: () => Api.deleteComment(c.id),
-        failed: t('התגובה לא נמחקה'));
+        failed: c.isSuggestion ? t('ההצעה לא נמחקה') : t('התגובה לא נמחקה'));
   }
 
   @override
@@ -80,16 +94,21 @@ class RecipeCommentsState extends State<RecipeComments> {
     final d = _data;
     if (d == null) return const SizedBox.shrink();
     final muted = TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant);
+    List<Comment> plain(List<Comment> all) => [for (final c in all) if (!c.isSuggestion) c];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _header(context, t('הצעות לשיפור')),
+      ..._list(suggestionsOf(d), t('אין עדיין הצעות. יש רעיון שישפר את המתכון?'), muted),
+      _composer(_suggestion, t('הצעה, למשל: יותר טוב עם אטריות זכוכית'), _suggest),
       _header(context, t('תגובות')),
       if (d.sentBy != null)
         _hint(t('המתכון הגיע מ{0}, שרואה גם את התגובות כאן.', [d.sentBy]), muted),
-      ..._list(d.comments, t('אין עדיין תגובות. בישלתם? ספרו איך יצא.'), muted),
-      _composer('', t('תגובה')),
+      ..._list(plain(d.comments), t('אין עדיין תגובות. בישלתם? ספרו איך יצא.'), muted),
+      _composer(_draft(''), t('תגובה'), () => _post('')),
       for (final th in d.threads) ...[
         _header(context, t('שיחה עם {0}', [th.friend.isEmpty ? t('חבר') : th.friend])),
-        ..._list(th.comments, t('עוד לא כתבתם זה לזה על המתכון.'), muted),
-        _composer(th.copyId, t('תשובה ל{0}', [th.friend.isEmpty ? t('חבר') : th.friend])),
+        ..._list(plain(th.comments), t('עוד לא כתבתם זה לזה על המתכון.'), muted),
+        _composer(_draft(th.copyId), t('תשובה ל{0}', [th.friend.isEmpty ? t('חבר') : th.friend]),
+            () => _post(th.copyId)),
       ],
     ]);
   }
@@ -112,19 +131,19 @@ class RecipeCommentsState extends State<RecipeComments> {
               subtitle: Text(c.body),
               trailing: c.mine
                   ? IconButton(
-                      tooltip: t('מחיקת התגובה'),
+                      tooltip: c.isSuggestion ? t('מחיקת ההצעה') : t('מחיקת התגובה'),
                       icon: const Icon(Icons.delete_outline),
                       onPressed: () => _remove(c))
                   : null,
             ),
         ];
 
-  Widget _composer(String key, String hint) => Padding(
+  Widget _composer(TextEditingController draft, String hint, VoidCallback send) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
         child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
           Expanded(
             child: TextField(
-              controller: _draft(key),
+              controller: draft,
               minLines: 1,
               maxLines: 5,
               maxLength: 1000,
@@ -132,16 +151,22 @@ class RecipeCommentsState extends State<RecipeComments> {
             ),
           ),
           ListenableBuilder(
-            listenable: _draft(key),
+            listenable: draft,
             builder: (context, _) => IconButton(
               tooltip: t('שליחה'),
               icon: const Icon(Icons.send),
-              onPressed: _draft(key).text.trim().isEmpty ? null : () => _post(key),
+              onPressed: draft.text.trim().isEmpty ? null : send,
             ),
           ),
         ]),
       );
 }
+
+/// Every suggestion the reader may see, a friend's from their copy too, newest first.
+List<Comment> suggestionsOf(Comments d) => [
+      for (final c in [...d.comments, for (final th in d.threads) ...th.comments])
+        if (c.isSuggestion) c,
+    ]..sort((a, b) => b.id.compareTo(a.id));
 
 /// "15/10 21:04", like the Ionic app's d/M HH:mm.
 String _when(DateTime? t) => t == null

@@ -982,6 +982,16 @@ def test_comments_are_the_books_and_a_sent_copy_is_a_conversation(client, mealie
     assert client.get(f"/api/v1/recipes/{src}/comments", headers=h).json()["threads"] == []
 
 
+def test_a_suggestion_is_a_comment_with_a_kind(client, mealie_fake):
+    src = own(mealie_fake, "Soup")["id"]
+    h, url = auth("tok-alex"), f"/api/v1/recipes/{src}/comments"
+    assert client.post(url, json={"body": "ישן"}, headers=h).json()["kind"] == "comment"  # older apps send none
+    r = client.post(url, json={"body": "עם אטריות זכוכית", "kind": "suggestion"}, headers=h)
+    assert r.status_code == 201 and r.json()["kind"] == "suggestion"
+    assert [c["kind"] for c in client.get(url, headers=h).json()["comments"]] == ["comment", "suggestion"]
+    assert client.post(url, json={"body": "x", "kind": "vote"}, headers=h).status_code == 422
+
+
 def test_a_firestore_outage_falls_back_to_the_last_households_seen(client, monkeypatch):
     import accounts
     h = auth("tok-alex")

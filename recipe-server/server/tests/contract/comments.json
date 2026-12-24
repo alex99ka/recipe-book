@@ -6,6 +6,7 @@
       "body": "פחות מלח",
       "uid": "avital",
       "avatar": null,
+      "kind": "comment",
       "mine": false,
       "createdAt": "2026-11-29T14:27:56.187935+00:00"
     }
@@ -22,6 +23,7 @@
           "body": "תנסו",
           "uid": "alex",
           "avatar": null,
+          "kind": "comment",
           "mine": true,
           "createdAt": "2026-11-29T14:27:56.286794+00:00"
         }
