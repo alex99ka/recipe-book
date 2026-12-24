@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).parent
-PI = "alex99ka@pi5-home-server.local"
+PI = "alex@pi5-home-server.local"
 KEY = str(Path.home() / ".ssh" / "pi5")
 DEST = "docker/trmnl-recipes/deploy/recipe-server/firmware"
 PANELS = {"home": (HERE / "trmnl-recipes.yaml", "trmnl-recipes"),
