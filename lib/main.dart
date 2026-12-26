@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'config.dart';
@@ -13,6 +14,7 @@ import 'core/remote_config.dart';
 import 'core/settings_store.dart';
 import 'core/share_in.dart';
 import 'core/tour.dart';
+import 'core/undo.dart';
 import 'core/update.dart';
 import 'core/web_update.dart';
 import 'firebase_options.dart';
@@ -89,8 +91,24 @@ class _AppState extends State<App> {
     },
   );
 
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
+
+  @override
+  void initState() {
+    super.initState();
+    AppUndo.instance
+      ..say = ((text) => _messenger.currentState
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(duration: const Duration(seconds: 2), content: Text(text))))
+      ..fail = (e, what) {
+        if (_messenger.currentState case final m?) showError(m, e, what);
+      };
+    HardwareKeyboard.instance.addHandler(AppUndo.instance.onKey);
+  }
+
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(AppUndo.instance.onKey);
     _lifecycle.dispose();
     super.dispose();
   }
@@ -105,6 +123,7 @@ class _AppState extends State<App> {
         key: ValueKey(SettingsStore.instance.lang),
         title: t(AppConfig.name),
         debugShowCheckedModeBanner: false,
+        scaffoldMessengerKey: _messenger,
         theme: appTheme(Brightness.light),
         darkTheme: appTheme(Brightness.dark),
         themeMode: SettingsStore.instance.themeMode,

@@ -64,6 +64,8 @@ def test_contract_samples(client, mealie_fake, monkeypatch):
     assert client.post("/api/v1/popups", headers=auth("tok-admin"), json={
         "title": "חג שמח", "body": "המטבח סגור ביום שישי.", "apps": ["recipe", "todo"],
         "start": "2000-01-01", "end": "2099-12-31"}).status_code == 201
+    with db.get_conn() as conn:
+        conn.execute("UPDATE popups SET image = %s", (b"GIF89a",))
 
     url = client.post(f"/api/v1/recipes/{rid}/shopping-list", json={"lines": ["4 עגבניות"]},
                       headers=h).json()["url"]

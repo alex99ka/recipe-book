@@ -16,7 +16,7 @@ background after a create, exactly as the web pages do it.
 """
 import base64
 import binascii
-from datetime import date
+from datetime import date, datetime
 import hashlib
 import io
 import ipaddress
@@ -730,7 +730,8 @@ class PopupBody(BaseModel):
 
 
 def _popup_view(r: dict) -> dict:
-    return {"id": r["id"], "title": r["title"], "body": r["body"], "apps": list(r["apps"]),
+    return {"image": f"{PREFIX}/popups/{r['id']}/image?v={r['image_v']}" if r["image_v"] else None,
+            "id": r["id"], "title": r["title"], "body": r["body"], "apps": list(r["apps"]),
             "start": r["start_day"].isoformat(), "end": r["end_day"].isoformat()}
 
 
@@ -748,7 +749,7 @@ def _popup_row(body: PopupBody) -> tuple:
     return title, text, apps, body.start, body.end
 
 
-_POPUP_COLS = "id, title, body, apps, start_day, end_day"
+_POPUP_COLS = "id, title, body, apps, start_day, end_day, left(md5(image), 8) AS image_v"
 
 
 @router.get("/popups")
@@ -763,6 +764,18 @@ def popups(app: str = ""):
             "AND (now() AT TIME ZONE 'Asia/Jerusalem')::date BETWEEN start_day AND end_day "
             "ORDER BY start_day, id", (app,)).fetchall()
     return [_popup_view(r) for r in rows]
+
+
+@router.get("/popups/{popup_id}/image")
+def popup_image(popup_id: int):
+    """Public, like the pop-up itself."""
+    with db.get_conn() as conn:
+        r = conn.execute("SELECT image FROM popups WHERE id = %s", (popup_id,)).fetchone()
+    if not r or r["image"] is None:
+        return Response(status_code=404)
+    data = bytes(r["image"])
+    return Response(content=data, media_type="image/gif" if data[:3] == b"GIF" else "image/webp",
+                    headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
 @router.get("/admin/popups")
@@ -793,12 +806,87 @@ def edit_popup(popup_id: int, body: PopupBody, ctx: Ctx = Depends(_admin)):
     return _popup_view(r)
 
 
-@router.delete("/popups/{popup_id}", status_code=204)
+@router.delete("/popups/{popup_id}")
 def delete_popup(popup_id: int, ctx: Ctx = Depends(_admin)):
     with db.get_conn() as conn:
-        if not conn.execute("DELETE FROM popups WHERE id = %s", (popup_id,)).rowcount:
+        if not conn.execute("SELECT 1 FROM popups WHERE id = %s", (popup_id,)).fetchone():
             raise ApiError(404, "not_found", "ההודעה לא נמצאה.")
+    return {"undo": books.to_trash(ctx.user.uid, "", [("popups", "id = %s", (popup_id,))])}
+
+
+# ---------- routes: undo ----------
+# A delete or a replacement answers {"undo": id}; POST /undo/{id} puts back what
+# was there, once, within books.TRASH_DAYS. Everything else the apps undo by
+# sending the old value again.
+
+@router.post("/undo/{trash_id}", status_code=204)
+def undo(trash_id: int, ctx: Ctx = Depends(current)):
+    t = books.trashed(trash_id)
+    if not t or t["uid"] != ctx.user.uid or (t["book_key"] and t["book_key"] not in ctx.keys):
+        raise ApiError(404, "not_found", "כבר אי אפשר לבטל את זה.")
+    data = t["data"]
+    if t["kind"] == "rows":
+        if any(table == "popups" for table, _ in data) and not ctx.admin:
+            raise ApiError(404, "not_found", "כבר אי אפשר לבטל את זה.")
+        if not books.restore_rows(trash_id):
+            raise ApiError(409, "gone", "אי אפשר לבטל: מה שזה היה שייך אליו כבר נמחק.")
+        return Response(status_code=204)
+    if t["kind"] == "cover":
+        books.restore_cover(data)
+    elif t["kind"] == "prices":
+        db.set_prices(data["recipe_id"], data["lines"])
+    elif t["kind"] == "photo":
+        r = _get(_owned(ctx, data["recipe_id"]))
+        try:
+            if data["photo"]:
+                mealie_client.set_recipe_image(r["slug"], base64.b64decode(data["photo"]), "photo.webp")
+            else:
+                mealie_client.delete_recipe_image(r["slug"])
+        except requests.RequestException:
+            raise ApiError(502, "backend_unavailable", "שגיאה בהחזרת התמונה.")
+    elif t["kind"] in ("calendar", "quote"):
+        if book_panel(t["book_key"]) != data["panel"]:
+            raise ApiError(409, "gone", "אי אפשר לבטל: המסך כבר לא מחובר לספר הזה.")
+        with db.on_panel(data["panel"]):
+            web = _web()
+            load, save = ((web._calendars, web._save_calendars) if t["kind"] == "calendar"
+                          else (web._quotes, web._save_quotes))
+            items, key = load(), lambda x: x["url"] if t["kind"] == "calendar" else x
+            if key(data["item"]) not in map(key, items):       # added again since
+                items.insert(data["index"], data["item"])
+                save(items)
+    books.drop_trash(trash_id)
     return Response(status_code=204)
+
+
+def purge_trash():
+    """Undo has run out: gone for good, recipes from Mealie too."""
+    while True:
+        with db.get_conn() as conn:
+            # Locked, so an undo at this very moment waits and then finds nothing.
+            t = conn.execute("SELECT * FROM trash WHERE deleted_at < now() - make_interval(days => %s) "
+                             "ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED", (books.TRASH_DAYS,)).fetchone()
+            if not t:
+                return
+            for table, row in t["data"] if t["recipe_ids"] else []:
+                if table != "book_recipes":
+                    continue
+                r = next((x for x in mealie_client.list_all_recipes() if x["id"] == row["recipe_id"]), None)
+                if r:                                # a failure here keeps the row for tomorrow
+                    mealie_client.delete_recipe(r["slug"])
+                    _web()._clear_cache(r["slug"])
+                    db.delete_translation(r["slug"])
+            conn.execute("DELETE FROM trash WHERE id = %s", (t["id"],))
+
+
+def _purge_daily():
+    while True:
+        try:
+            purge_trash()
+            alerts.ok("trash")
+        except Exception as e:
+            alerts.failed("trash", e)
+        time.sleep(24 * 3600)
 
 
 # ---------- routes: browsing ----------
@@ -1185,24 +1273,30 @@ def update_recipe(recipe_id: str, body: RecipePatch, ctx: Ctx = Depends(current)
     return _detail(fresh, books.owner_of(recipe_id), lang)
 
 
-@router.delete("/recipes/{recipe_id}", status_code=204)
+@router.delete("/recipes/{recipe_id}")
 def delete_recipe(recipe_id: str, ctx: Ctx = Depends(current)):
-    _delete(_owned(ctx, recipe_id))
-    return Response(status_code=204)
+    return {"undo": _delete_recipes(ctx, [_owned(ctx, recipe_id)])}
 
 
-def _delete(row: dict):
-    r = _get(row)
-    try:
-        mealie_client.delete_recipe(r["slug"])
-    except requests.RequestException:
-        raise ApiError(502, "backend_unavailable", "שגיאה במחיקה.")
-    web = _web()
-    web._clear_cache(r["slug"])
-    db.delete_translation(r["slug"])
-    books.remove_recipe(row["recipe_id"])
-    if db.get_state("selected_slug") == r["slug"]:      # it was on the panel
-        db.set_states({"selected_slug": "", "page_slug": "", "page_index": 0})
+def _delete_recipes(ctx: Ctx, rows: list[dict], collection: Optional[dict] = None,
+                    inbox_id: Optional[int] = None) -> int:
+    """Out of the app at once, with their comments and places in cookbooks (and with
+    the cookbook and the inbox item they came in); out of Mealie only when the
+    undo runs out (purge_trash). Returns the undo id."""
+    ids = [row["recipe_id"] for row in rows]
+    cid = collection["id"] if collection else None
+    undo_id = books.to_trash(ctx.user.uid, (collection or (rows or [{"book_key": ""}])[0])["book_key"], [
+        ("collections", "id = %s", (cid,)),
+        ("book_recipes", "recipe_id = ANY(%s)", (ids,)),
+        ("recipe_comments", "recipe_id = ANY(%s)", (ids,)),
+        ("collection_recipes", "recipe_id = ANY(%s) OR collection_id = %s", (ids, cid)),
+        ("inbox", "id = %s", (inbox_id,)),
+    ], ids)
+    for row in rows:
+        _web()._clear_cache(row["slug"])
+        if db.get_state("selected_slug") == row["slug"]:      # it was on the panel
+            db.set_states({"selected_slug": "", "page_slug": "", "page_index": 0})
+    return undo_id
 
 
 @router.put("/recipes/{recipe_id}/photo")
@@ -1216,8 +1310,12 @@ async def set_photo(recipe_id: str, photo: UploadFile = File(...), ctx: Ctx = De
     def work():
         r = _get(row)
         try:
+            old = (base64.b64encode(mealie_client.fetch_image(recipe_id, "original.webp")[0]).decode()
+                   if r.get("image") else None)
             mealie_client.set_recipe_image(r["slug"], data, photo.filename)
-            return {"image": _image(mealie_client.get_recipe(r["slug"]))}
+            undo_id = books.keep_old(ctx.user.uid, row["book_key"], "photo",
+                                     {"recipe_id": recipe_id, "photo": old})
+            return {"image": _image(mealie_client.get_recipe(r["slug"])), "undo": undo_id}
         except requests.RequestException:
             raise ApiError(502, "backend_unavailable", "שגיאה בהעלאת התמונה.")
 
@@ -1261,10 +1359,12 @@ def put_prices(recipe_id: str, body: list[PriceLine], ctx: Ctx = Depends(current
         he = _detail(r, row)["ingredients"]
         if len(he) == len(lines) and [p["line"] for p in _detail(r, row, lang)["prices"]] == lines:
             lines = he
+    undo_id = books.keep_old(ctx.user.uid, row["book_key"], "prices",
+                             {"recipe_id": recipe_id, "lines": db.get_prices(recipe_id)})
     db.set_prices(recipe_id, [{"line": line, "price": pricing.parse_price(p.price or "")}
                               for line, p in zip(lines, body)])
     d = _detail(r, books.owner_of(recipe_id), lang)
-    return {"prices": d["prices"], "cost": d["cost"]}
+    return {"prices": d["prices"], "cost": d["cost"], "undo": undo_id}
 
 
 class ShoppingRequest(BaseModel):
@@ -1299,10 +1399,11 @@ def shopping_list(recipe_id: str, body: ShoppingRequest, ctx: Ctx = Depends(curr
 
 
 @router.put("/recipes/{recipe_id}/plan", status_code=204)
-def plan_recipe(recipe_id: str, ctx: Ctx = Depends(current)):
-    """Want to make it this week: on the home screen's top for 7 days."""
+def plan_recipe(recipe_id: str, at: Optional[datetime] = None, ctx: Ctx = Depends(current)):
+    """Want to make it this week: on the home screen's top for 7 days. `at`: since
+    when, for undoing "made it"."""
     _owned(ctx, recipe_id)
-    books.set_planned(recipe_id, True)
+    books.set_planned(recipe_id, True, at)
     return Response(status_code=204)
 
 
@@ -1381,15 +1482,19 @@ async def set_collection_cover(collection_id: int, photo: UploadFile = File(...)
         except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
             raise ApiError(415, "bad_type", "אפשר להעלות רק תמונה (JPG, PNG או WEBP).")
 
-    books.set_cover(c["id"], await run_in_threadpool(shrink))
-    return {"cover": _chosen_cover(books.collection(c["id"]))}
+    webp = await run_in_threadpool(shrink)
+    undo_id = books.keep_cover(ctx.user.uid, c["id"])
+    books.set_cover(c["id"], webp)
+    return {"cover": _chosen_cover(books.collection(c["id"])), "undo": undo_id}
 
 
-@router.delete("/collections/{collection_id}/cover", status_code=204)
+@router.delete("/collections/{collection_id}/cover")
 def reset_collection_cover(collection_id: int, ctx: Ctx = Depends(current)):
     """Back to the newest recipe's photo."""
-    books.set_cover(_collection(ctx, collection_id)["id"], None)
-    return Response(status_code=204)
+    c = _collection(ctx, collection_id)
+    undo_id = books.keep_cover(ctx.user.uid, c["id"])
+    books.set_cover(c["id"], None)
+    return {"undo": undo_id}
 
 
 @router.get("/collections/{collection_id}/cover")
@@ -1421,11 +1526,10 @@ def rename_collection(collection_id: int, body: CollectionBody, ctx: Ctx = Depen
     return {"id": c["id"], "title": title}
 
 
-@router.delete("/collections/{collection_id}", status_code=204)
+@router.delete("/collections/{collection_id}")
 def delete_collection(collection_id: int, ctx: Ctx = Depends(current)):
     """The cookbook only: its recipes stay in the book."""
-    books.delete_collection(_collection(ctx, collection_id)["id"])
-    return Response(status_code=204)
+    return {"undo": _delete_recipes(ctx, [], _collection(ctx, collection_id))}
 
 
 @router.put("/collections/{collection_id}/recipes/{recipe_id}", status_code=204)
@@ -1437,10 +1541,11 @@ def add_to_collection(collection_id: int, recipe_id: str, ctx: Ctx = Depends(cur
     return Response(status_code=204)
 
 
-@router.delete("/collections/{collection_id}/recipes/{recipe_id}", status_code=204)
+@router.delete("/collections/{collection_id}/recipes/{recipe_id}")
 def remove_from_collection(collection_id: int, recipe_id: str, ctx: Ctx = Depends(current)):
-    books.remove_from_collection(_collection(ctx, collection_id)["id"], recipe_id)
-    return Response(status_code=204)
+    c = _collection(ctx, collection_id)
+    return {"undo": books.to_trash(ctx.user.uid, c["book_key"], [
+        ("collection_recipes", "collection_id = %s AND recipe_id = %s", (c["id"], recipe_id))])}
 
 
 # ---------- routes: friends ----------
@@ -1815,14 +1920,13 @@ def _tell_comment(ctx: Ctx, target: str, text: str):
                         text, {"recipe": r["recipe_id"], "title": title})
 
 
-@router.delete("/comments/{comment_id}", status_code=204)
+@router.delete("/comments/{comment_id}")
 def delete_comment(comment_id: int, ctx: Ctx = Depends(current)):
     """Your own comments only."""
     c = books.comment(comment_id)
     if not c or c["uid"] != ctx.user.uid:
         raise ApiError(404, "not_found", "התגובה לא נמצאה.")
-    books.delete_comment(c["id"])
-    return Response(status_code=204)
+    return {"undo": books.to_trash(ctx.user.uid, "", [("recipe_comments", "id = %s", (c["id"],))])}
 
 
 # ---------- routes: inbox ----------
@@ -1847,30 +1951,19 @@ def inbox(ctx: Ctx = Depends(current)):
     } for i in books.inbox_for(ctx.user.uid)]
 
 
-@router.post("/inbox/{item_id}/keep", status_code=204)
+@router.post("/inbox/{item_id}/keep")
 def keep(item_id: int, ctx: Ctx = Depends(current)):
-    books.drop_inbox_item(_inbox_item(ctx, item_id)["id"])
-    return Response(status_code=204)
+    return {"undo": _delete_recipes(ctx, [], inbox_id=_inbox_item(ctx, item_id)["id"])}
 
 
-@router.post("/inbox/{item_id}/discard", status_code=204)
+@router.post("/inbox/{item_id}/discard")
 def discard(item_id: int, ctx: Ctx = Depends(current)):
     """Deletes the copies (and the cookbook copy) this item brought."""
     i = _inbox_item(ctx, item_id)
-    if i["collection_id"]:
-        c = books.collection(i["collection_id"])
-        if c and c["book_key"] in ctx.keys:
-            books.delete_collection(c["id"])
-    for rid in i["recipe_ids"]:
-        row = books.owner_of(rid)
-        if row and row["book_key"] in ctx.keys:
-            try:
-                _delete(row)
-            except ApiError as e:
-                if e.status_code != 404:             # already gone is fine
-                    raise
-    books.drop_inbox_item(i["id"])
-    return Response(status_code=204)
+    c = books.collection(i["collection_id"]) if i["collection_id"] else None
+    rows = [row for rid in i["recipe_ids"]             # already gone is fine
+            if (row := books.owner_of(rid)) and row["book_key"] in ctx.keys]
+    return {"undo": _delete_recipes(ctx, rows, c if c and c["book_key"] in ctx.keys else None, i["id"])}
 
 
 # ---------- routes: the panels and their calendars ----------
@@ -2250,7 +2343,7 @@ def add_calendar(body: CalendarBody, ctx: Ctx = Depends(current)):
         raise ApiError(422, "bad_feed", "לא הצלחתי לקרוא יומן בכתובת הזו. צריך את כתובת ה-ICS.")
     name = " ".join(body.name.split())[:40] or ambient.calendar_name(url)
     _save_feeds(ctx, cals + [{"name": name, "url": url}])
-    return {"name": name, "upcoming": upcoming}
+    return {"index": len(cals), "name": name, "upcoming": upcoming}
 
 
 @router.patch("/calendars/{index}")
@@ -2264,12 +2357,17 @@ def rename_calendar(index: int, body: CalendarBody, ctx: Ctx = Depends(current))
     return {"index": index, "name": name}
 
 
-@router.delete("/calendars/{index}", status_code=204)
+@router.delete("/calendars/{index}")
 def delete_calendar(index: int, ctx: Ctx = Depends(current)):
     cals = _calendar_index(ctx, index)
-    cals.pop(index)
+    undo_id = _keep_item(ctx, "calendar", index, cals.pop(index))
     _save_feeds(ctx, cals)
-    return Response(status_code=204)
+    return {"undo": undo_id}
+
+
+def _keep_item(ctx: Ctx, kind: str, index: int, item) -> int:
+    return books.keep_old(ctx.user.uid, ctx.book["key"], kind,
+                          {"panel": _panel_book(ctx), "index": index, "item": item})
 
 
 # ---------- routes: the rest screen's quotes ----------
@@ -2337,9 +2435,9 @@ def edit_quote(index: int, body: QuoteBody, ctx: Ctx = Depends(current)):
 def delete_quote(index: int, ctx: Ctx = Depends(current)):
     with db.on_panel(_panel_book(ctx)):
         items = _quote_index(index)
-        items.pop(index)
+        undo_id = _keep_item(ctx, "quote", index, items.pop(index))
         _web()._save_quotes(items)
-        return _quotes_view()
+        return {**_quotes_view(), "undo": undo_id}
 
 
 @router.post("/quotes/next")
@@ -2533,4 +2631,5 @@ def register(app):
     # Friends made before the mirror existed, and any mirror write that failed.
     app.add_event_handler("startup", lambda: threading.Thread(
         target=books.mirror_all_friends, daemon=True).start())
+    app.add_event_handler("startup", lambda: threading.Thread(target=_purge_daily, daemon=True).start())
     app.include_router(router)

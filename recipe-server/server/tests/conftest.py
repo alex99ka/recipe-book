@@ -133,7 +133,12 @@ class FakeMealie:
         self.images[r["id"]] = data
         r["image"] = f"img{len(self.images)}"
 
-    def fetch_image(self, recipe_id):
+    def delete_recipe_image(self, slug):
+        r = self.recipes[slug]
+        self.images.pop(r["id"], None)
+        r["image"] = None
+
+    def fetch_image(self, recipe_id, name="min-original.webp"):
         if recipe_id not in self.images:
             raise self._err(404)
         return self.images[recipe_id], "image/webp"
@@ -215,7 +220,7 @@ def client(mealie_fake):
     mp = pytest.MonkeyPatch()
     for name in ("list_all_recipes", "get_recipe", "create_from_url", "create_recipe",
                  "fill_recipe", "rename_recipe", "duplicate_recipe", "set_organizers", "set_source_url", "set_nutrition",
-                 "delete_recipe", "set_recipe_image", "fetch_image"):
+                 "delete_recipe", "set_recipe_image", "delete_recipe_image", "fetch_image"):
         mp.setattr(mealie_client, name, getattr(mealie_fake, name))
 
     def verify(token):
@@ -252,7 +257,7 @@ def client(mealie_fake):
 def clean(client, mealie_fake):
     with db.get_conn() as conn:
         conn.execute("TRUNCATE books, book_recipes, book_usage, app_users, translations, lang_translations, term_translations, friend_aliases, "
-                     "prices, ratings, state, friend_invites, friendships, recipe_comments, push_tokens, popups CASCADE")
+                     "prices, ratings, state, friend_invites, friendships, recipe_comments, push_tokens, popups, trash CASCADE")
     mealie_fake.recipes.clear()
     mealie_fake.images.clear()
     api.limiter.reset()

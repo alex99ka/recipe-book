@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 
@@ -11,6 +13,11 @@ bool get hasServer => AppConfig.serverUrl.isNotEmpty;
 
 /// Sent with every call. The recipe app puts the chosen book here (X-Book).
 final serverHeaders = <String, String>{};
+
+/// [call] with the headers as they were in [headers], whatever is chosen now:
+/// an undo goes to the book the change was made in.
+Future<T> withHeaders<T>(Map<String, String> headers, Future<T> Function() call) =>
+    runZoned(call, zoneValues: {#serverHeaders: headers});
 
 /// Calls the home server with the signed-in user's Firebase ID token, which
 /// the server checks on every route. Every call has a timeout. Returns the
@@ -64,12 +71,19 @@ String mimeOf(String fileName) => switch (fileName.split('.').last.toLowerCase()
       _ => 'application/octet-stream',
     };
 
+/// Tests answer the calls here: there is no Firebase, and no server.
+@visibleForTesting
+Future<dynamic> Function(http.BaseRequest)? fakeServer;
+
 Future<dynamic> _send(http.BaseRequest req, {required Duration timeout, String? lang}) async {
+  if (fakeServer case final fake?) {
+    return fake(req..headers.addAll(Zone.current[#serverHeaders] as Map<String, String>? ?? serverHeaders));
+  }
   // Refreshing the token is a call to Google too: it gets a deadline like any other.
   final token = await FirebaseAuth.instance.currentUser
       ?.getIdToken()
       .timeout(const Duration(seconds: 20));
-  req.headers.addAll(serverHeaders);
+  req.headers.addAll(Zone.current[#serverHeaders] as Map<String, String>? ?? serverHeaders);
   if (lang != null) lang == 'he' ? req.headers.remove('X-Lang') : req.headers['X-Lang'] = lang;
   if (token != null) req.headers['Authorization'] = 'Bearer $token';
   final http.Response res;

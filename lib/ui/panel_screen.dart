@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../core/undo.dart';
 import '../core/errors.dart';
 import '../recipes/api.dart';
 import 'panel_message.dart';
 import 'recipe_widgets.dart';
 import 'skeleton.dart';
 import '../core/i18n.dart';
+import 'undo_buttons.dart';
 
 /// The kitchen's e-ink screen: link it to this book with the code it shows,
 /// see its battery, set how it draws, and pick the calendars its idle page lists.
@@ -16,7 +18,7 @@ class PanelScreen extends StatefulWidget {
   State<PanelScreen> createState() => _PanelScreenState();
 }
 
-class _PanelScreenState extends State<PanelScreen> {
+class _PanelScreenState extends State<PanelScreen> with ReloadOnUndo {
   PanelInfo? _panel;
   List<CalendarFeed>? _calendars;
   Quotes? _quotes;
@@ -30,6 +32,9 @@ class _PanelScreenState extends State<PanelScreen> {
   }
 
   ScaffoldMessengerState get _messenger => ScaffoldMessenger.of(context);
+
+  @override
+  void reloadAfterUndo() => _load();
 
   Future<void> _load() async {
     try {
@@ -116,6 +121,7 @@ class _PanelScreenState extends State<PanelScreen> {
     setState(() => _busy = true);
     try {
       final p = await Api.setPanelStyle(
+        _panel!,
         font: font,
         scale: scale,
         display: display,
@@ -179,7 +185,7 @@ class _PanelScreenState extends State<PanelScreen> {
     final name = await _ask(t('שם היומן'), t('שמירה'), initial: c.name, maxLength: 40);
     if (name == null || name == c.name) return;
     try {
-      await Api.renameCalendar(c.index, name);
+      await Api.renameCalendar(c.index, name, was: c.name);
       await _load();
     } catch (e) {
       showError(_messenger, e, t('השם לא נשמר'));
@@ -215,7 +221,7 @@ class _PanelScreenState extends State<PanelScreen> {
 
   Future<void> _editQuote(int index, String old) async {
     final text = await _ask(t('עריכת ציטוט'), t('שמירה'), initial: old, maxLength: _quotes?.max);
-    if (text != null && text != old) await _quoteCall(() => Api.editQuote(index, text), t('הציטוט לא נשמר'));
+    if (text != null && text != old) await _quoteCall(() => Api.editQuote(index, text, was: old), t('הציטוט לא נשמר'));
   }
 
   Future<void> _nextQuote() async {
@@ -380,7 +386,7 @@ class _PanelScreenState extends State<PanelScreen> {
       );
     }
     return Scaffold(
-      appBar: AppBar(title: Text(t('המסך'))),
+      appBar: AppBar(title: Text(t('המסך')), actions: const [UndoButtons()]),
       body: _body(panel, withStyle: true),
     );
   }

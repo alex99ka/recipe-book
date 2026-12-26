@@ -58,9 +58,9 @@ def test_edit_and_delete(client):
     r = client.patch(f"/api/v1/popups/{p['id']}", headers=A, json={
         "title": "חדש", "body": "new", "apps": ["todo"], "start": day(0), "end": day(2)})
     assert r.json() == {"id": p["id"], "title": "חדש", "body": "new", "apps": ["todo"],
-                        "start": day(0), "end": day(2)}
+                        "start": day(0), "end": day(2), "image": None}
     assert client.get("/api/v1/popups?app=recipe").json() == []
-    assert client.delete(f"/api/v1/popups/{p['id']}", headers=A).status_code == 204
+    assert client.delete(f"/api/v1/popups/{p['id']}", headers=A).status_code == 200
     assert client.delete(f"/api/v1/popups/{p['id']}", headers=A).status_code == 404
     assert client.patch("/api/v1/popups/999", headers=A, json={
         "body": "x", "apps": ["todo"], "start": day(0), "end": day(0)}).status_code == 404

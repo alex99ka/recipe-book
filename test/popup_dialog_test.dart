@@ -12,11 +12,12 @@ void main() {
     })));
     var done = false;
     showPopups(context, [
-      Popup({'id': 1, 'title': 'С Новым годом!', 'body': 'Счастья!\nשנה טובה!'}),
+      Popup({'id': 1, 'title': 'С Новым годом!', 'body': 'Счастья!\nשנה טובה!', 'image': '/api/v1/popups/1/image?v=a'}),
       Popup({'id': 2, 'title': '', 'body': 'השרת למטה מחר'}),
     ]).then((_) => done = true);
     await t.pumpAndSettle();
     expect(find.text('С Новым годом!'), findsOneWidget);
+    expect((t.widget<Image>(find.byType(Image)).image as NetworkImage).url, endsWith('/api/v1/popups/1/image?v=a'));
     expect(find.text('השרת למטה מחר'), findsNothing);
     await t.tap(find.byIcon(Icons.close));
     await t.pumpAndSettle();

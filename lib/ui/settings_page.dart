@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../config.dart';
+import '../core/undo.dart';
 import '../core/app_info.dart';
 import '../core/auth.dart';
 import '../core/diagnostics.dart';
@@ -32,6 +33,7 @@ import 'recipe_widgets.dart';
 import 'skeleton.dart';
 import 'preferences_page.dart';
 import '../core/i18n.dart';
+import 'undo_buttons.dart';
 
 /// The standard set, in this order: updates, sign-in and security, look,
 /// help, account; the recipe app's book switcher first. Notifications
@@ -43,7 +45,7 @@ class SettingsPage extends StatefulWidget {
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _SettingsPageState extends State<SettingsPage> {
+class _SettingsPageState extends State<SettingsPage> with ReloadOnUndo {
   Map<String, bool>? _notify;
   final _search = TextEditingController();
   final _sectionRevision = ValueNotifier<int>(0);
@@ -155,11 +157,19 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
-    if (pushSupported) {
-      notificationPrefs().then((v) {
-        if (mounted) setState(() => _notify = v);
-      }).ignore(); // offline: the switches just don't show
-    }
+    _loadNotify();
+  }
+
+  void _loadNotify() {
+    if (!pushSupported) return;
+    notificationPrefs().then((v) => _updateSettings(() => _notify = v))
+        .ignore(); // offline: the switches just don't show
+  }
+
+  @override
+  void reloadAfterUndo() {
+    _updateSettings(() {}); // the name and the avatar
+    _loadNotify();
   }
 
   Future<void> _setNotify(String type, bool on) async {
@@ -721,6 +731,11 @@ class _SettingsPageState extends State<SettingsPage> {
           await Auth.signOut();
         },
       ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 24, 16, 0),
+        child: Text(t('האנימציות בהודעות: Noto Emoji של Google (CC BY 4.0)'),
+            style: Theme.of(context).textTheme.bodySmall),
+      ),
       const SizedBox(height: 32),
     ];
     final groups = <_SettingsGroup>[];
@@ -758,7 +773,7 @@ class _SettingsPageState extends State<SettingsPage> {
               .toList();
     final didYouMean = visibleGroups.isEmpty ? _didYouMean(query) : null;
     return Scaffold(
-      appBar: AppBar(title: Text(t('הגדרות'))),
+      appBar: AppBar(title: Text(t('הגדרות')), actions: const [UndoButtons()]),
       body: Column(
         children: [
           Padding(

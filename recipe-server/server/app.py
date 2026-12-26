@@ -100,6 +100,13 @@ def _clear_cache(slug: str):
     pagecache.clear(slug)
 
 
+def _all_recipes() -> list[dict]:
+    """Mealie's recipes without those deleted in the app, which stay there until
+    their undo runs out."""
+    hidden = books.trashed_recipe_ids()
+    return [r for r in mealie_client.list_all_recipes() if r.get("id") not in hidden]
+
+
 @app.on_event("startup")
 def startup():
     db.init_db()
@@ -127,7 +134,7 @@ def _prerender_all():
         pass                 # never let cache warming stop the server starting
 
     try:
-        recipes = mealie_client.list_all_recipes()
+        recipes = _all_recipes()
     except Exception:
         return
     style, mult = _style(), _recipe_scale()
@@ -429,7 +436,7 @@ def _selected_slug() -> Optional[str]:
     slug = db.get_state("selected_slug")
     if slug:
         return slug
-    recipes = mealie_client.list_all_recipes()
+    recipes = _all_recipes()
     if not recipes:
         return None
     slug = recipes[0]["slug"]
@@ -454,7 +461,7 @@ def gallery(request: Request, q: str = "", msg: str = "", err: str = "",
         # Mealie searches names only, so a search for "טבעוני" would miss every
         # recipe that carries it as a tag. With a library this size the whole
         # list is cheap to scan.
-        items = mealie_client.list_all_recipes()
+        items = _all_recipes()
     except requests.RequestException as e:
         items = []
         error = f"לא ניתן להתחבר ל-Mealie: {e}"
@@ -563,7 +570,7 @@ def cookbook_detail(request: Request, slug: str):
     if not book:
         return RedirectResponse("/", status_code=303)
     try:
-        items = mealie_client.list_all_recipes()
+        items = _all_recipes()
     except requests.RequestException as e:
         return templates.TemplateResponse("cookbook.html", {
             "request": request, "book": book, "sections": [], "total": 0,
@@ -1225,7 +1232,7 @@ def _known_sources() -> list[str]:
     Never fatal: an empty suggestion list just means no suggestions offered.
     """
     try:
-        items = mealie_client.list_all_recipes()
+        items = _all_recipes()
     except requests.RequestException:
         return sorted(SOURCE_BOOKS)
     used = {(r.get("orgURL") or "").strip() for r in items}

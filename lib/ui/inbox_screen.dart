@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../core/errors.dart';
 import '../core/remote_config.dart';
+import '../core/undo.dart';
 import '../recipes/api.dart';
 import 'cookbook_screen.dart';
 import 'recipe_screen.dart';
 import 'recipe_widgets.dart';
 import 'skeleton.dart';
+import 'undo_buttons.dart';
 import '../core/i18n.dart';
 
 /// What friends sent. The copies are already in the book: keep them, or
@@ -18,7 +20,7 @@ class InboxScreen extends StatefulWidget {
   State<InboxScreen> createState() => _InboxScreenState();
 }
 
-class _InboxScreenState extends State<InboxScreen> {
+class _InboxScreenState extends State<InboxScreen> with ReloadOnUndo {
   List<InboxItem>? _items;
   Object? _error;
 
@@ -27,6 +29,9 @@ class _InboxScreenState extends State<InboxScreen> {
     super.initState();
     _load();
   }
+
+  @override
+  void reloadAfterUndo() => _load();
 
   Future<void> _load() async {
     try {
@@ -80,7 +85,7 @@ class _InboxScreenState extends State<InboxScreen> {
     final items = _items;
     final muted = TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant);
     return Scaffold(
-      appBar: AppBar(title: Text(t('התקבל מחברים'))),
+      appBar: AppBar(title: Text(t('התקבל מחברים')), actions: const [UndoButtons()]),
       body: _error != null && items == null
           ? Center(child: LoadError(_error!, retry: _load))
           : items == null

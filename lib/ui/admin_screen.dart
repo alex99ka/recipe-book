@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../core/undo.dart';
 import '../core/app_info.dart';
 import '../core/errors.dart';
 import '../recipes/api.dart';
 import 'recipe_widgets.dart';
 import 'skeleton.dart';
 import '../core/i18n.dart';
+import 'undo_buttons.dart';
 
 /// The admin's view of every account: who signed in, their books, how many
 /// recipes they made this month, and blocking one. The server lets only the
@@ -17,7 +19,7 @@ class AdminScreen extends StatefulWidget {
   State<AdminScreen> createState() => _AdminScreenState();
 }
 
-class _AdminScreenState extends State<AdminScreen> {
+class _AdminScreenState extends State<AdminScreen> with ReloadOnUndo {
   List<AdminUser>? _users;
   Object? _error;
 
@@ -26,6 +28,9 @@ class _AdminScreenState extends State<AdminScreen> {
     super.initState();
     _load();
   }
+
+  @override
+  void reloadAfterUndo() => _load();
 
   Future<void> _load() async {
     try {
@@ -51,7 +56,7 @@ class _AdminScreenState extends State<AdminScreen> {
     final users = _users;
     final muted = TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant);
     return Scaffold(
-      appBar: AppBar(title: Text(users == null ? t('משתמשים') : t('משתמשים ({0})', [users.length]))),
+      appBar: AppBar(title: Text(users == null ? t('משתמשים') : t('משתמשים ({0})', [users.length])), actions: const [UndoButtons()]),
       body: RefreshIndicator(
         onRefresh: _load,
         child: _error != null && users == null

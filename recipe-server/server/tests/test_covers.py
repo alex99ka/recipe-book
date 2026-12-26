@@ -35,7 +35,7 @@ def test_a_chosen_cover_replaces_the_newest_recipe_and_can_be_reset(client, meal
     assert Image.open(io.BytesIO(got.content)).size == (800, 400)
     assert client.get(f"{u.path}?v=x&sig=y").status_code == 404
 
-    assert client.delete(f"/api/v1/collections/{cid}/cover", headers=h).status_code == 204
+    assert client.delete(f"/api/v1/collections/{cid}/cover", headers=h).status_code == 200
     [c] = client.get("/api/v1/collections", headers=h).json()
     assert c["customCover"] is False and "/images/" in c["cover"]
     assert client.get(f"{u.path}?{u.query}").status_code == 404    # the old URL is gone

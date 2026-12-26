@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../core/errors.dart';
 import '../core/i18n.dart';
+import '../core/undo.dart';
 import '../recipes/api.dart';
 import 'recipe_widgets.dart';
 import 'skeleton.dart';
+import 'undo_buttons.dart';
 
 /// The admin's pop-ups: messages both apps show at open between two dates
 /// (a holiday greeting, a server shutdown). The server lets only the admin write them.
@@ -23,7 +25,7 @@ String _apps(Popup p) => switch (p.apps.toSet()) {
       _ => t('רק בספר המתכונים'),
     };
 
-class _PopupsScreenState extends State<PopupsScreen> {
+class _PopupsScreenState extends State<PopupsScreen> with ReloadOnUndo {
   List<Popup>? _popups;
   Object? _error;
 
@@ -32,6 +34,9 @@ class _PopupsScreenState extends State<PopupsScreen> {
     super.initState();
     _load();
   }
+
+  @override
+  void reloadAfterUndo() => _load();
 
   Future<void> _load() async {
     try {
@@ -54,21 +59,8 @@ class _PopupsScreenState extends State<PopupsScreen> {
     final messenger = ScaffoldMessenger.of(context);
     try {
       await Api.deletePopup(p.id);
+      sayDeleted(messenger, t('ההודעה נמחקה'));
       await _load();
-      messenger.showSnackBar(SnackBar(
-        content: Text(t('ההודעה נמחקה')),
-        action: SnackBarAction(
-          label: t('ביטול'),
-          onPressed: () async {
-            try {
-              await Api.addPopup(p.title, p.body, p.apps.toSet(), p.start, p.end);
-              await _load();
-            } catch (e) {
-              showError(messenger, e, t('ההודעה לא שוחזרה'));
-            }
-          },
-        ),
-      ));
     } catch (e) {
       showError(messenger, e, t('ההודעה לא נמחקה'));
     }
@@ -80,7 +72,7 @@ class _PopupsScreenState extends State<PopupsScreen> {
     final muted = TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant);
     final today = DateUtils.dateOnly(DateTime.now());
     return Scaffold(
-      appBar: AppBar(title: Text(t('הודעות קופצות'))),
+      appBar: AppBar(title: Text(t('הודעות קופצות')), actions: const [UndoButtons()]),
       floatingActionButton: FloatingActionButton.extended(
         icon: const Icon(Icons.add),
         label: Text(t('הודעה חדשה')),
@@ -177,7 +169,7 @@ class _PopupEditorState extends State<_PopupEditor> {
       if (p == null) {
         await Api.addPopup(title, body, _apps, _range.start, _range.end);
       } else {
-        await Api.editPopup(p.id, title, body, _apps, _range.start, _range.end);
+        await Api.editPopup(p, title, body, _apps, _range.start, _range.end);
       }
       nav.pop(true);
     } catch (e) {

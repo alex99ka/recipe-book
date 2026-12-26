@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/undo.dart';
 import '../core/errors.dart';
 import '../recipes/api.dart';
 import '../recipes/links.dart';
 import 'recipe_widgets.dart';
 import 'skeleton.dart';
 import '../core/i18n.dart';
+import 'undo_buttons.dart';
 
 /// Friends get copies of recipes and cookbooks you send; they don't see your
 /// book or join your household. Invite by a single-use link. The same people
@@ -18,7 +20,7 @@ class FriendsScreen extends StatefulWidget {
   State<FriendsScreen> createState() => _FriendsScreenState();
 }
 
-class _FriendsScreenState extends State<FriendsScreen> {
+class _FriendsScreenState extends State<FriendsScreen> with ReloadOnUndo {
   List<Friend>? _friends;
   Object? _error;
   bool _inviting = false;
@@ -28,6 +30,9 @@ class _FriendsScreenState extends State<FriendsScreen> {
     super.initState();
     _load();
   }
+
+  @override
+  void reloadAfterUndo() => _load();
 
   Future<void> _load() async {
     try {
@@ -109,7 +114,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
     if (alias == null || alias == f.alias || !mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     try {
-      await Api.setAlias(f.uid, alias);
+      await Api.setAlias(f.uid, alias, was: f.alias);
       await _load();
     } catch (e) {
       showError(messenger, e, t('הכינוי לא נשמר'));
@@ -121,7 +126,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
     final friends = _friends;
     final muted = TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant);
     return Scaffold(
-      appBar: AppBar(title: Text(t('חברים'))),
+      appBar: AppBar(title: Text(t('חברים')), actions: const [UndoButtons()]),
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(children: [

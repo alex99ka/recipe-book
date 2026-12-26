@@ -23,6 +23,8 @@ import threading
 from datetime import datetime, timezone
 from typing import Optional
 
+from psycopg.errors import ForeignKeyViolation
+
 import accounts
 import db
 
@@ -189,6 +191,20 @@ CREATE TABLE IF NOT EXISTS popups (
     apps      TEXT[] NOT NULL,
     start_day DATE NOT NULL,
     end_day   DATE NOT NULL CHECK (end_day >= start_day)
+);
+-- A small animation above the text (webp or gif); NULL = none.
+ALTER TABLE popups ADD COLUMN IF NOT EXISTS image BYTEA;
+
+-- What was deleted or replaced, so POST /undo/{id} can put it back exactly
+-- (same ids, same dates). Dropped after TRASH_DAYS (api.purge_trash).
+CREATE TABLE IF NOT EXISTS trash (
+    id         BIGSERIAL PRIMARY KEY,
+    uid        TEXT NOT NULL,                  -- who did it: only they can undo it
+    book_key   TEXT NOT NULL DEFAULT '',       -- they must still be in it; '' = no book
+    kind       TEXT NOT NULL,
+    data       JSONB NOT NULL,                 -- 'rows': [[table, row], ...]; other kinds: api.undo
+    recipe_ids TEXT[] NOT NULL DEFAULT '{}',   -- recipes hidden here but still in Mealie
+    deleted_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 """
 
@@ -367,11 +383,6 @@ def comment(comment_id: int) -> Optional[dict]:
         return conn.execute("SELECT * FROM recipe_comments WHERE id = %s", (comment_id,)).fetchone()
 
 
-def delete_comment(comment_id: int):
-    with db.get_conn() as conn:
-        conn.execute("DELETE FROM recipe_comments WHERE id = %s", (comment_id,))
-
-
 def owner_of(recipe_id: str) -> Optional[dict]:
     with db.get_conn() as conn:
         return conn.execute("SELECT * FROM book_recipes WHERE recipe_id = %s",
@@ -386,16 +397,100 @@ def recipes_in(book_key: str) -> dict[str, dict]:
     return {r["recipe_id"]: r for r in rows}
 
 
+# ---------- undo ----------
+
+TRASH_DAYS = 7
+
+
+def to_trash(uid: str, book_key: str, parts: list[tuple], recipe_ids: list[str] = ()) -> int:
+    """Deletes the rows each (table, where, params) names and keeps them for undo;
+    returns the undo id. Parents before children: the first row is the one that
+    must come back. Table names and conditions are this code's own, never input."""
+    with db.get_conn() as conn:
+        rows = [[table, r["j"]] for table, where, params in parts for r in conn.execute(
+            f"SELECT to_jsonb(t) AS j FROM {table} t WHERE {where}", params).fetchall()]
+        for table, where, params in reversed(parts):
+            conn.execute(f"DELETE FROM {table} WHERE {where}", params)
+        return _keep(conn, uid, book_key, "rows", rows, recipe_ids)
+
+
+def keep_old(uid: str, book_key: str, kind: str, data) -> int:
+    """The value a change is about to replace; returns the undo id."""
+    with db.get_conn() as conn:
+        return _keep(conn, uid, book_key, kind, data)
+
+
+def _keep(conn, uid: str, book_key: str, kind: str, data, recipe_ids=()) -> int:
+    return conn.execute(
+        "INSERT INTO trash (uid, book_key, kind, data, recipe_ids) VALUES (%s, %s, %s, %s::jsonb, %s) "
+        "RETURNING id", (uid, book_key, kind, json.dumps(data, ensure_ascii=False),
+                         list(recipe_ids))).fetchone()["id"]
+
+
+def trashed(trash_id: int) -> Optional[dict]:
+    with db.get_conn() as conn:
+        return conn.execute("SELECT * FROM trash WHERE id = %s", (trash_id,)).fetchone()
+
+
+def drop_trash(trash_id: int):
+    with db.get_conn() as conn:
+        conn.execute("DELETE FROM trash WHERE id = %s", (trash_id,))
+
+
+def restore_rows(trash_id: int) -> bool:
+    """Puts deleted rows back as they were. False when they can't come back: undone
+    already, or what they belonged to is gone."""
+    try:
+        with db.get_conn() as conn:
+            t = conn.execute("DELETE FROM trash WHERE id = %s RETURNING data", (trash_id,)).fetchone()
+            for i, (table, row) in enumerate(t["data"] if t else []):
+                try:
+                    with conn.transaction():
+                        conn.execute(f"INSERT INTO {table} SELECT * FROM jsonb_populate_record("
+                                     f"NULL::{table}, %s::jsonb) ON CONFLICT DO NOTHING",
+                                     (json.dumps(row),))
+                except ForeignKeyViolation:
+                    if i == 0:
+                        raise
+                    # A cookbook comes back without a recipe deleted since.
+            return t is not None
+    except ForeignKeyViolation:
+        return False
+
+
+def keep_cover(uid: str, collection_id: int) -> int:
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT book_key, jsonb_build_object('id', id, 'cover', cover, 'cover_v', cover_v) "
+                           "AS j FROM collections WHERE id = %s", (collection_id,)).fetchone()
+        return _keep(conn, uid, row["book_key"], "cover", row["j"])
+
+
+def restore_cover(data: dict):
+    with db.get_conn() as conn:
+        conn.execute("UPDATE collections c SET cover = r.cover, cover_v = r.cover_v "
+                     "FROM jsonb_populate_record(NULL::collections, %s::jsonb) r WHERE c.id = r.id",
+                     (json.dumps(data),))
+
+
+def trashed_recipe_ids() -> set[str]:
+    """Deleted in the app, still in Mealie until the undo runs out."""
+    with db.get_conn() as conn:
+        return {r["id"] for r in conn.execute("SELECT unnest(recipe_ids) AS id FROM trash").fetchall()}
+
+
 def owned_ids() -> set[str]:
     with db.get_conn() as conn:
         return {r["recipe_id"] for r in
-                conn.execute("SELECT recipe_id FROM book_recipes").fetchall()}
+                conn.execute("SELECT recipe_id FROM book_recipes "
+                             "UNION SELECT unnest(recipe_ids) FROM trash").fetchall()}
 
 
-def set_planned(recipe_id: str, on: bool):
+def set_planned(recipe_id: str, on: bool, at: Optional[datetime] = None):
+    """[at]: when it was first marked, for an undo; never in the future."""
     with db.get_conn() as conn:
-        conn.execute("UPDATE book_recipes SET planned_at = CASE WHEN %s THEN now() END "
-                     "WHERE recipe_id = %s", (on, recipe_id))
+        conn.execute("UPDATE book_recipes SET planned_at = "
+                     "CASE WHEN %s THEN least(coalesce(%s::timestamptz, now()), now()) END "
+                     "WHERE recipe_id = %s", (on, at, recipe_id))
 
 
 def set_slug(recipe_id: str, slug: str):
@@ -457,22 +552,10 @@ def cover(collection_id: int) -> Optional[dict]:
                             (collection_id,)).fetchone()
 
 
-def delete_collection(collection_id: int):
-    """The cookbook only; its recipes stay in the book."""
-    with db.get_conn() as conn:
-        conn.execute("DELETE FROM collections WHERE id = %s", (collection_id,))
-
-
 def add_to_collection(collection_id: int, recipe_id: str):
     with db.get_conn() as conn:
         conn.execute("INSERT INTO collection_recipes (collection_id, recipe_id) VALUES (%s, %s) "
                      "ON CONFLICT DO NOTHING", (collection_id, recipe_id))
-
-
-def remove_from_collection(collection_id: int, recipe_id: str):
-    with db.get_conn() as conn:
-        conn.execute("DELETE FROM collection_recipes WHERE collection_id = %s AND recipe_id = %s",
-                     (collection_id, recipe_id))
 
 
 def collection_recipe_ids(collection_id: int) -> list[str]:
@@ -741,11 +824,6 @@ def inbox_for(uid: str) -> list[dict]:
 def inbox_item(item_id: int) -> Optional[dict]:
     with db.get_conn() as conn:
         return conn.execute("SELECT * FROM inbox WHERE id = %s", (item_id,)).fetchone()
-
-
-def drop_inbox_item(item_id: int):
-    with db.get_conn() as conn:
-        conn.execute("DELETE FROM inbox WHERE id = %s", (item_id,))
 
 
 # ---------- signed image URLs ----------

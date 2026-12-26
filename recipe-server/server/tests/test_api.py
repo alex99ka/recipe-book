@@ -1,6 +1,7 @@
 """The /api/v1 contract: who gets in, book isolation, and what each route does."""
 from urllib.parse import unquote
 
+import api
 import books
 import db
 import migrate_books
@@ -301,7 +302,10 @@ def test_patch_ingredients_and_steps_rewrite_the_body(client, mealie_fake):
 def test_delete_removes_everywhere(client, mealie_fake):
     r = own(mealie_fake, "Bye")
     db.upsert_translation("bye", "ביי", "", "", "", "", "x")
-    assert client.delete(f"/api/v1/recipes/{r['id']}", headers=auth("tok-avital")).status_code == 204
+    assert client.delete(f"/api/v1/recipes/{r['id']}", headers=auth("tok-avital")).status_code == 200
+    with db.get_conn() as conn:
+        conn.execute("UPDATE trash SET deleted_at = now() - interval '8 days'")
+    api.purge_trash()                              # the undo has run out
     assert "bye" not in mealie_fake.recipes
     assert books.owner_of(r["id"]) is None and db.get_translation("bye") is None
 
@@ -523,10 +527,10 @@ def test_collections_group_recipes_and_a_recipe_can_be_in_several(client, mealie
     assert {c["id"] for c in client.get("/api/v1/collections", headers=auth("tok-avital")).json()} \
         == {winter, quick}
 
-    assert client.delete(f"/api/v1/collections/{winter}/recipes/{stew}", headers=h).status_code == 204
+    assert client.delete(f"/api/v1/collections/{winter}/recipes/{stew}", headers=h).status_code == 200
     assert client.patch(f"/api/v1/collections/{winter}", json={"title": "חורף קר"},
                         headers=h).json()["title"] == "חורף קר"
-    assert client.delete(f"/api/v1/collections/{quick}", headers=h).status_code == 204
+    assert client.delete(f"/api/v1/collections/{quick}", headers=h).status_code == 200
     assert [c["title"] for c in client.get("/api/v1/collections", headers=h).json()] == ["חורף קר"]
     assert client.get(f"/api/v1/recipes/{soup}", headers=h).status_code == 200   # recipe stays
 
@@ -573,7 +577,7 @@ def test_deleting_a_recipe_takes_it_out_of_every_cookbook(client, mealie_fake):
     rid = own(mealie_fake, "Gone")["id"]
     cid = new_collection(client, "Box")
     client.put(f"/api/v1/collections/{cid}/recipes/{rid}", headers=auth("tok-alex"))
-    assert client.delete(f"/api/v1/recipes/{rid}", headers=auth("tok-alex")).status_code == 204
+    assert client.delete(f"/api/v1/recipes/{rid}", headers=auth("tok-alex")).status_code == 200
     assert books.collection_recipe_ids(cid) == []
 
 
@@ -651,7 +655,7 @@ def test_sending_a_recipe_copies_it_with_its_hebrew_and_prices(client, mealie_fa
     # the friend's copy is theirs alone: the sender can't open it
     assert client.get(f"/api/v1/recipes/{copy['id']}", headers=h).status_code == 404
 
-    assert client.post(f"/api/v1/inbox/{item['id']}/keep", headers=fh).status_code == 204
+    assert client.post(f"/api/v1/inbox/{item['id']}/keep", headers=fh).status_code == 200
     assert client.get("/api/v1/inbox", headers=fh).json() == []
     assert client.get(f"/api/v1/recipes/{copy['id']}", headers=fh).status_code == 200
 
@@ -686,7 +690,7 @@ def test_sending_a_cookbook_and_discarding_it(client, mealie_fake):
     # someone else's inbox item is invisible
     assert client.post(f"/api/v1/inbox/{item['id']}/discard", headers=h).status_code == 404
 
-    assert client.post(f"/api/v1/inbox/{item['id']}/discard", headers=fh).status_code == 204
+    assert client.post(f"/api/v1/inbox/{item['id']}/discard", headers=fh).status_code == 200
     assert client.get("/api/v1/collections", headers=fh).json() == []
     assert client.get("/api/v1/recipes", headers=fh).json() == []
     assert len(client.get("/api/v1/recipes", headers=h).json()) == 2       # originals untouched
@@ -715,7 +719,7 @@ def test_calendars_are_managed_by_the_panels_book_only(client, monkeypatch):
 
     r = client.post("/api/v1/calendars", json={"url": "webcal://cal.example/secret.ics", "name": " בית "},
                     headers=h)
-    assert r.status_code == 201 and r.json() == {"name": "בית", "upcoming": 7}
+    assert r.status_code == 201 and r.json() == {"index": 0, "name": "בית", "upcoming": 7}
     for bad in ["ftp://x", "https://cal.example/broken.ics", "https://cal.example/secret.ics"]:
         assert client.post("/api/v1/calendars", json={"url": bad}, headers=h).status_code == 422
     listed = client.get("/api/v1/calendars", headers=h).json()
@@ -733,7 +737,7 @@ def test_calendars_are_managed_by_the_panels_book_only(client, monkeypatch):
 
     assert client.patch("/api/v1/calendars/0", json={"name": "משפחה"}, headers=h).json()["name"] == "משפחה"
     assert client.delete("/api/v1/calendars/5", headers=h).status_code == 404
-    assert client.delete("/api/v1/calendars/0", headers=h).status_code == 204
+    assert client.delete("/api/v1/calendars/0", headers=h).status_code == 200
     assert client.get("/api/v1/calendars", headers=h).json() == []
 
 
@@ -761,7 +765,8 @@ def test_quotes_for_the_rest_screen(client, monkeypatch):
     db.set_state("quote_pick", '{"date": "2000-01-01", "text": "לאט ובטוח"}')
     assert client.get("/api/v1/quotes", headers=h).json()["today"] == "ב" * 100
     assert client.patch("/api/v1/quotes/0", json={"text": "ג"}, headers=h).json()["quotes"][0] == "ג"
-    assert client.delete("/api/v1/quotes/1", headers=h).json() == {"quotes": ["ג"], "today": "ג", "max": 100}
+    left = client.delete("/api/v1/quotes/1", headers=h).json()
+    assert left.pop("undo") and left == {"quotes": ["ג"], "today": "ג", "max": 100}
     assert client.delete("/api/v1/quotes/5", headers=h).status_code == 404
 
     fh = auth("tok-friend")                       # another book: no panel, no quotes
@@ -976,7 +981,7 @@ def test_comments_are_the_books_and_a_sent_copy_is_a_conversation(client, mealie
     # only the author deletes a comment
     cid = r.json()["id"]
     assert client.delete(f"/api/v1/comments/{cid}", headers=fh).status_code == 404
-    assert client.delete(f"/api/v1/comments/{cid}", headers=h).status_code == 204
+    assert client.delete(f"/api/v1/comments/{cid}", headers=h).status_code == 200
     # discarding the copy ends the conversation
     client.post(f"/api/v1/inbox/{item['id']}/discard", headers=fh)
     assert client.get(f"/api/v1/recipes/{src}/comments", headers=h).json()["threads"] == []

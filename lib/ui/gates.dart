@@ -8,6 +8,7 @@ import '../core/diagnostics.dart';
 import '../core/errors.dart';
 import '../core/remote_config.dart';
 import '../core/settings_store.dart';
+import '../core/undo.dart';
 import '../core/update.dart';
 import '../core/web_update.dart';
 import '../recipes/invite.dart';
@@ -72,6 +73,7 @@ class _AccessGateState extends State<_AccessGate> {
   @override
   void initState() {
     super.initState();
+    AppUndo.instance.clear(); // another account
     pendingInvite.addListener(_onInvite);
     pendingPanelCode.addListener(_onPanel);
   }

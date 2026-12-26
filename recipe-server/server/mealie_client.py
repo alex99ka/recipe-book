@@ -129,10 +129,11 @@ def image_url(recipe: dict) -> str:
     return f"/recipe-image/{rid}?v={recipe['image']}"
 
 
-def fetch_image(recipe_id: str) -> tuple[bytes, str]:
-    """Raw thumbnail bytes plus content type, fetched server-side from Mealie."""
+def fetch_image(recipe_id: str, name: str = "min-original.webp") -> tuple[bytes, str]:
+    """Raw image bytes plus content type, fetched server-side from Mealie: the
+    thumbnail, or "original.webp" for the full photo."""
     resp = _session.get(
-        f"{MEALIE_URL}/api/media/recipes/{recipe_id}/images/min-original.webp",
+        f"{MEALIE_URL}/api/media/recipes/{recipe_id}/images/{name}",
         timeout=15,
     )
     resp.raise_for_status()
@@ -155,6 +156,12 @@ def set_recipe_image(slug: str, data: bytes, filename: str) -> None:
         files={"image": (filename, data)},
         timeout=30,
     )
+    resp.raise_for_status()
+
+
+def delete_recipe_image(slug: str) -> None:
+    """Back to no photo. Checked against a live v3.26 /openapi.json."""
+    resp = _session.delete(f"{MEALIE_URL}/api/recipes/{slug}/image", timeout=30)
     resp.raise_for_status()
 
 

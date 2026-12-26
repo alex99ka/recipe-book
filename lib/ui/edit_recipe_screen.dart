@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 
 import '../core/errors.dart';
+import '../core/undo.dart';
 import '../recipes/api.dart';
 import '../recipes/links.dart';
 import 'pick.dart';
 import 'recipe_widgets.dart';
+import 'undo_buttons.dart';
 import '../core/i18n.dart';
 
 /// Name, photo, ingredients, steps, tags, categories, source link and ingredient prices; and
@@ -86,12 +88,22 @@ class _EditRecipeScreenState extends State<EditRecipeScreen> {
     ].any((x) => x);
     setState(() => _busy = true);
     try {
-      if (patch.isNotEmpty) await Api.updateRecipe(r.id, patch);
-      if (pricesChanged) {
-        await Api.setPrices(r.id, [
-          for (final (i, p) in r.prices.indexed) (line: p.line, price: _prices[i].text.trim()),
-        ]);
-      }
+      final was = <String, Object>{
+        'name': r.name,
+        'tags': r.tags,
+        'categories': r.categories,
+        'sourceUrl': r.sourceUrl,
+        'ingredients': r.sourceIngredients,
+        'steps': r.sourceSteps,
+      }..removeWhere((field, _) => !patch.containsKey(field));
+      await AppUndo.instance.group(t('עריכת מתכון'), () async {
+        if (patch.isNotEmpty) await Api.updateRecipe(r.id, patch, was: was);
+        if (pricesChanged) {
+          await Api.setPrices(r.id, [
+            for (final (i, p) in r.prices.indexed) (line: p.line, price: _prices[i].text.trim()),
+          ]);
+        }
+      });
       if (mounted) Navigator.pop(context, patch.isNotEmpty || pricesChanged || _photoChanged);
     } catch (e) {
       showError(_messenger, e, t('השינויים לא נשמרו'));
@@ -105,7 +117,7 @@ class _EditRecipeScreenState extends State<EditRecipeScreen> {
       context: context,
       builder: (c) => AlertDialog(
         title: Text(t('למחוק את „{0}”?', [r.title])),
-        content: Text(t('המתכון יימחק מהספר לכולם בבית. אי אפשר לבטל.')),
+        content: Text(t('המתכון יימחק מהספר לכולם בבית. אפשר לבטל עד שסוגרים את האפליקציה.')),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: Text(t('ביטול'))),
           FilledButton(
@@ -120,6 +132,7 @@ class _EditRecipeScreenState extends State<EditRecipeScreen> {
     setState(() => _busy = true);
     try {
       await Api.deleteRecipe(r.id);
+      sayDeleted(_messenger, t('המתכון „{0}” נמחק', [r.title]));
       if (mounted) Navigator.pop(context, 'deleted');
     } catch (e) {
       showError(_messenger, e, t('המתכון לא נמחק'));

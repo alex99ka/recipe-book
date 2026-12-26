@@ -40,6 +40,16 @@ Future<void> showPopups(BuildContext context, List<Popup> popups) async {
         iconPadding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
         title: p.title.isEmpty ? null : _text(p.title),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (Api.imageUrl(p.image) case final url?)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              // Still for whoever turned animations off on the device.
+              child: TickerMode(
+                enabled: !MediaQuery.disableAnimationsOf(c),
+                child: Image.network(url,
+                    width: 112, height: 112, excludeFromSemantics: true, errorBuilder: (_, _, _) => const SizedBox.shrink()),
+              ),
+            ),
           for (final line in p.body.split('\n')) _text(line),
         ]),
       ),

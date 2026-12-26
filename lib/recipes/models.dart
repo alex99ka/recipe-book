@@ -173,6 +173,9 @@ extension type Popup(Map<String, dynamic> j) {
   String get title => j['title'] as String? ?? '';
   String get body => j['body'] as String? ?? '';
 
+  /// A small animation above the text: its path on the server, or null.
+  String? get image => j['image'] as String?;
+
   /// 'recipe', 'todo' or both.
   List<String> get apps => [for (final a in j['apps'] as List? ?? const []) a as String];
   DateTime get start => DateTime.parse(j['start'] as String);

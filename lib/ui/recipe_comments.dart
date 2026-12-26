@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/errors.dart';
 import '../recipes/api.dart';
-import 'recipe_widgets.dart';
+import 'undo_buttons.dart';
 import '../core/i18n.dart';
 
 /// At the bottom of a recipe: suggestions for it, then comments (the book's
@@ -17,9 +17,6 @@ class RecipeComments extends StatefulWidget {
 
 class RecipeCommentsState extends State<RecipeComments> {
   Comments? _data;
-
-  /// Deleted, waiting out the undo toast.
-  final _hidden = <int>{};
 
   /// Unsent text per conversation: '' is the recipe's own, otherwise a copy id.
   final _drafts = <String, TextEditingController>{};
@@ -77,16 +74,14 @@ class RecipeCommentsState extends State<RecipeComments> {
   }
 
   Future<void> _remove(Comment c) async {
-    void shown(bool hidden) {
-      if (mounted) setState(() => hidden ? _hidden.add(c.id) : _hidden.remove(c.id));
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await Api.deleteComment(c.id);
+      sayDeleted(messenger, c.isSuggestion ? t('ההצעה נמחקה') : t('התגובה נמחקה'));
+      await load();
+    } catch (e) {
+      showError(messenger, e, c.isSuggestion ? t('ההצעה לא נמחקה') : t('התגובה לא נמחקה'));
     }
-
-    await deleteWithUndo(ScaffoldMessenger.of(context),
-        said: c.isSuggestion ? t('ההצעה נמחקה') : t('התגובה נמחקה'),
-        hide: () => shown(true),
-        restore: () => shown(false),
-        delete: () => Api.deleteComment(c.id),
-        failed: c.isSuggestion ? t('ההצעה לא נמחקה') : t('התגובה לא נמחקה'));
   }
 
   @override
@@ -125,7 +120,6 @@ class RecipeCommentsState extends State<RecipeComments> {
       ? [_hint(empty, muted)]
       : [
           for (final c in comments)
-            if (!_hidden.contains(c.id))
             ListTile(
               title: Text('${c.author} · ${_when(c.createdAt)}', style: muted),
               subtitle: Text(c.body),

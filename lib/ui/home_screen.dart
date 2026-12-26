@@ -11,6 +11,7 @@ import '../core/remote_config.dart';
 import '../core/settings_store.dart';
 import '../core/share_in.dart';
 import '../core/tour.dart';
+import '../core/undo.dart';
 import '../core/update.dart';
 import '../core/web_update.dart';
 import '../recipes/api.dart';
@@ -29,6 +30,7 @@ import 'send_dialog.dart';
 import 'settings_page.dart';
 import 'shared_book.dart';
 import 'skeleton.dart';
+import 'undo_buttons.dart';
 import 'update_banner.dart';
 import '../core/i18n.dart';
 
@@ -41,7 +43,7 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with ReloadOnUndo {
   late final AppLifecycleListener _lifecycle;
   final _search = TextEditingController();
   Timer? _debounce;
@@ -176,6 +178,12 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
+  @override
+  void reloadAfterUndo() {
+    _load();
+    RemoteConfig.instance.checkAccess(null).ignore(); // the inbox badge, the books' names
+  }
+
   Future<void> _load() async {
     final seq = ++_loads;
     final q = _q;
@@ -222,9 +230,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  /// Deleted cookbooks, waiting out the undo toast.
-  final _hiddenShelves = <int>{};
-
   /// Long-press on one of the book's own cookbooks.
   Future<void> _shelfMenu(Shelf s) async {
     final pick = await showItemMenu(context, Api.label(s.title), [
@@ -237,10 +242,6 @@ class _HomeScreenState extends State<HomeScreen> {
     ]);
     if (!mounted || pick == null) return;
     final messenger = ScaffoldMessenger.of(context);
-    void hidden(bool h) {
-      if (mounted) setState(() => h ? _hiddenShelves.add(s.id!) : _hiddenShelves.remove(s.id));
-    }
-
     switch (pick) {
       case 0:
         _open(s);
@@ -248,7 +249,7 @@ class _HomeScreenState extends State<HomeScreen> {
         final title = await askTitle(context, t('שם הספר'), initial: s.title, ok: t('שמירה'));
         if (title == null || title == s.title) return;
         try {
-          await Api.renameCollection(s.id!, title);
+          await Api.renameCollection(s.id!, title, was: s.title);
           await _load();
         } catch (e) {
           showError(messenger, e, t('השם לא נשמר'));
@@ -257,13 +258,7 @@ class _HomeScreenState extends State<HomeScreen> {
         await sendToFriend(context,
             title: Api.label(s.title), send: (to, note) => Api.sendCollection(s.id!, to, note));
       case 3:
-        await deleteWithUndo(messenger,
-            said: t('הספר „{0}” נמחק. המתכונים שבו נשארו.', [Api.label(s.title)]),
-            hide: () => hidden(true),
-            restore: () => hidden(false),
-            delete: () => Api.deleteCollection(s.id!),
-            failed: t('הספר לא נמחק'));
-        await _load();
+        if (await deleteCookbook(messenger, s)) await _load();
       case 4:
         final p = await pickPhoto(context);
         if (p == null) return;
@@ -283,11 +278,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _open(Shelf s) => openCookbook(context, s,
-      hidden: (h) {
-        if (mounted) setState(() => h ? _hiddenShelves.add(s.id!) : _hiddenShelves.remove(s.id));
-      },
-      after: _load); // its recipes may have moved
+  void _open(Shelf s) => openCookbook(context, s, after: _load); // its recipes may have moved
 
   @override
   Widget build(BuildContext context) {
@@ -419,6 +410,7 @@ class _HomeScreenState extends State<HomeScreen> {
       body: Column(children: [
         const UpdateBanner(),
         const OfflineBanner(),
+        const UndoBar(),
         Expanded(
           child: _error != null && recipes == null
               ? Center(child: LoadError(_error!, retry: _load))
@@ -495,7 +487,6 @@ class _HomeScreenState extends State<HomeScreen> {
                             'home.mine',
                             child: _ShelfRow([
                               for (final c in _collections)
-                                if (!_hiddenShelves.contains(c.id))
                                 _ShelfCard(c,
                                     icon: Icons.menu_book_outlined,
                                     onTap: () => _open(c),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/undo.dart';
 import '../core/errors.dart';
 import '../core/settings_store.dart';
 import '../core/wake_lock.dart';
@@ -18,6 +19,7 @@ import 'recipe_widgets.dart';
 import 'send_dialog.dart';
 import 'skeleton.dart';
 import '../core/i18n.dart';
+import 'undo_buttons.dart';
 
 /// A recipe in Hebrew: photo, rating, amounts ×1/×2/×3, cost, steps, and what
 /// you do with it (a cookbook, a friend, the shopping list), then comments.
@@ -39,7 +41,7 @@ double? nextRating(double? current, int star) {
   return star.toDouble();
 }
 
-class _RecipeScreenState extends State<RecipeScreen> {
+class _RecipeScreenState extends State<RecipeScreen> with ReloadOnUndo {
   Recipe? _r;
   Object? _error;
   double _factor = 1;
@@ -79,6 +81,15 @@ class _RecipeScreenState extends State<RecipeScreen> {
     await _comments.currentState?.load();
   }
 
+  @override
+  Future<void> reloadAfterUndo() async {
+    await _load();
+    // Undone: the recipe itself was new.
+    if (_error case ServerException(status: 404) when mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
+      Navigator.pop(context);
+    }
+  }
+
   ScaffoldMessengerState get _messenger => ScaffoldMessenger.of(context);
 
   List<String> get _lines => [for (final p in _r!.prices) scaleIngredient(p.line, _factor)];
@@ -88,7 +99,7 @@ class _RecipeScreenState extends State<RecipeScreen> {
     final next = nextRating(r.rating, star);
     setState(() => _r = Recipe({...r.j, 'rating': next}));
     try {
-      await Api.setRating(r.id, next);
+      await Api.setRating(r.id, next, was: r.rating);
     } catch (e) {
       if (!mounted) return;
       setState(() => _r = r);
@@ -136,20 +147,22 @@ class _RecipeScreenState extends State<RecipeScreen> {
     if (answer == null || !mounted) return;
     try {
       // Ticks count for "new cookbook" too, so nothing chosen is lost on the way.
-      await Future.wait([
-        for (final c in all)
-          if (chosen.contains(c.id) != r.collections.contains(c.id))
-            Api.fileRecipe(c.id!, r.id, chosen.contains(c.id)),
-      ]);
-      if (answer == 'new' && mounted) {
-        final title = await askTitle(context, t('ספר מתכונים חדש'));
-        if (title != null) {
-          final created = await Api.createCollection(title);
-          await Api.fileRecipe(created.id!, r.id, true);
-          chosen.add(created.id!);
-          _messenger.showSnackBar(SnackBar(content: Text(t('נוסף ל„{0}”', [created.title]))));
+      await AppUndo.instance.group(t('הוספה לספר'), () async {
+        await Future.wait([
+          for (final c in all)
+            if (chosen.contains(c.id) != r.collections.contains(c.id))
+              Api.fileRecipe(c.id!, r.id, chosen.contains(c.id)),
+        ]);
+        if (answer == 'new' && mounted) {
+          final title = await askTitle(context, t('ספר מתכונים חדש'));
+          if (title != null) {
+            final created = await Api.createCollection(title);
+            await Api.fileRecipe(created.id!, r.id, true);
+            chosen.add(created.id!);
+            _messenger.showSnackBar(SnackBar(content: Text(t('נוסף ל„{0}”', [created.title]))));
+          }
         }
-      }
+      });
       if (mounted) setState(() => _r = Recipe({...r.j, 'collections': chosen.toList()}));
     } catch (e) {
       showError(_messenger, e, t('השינוי לא נשמר'));
@@ -167,7 +180,7 @@ class _RecipeScreenState extends State<RecipeScreen> {
   Future<void> _showOnScreen() async {
     setState(() => _showing = true);
     try {
-      await Api.showOnScreen(_r!.id, _factor);
+      await Api.showOnScreen(_r!.id, _factor, planned: _r!.plannedAt);
       _setPlanned(false); // the server takes it off this week's list
       _messenger.showSnackBar(SnackBar(content: Text(t('המתכון יופיע בלחיצה הבאה על הכפתור במסך'))));
     } on ServerException catch (e) {
@@ -200,7 +213,7 @@ class _RecipeScreenState extends State<RecipeScreen> {
   Future<void> _shoppingList() async {
     setState(() => _shopping = true);
     try {
-      final url = await Api.shoppingList(_r!.id, _lines);
+      final url = await Api.shoppingList(_r!.id, _lines, planned: _r!.plannedAt);
       _setPlanned(true); // shopping for it puts it on this week's list
       // The to-do app takes this link over when it is installed; otherwise the browser.
       await openLink(url);
@@ -219,7 +232,7 @@ class _RecipeScreenState extends State<RecipeScreen> {
 
   Future<void> _plan(bool on) async {
     try {
-      await Api.plan(_r!.id, on);
+      await Api.plan(_r!.id, on, was: _r!.plannedAt);
       _setPlanned(on);
       if (!on) _messenger.showSnackBar(SnackBar(content: Text(t('בתיאבון! הוסר מרשימת השבוע.'))));
     } catch (e) {
@@ -404,6 +417,7 @@ class _RecipeScreenState extends State<RecipeScreen> {
                   onRefresh: _load,
                   child: ListView(children: [
                     const OfflineBanner(),
+                    const UndoBar(),
                     if (wide)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),

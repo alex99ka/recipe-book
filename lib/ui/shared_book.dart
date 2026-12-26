@@ -180,7 +180,12 @@ class SharedBookBar extends StatelessWidget {
         ),
       ),
     );
-    if (pick == null) return;
+    if (pick == null || !context.mounted) return;
+    // No undo for either: nobody can take someone else out, or let themselves back in.
+    if (!await _sure(context, t('להוסיף את {0} לספר?', [pick.name]),
+        t('כל המתכונים שבספר ייפתחו גם שם. אי אפשר להוציא חבר מהספר, אפשר רק לצאת ממנו לבד.'), t('הוספה'))) {
+      return;
+    }
     try {
       await Api.addMember(book.key, pick.uid);
       messenger.showSnackBar(
@@ -191,6 +196,20 @@ class SharedBookBar extends StatelessWidget {
       showError(messenger, e, t('ההזמנה נכשלה'));
     }
   }
+
+  Future<bool> _sure(BuildContext context, String title, String body, String ok) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(title),
+          content: Text(body),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: Text(t('ביטול'))),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(ok)),
+          ],
+        ),
+      ) ??
+      false;
 
   Future<void> _menu(BuildContext context) async {
     final messenger = ScaffoldMessenger.of(context);
@@ -209,8 +228,12 @@ class SharedBookBar extends StatelessWidget {
             ok: t('שמירה'),
           );
           if (title == null || title == book.title) return;
-          await Api.renameBook(book.key, title);
+          await Api.renameBook(book.key, title, was: book.title);
         case 1:
+          if (!await _sure(context, t('לצאת מ„{0}”?', [Api.label(book.title)]),
+              t('כדי לחזור יצטרכו להזמין אתכם שוב.'), t('יציאה'))) {
+            return;
+          }
           await Api.leaveBook(book.key);
           messenger.showSnackBar(
             SnackBar(

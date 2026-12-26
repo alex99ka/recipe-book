@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../core/errors.dart';
 import '../core/i18n.dart';
+import '../core/undo.dart';
 import '../recipes/api.dart';
+import 'undo_buttons.dart';
 
 /// Finds recipes with the same normalized displayed title in the current book.
 Future<void> reviewDuplicateRecipes(BuildContext context) async {
@@ -73,10 +75,12 @@ Future<void> reviewDuplicateRecipes(BuildContext context) async {
     if (delete != true || markedForDeletion.isEmpty) return;
 
     final count = markedForDeletion.length;
-    for (final id in markedForDeletion) {
-      await Api.deleteRecipe(id);
-    }
-    messenger.showSnackBar(SnackBar(content: Text(t('נמחקו {0} מתכונים כפולים', [count]))));
+    await AppUndo.instance.group(t('מחיקת מתכון'), () async {
+      for (final id in markedForDeletion) {
+        await Api.deleteRecipe(id);
+      }
+    });
+    sayDeleted(messenger, t('נמחקו {0} מתכונים כפולים', [count]));
   } catch (error) {
     showError(messenger, error, t('בדיקת המתכונים נכשלה'));
   }

@@ -3,8 +3,10 @@ import 'dart:typed_data';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config.dart';
+import '../core/i18n.dart';
 import '../core/remote_config.dart';
 import '../core/server.dart';
+import '../core/undo.dart';
 import 'models.dart';
 import 'offline.dart';
 
@@ -14,6 +16,37 @@ export 'models.dart';
 String _q(String s) => Uri.encodeComponent(s);
 
 abstract final class Api {
+  // ---- undo: every change below records how to take it back ----
+
+  static void _record(String label, Future<void> Function() undo, Future<void> Function() redo) {
+    final headers = {...serverHeaders}; // the book it was done in
+    AppUndo.instance.record(
+        UndoStep(label, () => withHeaders(headers, undo), () => withHeaders(headers, redo)));
+  }
+
+  static int? _undoId(dynamic answer) => answer is Map ? answer['undo'] as int? : null;
+  static Future<void> _putBack(int? id) => server('POST', '/undo/$id');
+
+  /// A delete or a replacement: the server keeps what was there.
+  static Future<dynamic> _taken(String label, Future<dynamic> Function() write) async {
+    final answer = await write();
+    var id = _undoId(answer);
+    if (id != null) _record(label, () => _putBack(id), () async => id = _undoId(await write()));
+    return answer;
+  }
+
+  /// Something new: undone by deleting it, redone by putting the same one back.
+  static void _made(String label, Future<dynamic> Function() delete) {
+    int? id;
+    _record(label, () async => id = _undoId(await delete()), () => _putBack(id));
+  }
+
+  /// A value: undone by writing the old one.
+  static Future<void> _set<V>(String label, V now, V was, Future<dynamic> Function(V) write) async {
+    await write(now);
+    _record(label, () => write(was), () => write(now));
+  }
+
   // ---- the chosen book (a member of several households switches in Settings) ----
 
   static const _bookKey = 'recipes.book';
@@ -42,11 +75,11 @@ abstract final class Api {
   static int? get avatar => RemoteConfig.instance.me?['avatar'] as int?;
 
   /// [avatar] -1 goes back to the default.
-  static Future<void> setAvatar(int avatar) async {
-    RemoteConfig.instance.me = await server('PATCH', '/me', {
-      'avatar': avatar,
-    }) as Map<String, dynamic>;
-  }
+  static Future<void> setAvatar(int avatar) =>
+      _set(t('החלפת דמות'), avatar, Api.avatar ?? -1, (v) => _patchMe({'avatar': v}));
+
+  static Future<void> _patchMe(Map<String, Object> patch) async =>
+      RemoteConfig.instance.me = await server('PATCH', '/me', patch) as Map<String, dynamic>;
 
   // ---- shared books ----
 
@@ -55,10 +88,11 @@ abstract final class Api {
     (await server('POST', '/books', {'title': title}) as Map)['key'] as String,
   );
 
-  static Future<void> renameBook(String key, String title) async {
-    await server('PATCH', '/books/${_q(key)}', {'title': title});
-    await RemoteConfig.instance.checkAccess(null);
-  }
+  static Future<void> renameBook(String key, String title, {required String was}) =>
+      _set(t('שינוי שם'), title, was, (v) async {
+        await server('PATCH', '/books/${_q(key)}', {'title': v});
+        await RemoteConfig.instance.checkAccess(null);
+      });
 
   static Future<void> addMember(String key, String uid) async {
     await server('POST', '/books/${_q(key)}/members', {'uid': uid});
@@ -72,8 +106,10 @@ abstract final class Api {
   }
 
   /// A copy of a recipe in another of my books (a shared one, or back).
-  static Future<void> copyTo(String id, String book) =>
-      server('POST', '/recipes/${_q(id)}/copy', {'book': book});
+  static Future<void> copyTo(String id, String book) async {
+    final copy = (await server('POST', '/recipes/${_q(id)}/copy', {'book': book}) as Map)['id'] as String;
+    _made(t('העתקת מתכון'), () => _deleteRecipe(copy));
+  }
 
   /// Waiting inbox items, from the last /me.
   static int get inboxCount => RemoteConfig.instance.me?['inbox'] as int? ?? 0;
@@ -114,15 +150,14 @@ abstract final class Api {
   // ---- names ----
 
   /// The name friends see; '' goes back to the Google name.
-  static Future<void> setDisplayName(String name) async {
-    RemoteConfig.instance.me = await server('PATCH', '/me', {'displayName': name}) as Map<String, dynamic>;
-  }
+  static Future<void> setDisplayName(String name) =>
+      _set(t('שינוי שם'), name, displayName, (v) => _patchMe({'displayName': v}));
 
   static String get displayName => RemoteConfig.instance.me?['displayName'] as String? ?? '';
 
   /// A name for a friend only I see; '' takes it away.
-  static Future<void> setAlias(String uid, String alias) =>
-      server('PUT', '/friends/${_q(uid)}/alias', {'alias': alias});
+  static Future<void> setAlias(String uid, String alias, {required String was}) =>
+      _set(t('שינוי כינוי'), alias, was, (v) => server('PUT', '/friends/${_q(uid)}/alias', {'alias': v}));
 
   // ---- reading ----
 
@@ -176,83 +211,118 @@ abstract final class Api {
   // ---- small writes from the recipe screen ----
 
   /// 0.5 to 5 in half steps, or null to clear.
-  static Future<void> setRating(String id, double? stars) =>
-      server('PUT', '/recipes/${_q(id)}/rating', {'stars': stars});
+  static Future<void> setRating(String id, double? stars, {required double? was}) =>
+      _set(t('דירוג'), stars, was, (v) => server('PUT', '/recipes/${_q(id)}/rating', {'stars': v}));
 
-  static Future<Shelf> createCollection(String title) async =>
-      Shelf(await server('POST', '/collections', {'title': title}) as Map<String, dynamic>);
+  static Future<Shelf> createCollection(String title) async {
+    final made = Shelf(await server('POST', '/collections', {'title': title}) as Map<String, dynamic>);
+    _made(t('ספר חדש'), () => server('DELETE', '/collections/${made.id}'));
+    return made;
+  }
 
   /// Puts the recipe in the cookbook ([inIt]) or takes it out.
-  static Future<void> fileRecipe(int collection, String id, bool inIt) =>
-      server(inIt ? 'PUT' : 'DELETE', '/collections/$collection/recipes/${_q(id)}');
+  static Future<void> fileRecipe(int collection, String id, bool inIt) async {
+    final path = '/collections/$collection/recipes/${_q(id)}';
+    if (!inIt) return _taken(t('הוצאה מספר'), () => server('DELETE', path));
+    await server('PUT', path);
+    _made(t('הוספה לספר'), () => server('DELETE', path));
+  }
 
   /// A link to the to-do app's import screen with these lines (as shown, so
-  /// doubled amounts stay doubled).
-  static Future<String> shoppingList(String id, List<String> lines) async =>
-      (await server('POST', '/recipes/${_q(id)}/shopping-list', {'lines': lines}) as Map)['url'] as String;
+  /// doubled amounts stay doubled). [planned]: on this week's list already;
+  /// the server puts it there.
+  static Future<String> shoppingList(String id, List<String> lines, {required DateTime? planned}) async {
+    final j = await server('POST', '/recipes/${_q(id)}/shopping-list', {'lines': lines}) as Map;
+    if (planned == null) _recordPlan(id, true, null);
+    return j['url'] as String;
+  }
 
-  /// On the kitchen screen at the next button press; 409 when this book has no screen linked.
-  /// Want to make it this week, or (false) made it.
-  static Future<void> plan(String id, bool on) => server(on ? 'PUT' : 'DELETE', '/recipes/${_q(id)}/plan');
+  /// Want to make it this week, or (false) made it. [was]: marked since when.
+  static Future<void> plan(String id, bool on, {required DateTime? was}) async {
+    await _plan(id, on);
+    _recordPlan(id, on, was);
+  }
 
-  static Future<void> showOnScreen(String id, double scale) =>
-      server('POST', '/recipes/${_q(id)}/show', {'scale': scale});
+  static Future<void> _plan(String id, bool on, [DateTime? since]) => server(on ? 'PUT' : 'DELETE',
+      '/recipes/${_q(id)}/plan${since == null ? '' : '?at=${_q(since.toUtc().toIso8601String())}'}');
+
+  static void _recordPlan(String id, bool on, DateTime? was) =>
+      _record(t('רשימת השבוע'), () => _plan(id, was != null, was), () => _plan(id, on));
+
+  /// On the kitchen screen at the next button press; 409 when this book has no
+  /// screen linked. The server takes it off this week's list ([planned]).
+  static Future<void> showOnScreen(String id, double scale, {required DateTime? planned}) async {
+    await server('POST', '/recipes/${_q(id)}/show', {'scale': scale});
+    if (planned != null) _recordPlan(id, false, planned);
+  }
 
   /// A copy into the friend's book; the note opens a conversation in it.
   static Future<void> send(String id, String to, String note) =>
       server('POST', '/recipes/${_q(id)}/send', {'to': to, 'note': note});
 
   /// [thread]: a copy of this recipe, to answer in the conversation with that friend.
-  static Future<void> addComment(String id, String body, {String? thread, String? kind}) =>
-      server('POST', '/recipes/${_q(id)}/comments', {'body': body, 'thread': ?thread, 'kind': ?kind});
+  static Future<void> addComment(String id, String body, {String? thread, String? kind}) async {
+    final c = Comment(await server('POST', '/recipes/${_q(id)}/comments',
+        {'body': body, 'thread': ?thread, 'kind': ?kind}) as Map<String, dynamic>);
+    _made(c.isSuggestion ? t('הצעה') : t('תגובה'), () => server('DELETE', '/comments/${c.id}'));
+  }
 
-  static Future<void> deleteComment(int id) => server('DELETE', '/comments/$id');
+  static Future<void> deleteComment(int id) =>
+      _taken(t('מחיקת תגובה'), () => server('DELETE', '/comments/$id'));
 
   // ---- adding and editing ----
 
   /// From a link (a recipe site or a cooking video) or pasted text. The
   /// Hebrew follows in the background. Returns the new recipe's id.
   static Future<String> createRecipe({String? url, String? text, List<int> collections = const []}) async =>
-      (await server('POST', '/recipes', {'url': ?url, 'text': ?text, 'collections': collections},
-          slowCall) as Map)['id'] as String;
+      _newRecipe(await server('POST', '/recipes', {'url': ?url, 'text': ?text, 'collections': collections}, slowCall));
+
+  static String _newRecipe(dynamic answer) {
+    final id = (answer as Map)['id'] as String;
+    _made(t('מתכון חדש'), () => _deleteRecipe(id));
+    return id;
+  }
 
   /// From a photo or PDF of a recipe, with an optional photo of the dish.
   static Future<String> uploadRecipe((List<int>, String) source, (List<int>, String)? dish,
           List<int> collections) async =>
-      (await serverUpload('POST', '/recipes/upload',
-          files: {'source': source, 'photo': ?dish},
-          fields: {'collections': collections.join(',')}) as Map)['id'] as String;
+      _newRecipe(await serverUpload('POST', '/recipes/upload',
+          files: {'source': source, 'photo': ?dish}, fields: {'collections': collections.join(',')}));
 
-  /// Only the fields that changed: name, tags, categories, sourceUrl.
-  static Future<void> updateRecipe(String id, Map<String, Object> patch) =>
-      server('PATCH', '/recipes/${_q(id)}', patch);
+  /// Only the fields that changed: name, tags, categories, sourceUrl, ingredients,
+  /// steps. [was]: the same fields before.
+  static Future<void> updateRecipe(String id, Map<String, Object> patch, {required Map<String, Object> was}) =>
+      _set(t('עריכת מתכון'), patch, was, (v) => server('PATCH', '/recipes/${_q(id)}', v));
 
-  static Future<void> deleteRecipe(String id) => server('DELETE', '/recipes/${_q(id)}');
+  static Future<dynamic> _deleteRecipe(String id) => server('DELETE', '/recipes/${_q(id)}');
+  static Future<void> deleteRecipe(String id) => _taken(t('מחיקת מתכון'), () => _deleteRecipe(id));
 
   /// Returns the new photo's signed path.
   static Future<String?> setPhoto(String id, (List<int>, String) photo) async =>
-      (await serverUpload('PUT', '/recipes/${_q(id)}/photo', files: {'photo': photo}) as Map)['image']
-          as String?;
+      (await _taken(t('החלפת התמונה'),
+          () => serverUpload('PUT', '/recipes/${_q(id)}/photo', files: {'photo': photo})) as Map)['image'] as String?;
 
   /// Prices as typed ("12.90", "" for none); the server parses them.
   static Future<void> setPrices(String id, List<({String line, String price})> lines) =>
-      server('PUT', '/recipes/${_q(id)}/prices', [
+      _taken(t('מחירים'), () => server('PUT', '/recipes/${_q(id)}/prices', [
         for (final l in lines) {'line': l.line, 'price': l.price}
-      ]);
+      ]));
 
   // ---- the book's own cookbooks ----
 
-  static Future<void> renameCollection(int id, String title) =>
-      server('PATCH', '/collections/$id', {'title': title});
+  static Future<void> renameCollection(int id, String title, {required String was}) =>
+      _set(t('שינוי שם'), title, was, (v) => server('PATCH', '/collections/$id', {'title': v}));
 
-  static Future<void> setCollectionCover(int id, (List<int>, String) photo) =>
-      serverUpload('PUT', '/collections/$id/cover', files: {'photo': photo});
+  static Future<void> setCollectionCover(int id, (List<int>, String) photo) => _taken(
+      t('תמונת שער'), () => serverUpload('PUT', '/collections/$id/cover', files: {'photo': photo}));
 
   /// Back to the newest recipe's photo.
-  static Future<void> resetCollectionCover(int id) => server('DELETE', '/collections/$id/cover');
+  static Future<void> resetCollectionCover(int id) =>
+      _taken(t('תמונת שער'), () => server('DELETE', '/collections/$id/cover'));
 
   /// The cookbook only; its recipes stay in the book.
-  static Future<void> deleteCollection(int id) => server('DELETE', '/collections/$id');
+  static Future<void> deleteCollection(int id) =>
+      _taken(t('מחיקת הספר'), () => server('DELETE', '/collections/$id'));
 
   /// A copy of the whole cookbook into the friend's book.
   /// Copies every recipe while you wait: up to 100, so the slow deadline.
@@ -278,8 +348,8 @@ abstract final class Api {
   static Future<List<AdminUser>> adminUsers() async =>
       [for (final u in await server('GET', '/admin/users') as List) AdminUser(u as Map<String, dynamic>)];
 
-  static Future<void> setBlocked(String uid, bool blocked) =>
-      server('PUT', '/admin/users/${_q(uid)}/blocked', {'blocked': blocked});
+  static Future<void> setBlocked(String uid, bool blocked) => _set(t('חסימת משתמש'), blocked, !blocked,
+      (v) => server('PUT', '/admin/users/${_q(uid)}/blocked', {'blocked': v}));
 
   /// The pop-ups active today, oldest start first; answered before sign-in too.
   static Future<List<Popup>> popups() async => [
@@ -302,20 +372,26 @@ abstract final class Api {
   static String _day(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
-  static Future<void> addPopup(String title, String body, Set<String> apps, DateTime start, DateTime end) =>
-      server('POST', '/popups', _popup(title, body, apps, start, end));
+  static Future<void> addPopup(String title, String body, Set<String> apps, DateTime start, DateTime end) async {
+    final id = (await server('POST', '/popups', _popup(title, body, apps, start, end)) as Map)['id'];
+    _made(t('הודעה חדשה'), () => server('DELETE', '/popups/$id'));
+  }
 
-  static Future<void> editPopup(int id, String title, String body, Set<String> apps, DateTime start, DateTime end) =>
-      server('PATCH', '/popups/$id', _popup(title, body, apps, start, end));
+  static Future<void> editPopup(
+          Popup was, String title, String body, Set<String> apps, DateTime start, DateTime end) =>
+      _set(t('עריכת הודעה'), _popup(title, body, apps, start, end),
+          _popup(was.title, was.body, was.apps.toSet(), was.start, was.end),
+          (v) => server('PATCH', '/popups/${was.id}', v));
 
-  static Future<void> deletePopup(int id) => server('DELETE', '/popups/$id');
+  static Future<void> deletePopup(int id) =>
+      _taken(t('מחיקת ההודעה'), () => server('DELETE', '/popups/$id'));
 
   static Future<List<InboxItem>> inbox() async =>
       [for (final i in await server('GET', '/inbox') as List) InboxItem(i as Map<String, dynamic>)];
 
   /// [keep] leaves the copies in the book; otherwise they are deleted.
-  static Future<void> settle(int id, {required bool keep}) =>
-      server('POST', '/inbox/$id/${keep ? 'keep' : 'discard'}');
+  static Future<void> settle(int id, {required bool keep}) => _taken(
+      keep ? t('שמירה בספר') : t('מחיקת מתכון'), () => server('POST', '/inbox/$id/${keep ? 'keep' : 'discard'}'));
 
   // ---- the kitchen screen ----
 
@@ -323,17 +399,24 @@ abstract final class Api {
 
   /// The font or size of what the screen draws, from its next wake.
   /// [display]: only the screen settings that change ({'layout': 'stacked'}).
-  static Future<PanelInfo> setPanelStyle({
+  static Future<PanelInfo> setPanelStyle(
+    PanelInfo was, {
     String? font,
     String? scale,
     Map<String, String>? display,
-  }) async => PanelInfo(
-    await server('PATCH', '/panel', {
+  }) async {
+    late PanelInfo now;
+    await _set<Map<String, Object>>(t('תצוגת המסך'), {
       'font': ?font,
       'scale': ?scale,
       'display': ?display,
-    }) as Map<String, dynamic>,
-  );
+    }, {
+      if (font != null) 'font': was.font,
+      if (scale != null) 'scale': was.scale,
+      if (display != null) 'display': {for (final k in display.keys) k: ?was.display[k]},
+    }, (v) async => now = PanelInfo(await server('PATCH', '/panel', v) as Map<String, dynamic>));
+    return now;
+  }
 
   /// The idle screen (calendars) on the screen's next wake.
   static Future<void> showIdle() => server('POST', '/panel/idle');
@@ -367,24 +450,36 @@ abstract final class Api {
       [for (final c in await server('GET', '/calendars') as List) CalendarFeed(c as Map<String, dynamic>)];
 
   /// Returns how many events it has in the next month.
-  static Future<int> addCalendar(String url, String name) async =>
-      (await server('POST', '/calendars', {'url': url, 'name': name}) as Map)['upcoming'] as int? ?? 0;
+  static Future<int> addCalendar(String url, String name) async {
+    final j = await server('POST', '/calendars', {'url': url, 'name': name}) as Map;
+    _made(t('הוספת יומן'), () => server('DELETE', '/calendars/${j['index']}'));
+    return j['upcoming'] as int? ?? 0;
+  }
 
-  static Future<void> renameCalendar(int index, String name) =>
-      server('PATCH', '/calendars/$index', {'name': name});
+  static Future<void> renameCalendar(int index, String name, {required String was}) =>
+      _set(t('שינוי שם'), name, was, (v) => server('PATCH', '/calendars/$index', {'name': v}));
 
-  static Future<void> deleteCalendar(int index) => server('DELETE', '/calendars/$index');
+  static Future<void> deleteCalendar(int index) =>
+      _taken(t('הסרת יומן'), () => server('DELETE', '/calendars/$index'));
 
   static Future<Quotes> quotes() async => Quotes(await server('GET', '/quotes') as Map<String, dynamic>);
 
-  static Future<Quotes> addQuote(String text) async =>
-      Quotes(await server('POST', '/quotes', {'text': text}) as Map<String, dynamic>);
+  static Future<Quotes> addQuote(String text) async {
+    final q = Quotes(await server('POST', '/quotes', {'text': text}) as Map<String, dynamic>);
+    final index = q.quotes.length - 1;
+    _made(t('ציטוט חדש'), () => server('DELETE', '/quotes/$index'));
+    return q;
+  }
 
-  static Future<Quotes> editQuote(int index, String text) async =>
-      Quotes(await server('PATCH', '/quotes/$index', {'text': text}) as Map<String, dynamic>);
+  static Future<Quotes> editQuote(int index, String text, {required String was}) async {
+    late Quotes q;
+    await _set(t('עריכת ציטוט'), text, was, (v) async =>
+        q = Quotes(await server('PATCH', '/quotes/$index', {'text': v}) as Map<String, dynamic>));
+    return q;
+  }
 
-  static Future<Quotes> deleteQuote(int index) async =>
-      Quotes(await server('DELETE', '/quotes/$index') as Map<String, dynamic>);
+  static Future<Quotes> deleteQuote(int index) async => Quotes(
+      await _taken(t('מחיקת ציטוט'), () => server('DELETE', '/quotes/$index')) as Map<String, dynamic>);
 
   /// Another quote now; a rest screen already up is redrawn on the panel's next wake.
   static Future<Quotes> nextQuote() async =>

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'errors.dart';
 import 'server.dart';
 import 'i18n.dart';
+import 'undo.dart';
 
 /// Pushes come from the home server (push.py), which keeps each device's
 /// token and the per-type switches. Android and the web get them; Windows has
@@ -111,5 +112,9 @@ Future<void> forgetThisDevice() async {
 Future<Map<String, bool>> notificationPrefs() async =>
     Map<String, bool>.from(await server('GET', '/me/notify') as Map);
 
-Future<Map<String, bool>> setNotificationPref(String type, bool on) async =>
-    Map<String, bool>.from(await server('PATCH', '/me/notify', {type: on}) as Map);
+Future<Map<String, bool>> setNotificationPref(String type, bool on) async {
+  Future<dynamic> write(bool v) => server('PATCH', '/me/notify', {type: v});
+  final saved = Map<String, bool>.from(await write(on) as Map);
+  AppUndo.instance.record(UndoStep(t('הגדרת התראות'), () => write(!on), () => write(on)));
+  return saved;
+}
